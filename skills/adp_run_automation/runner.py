@@ -629,6 +629,14 @@ COMPANY_ROW_JS = r"""
 """
 
 
+def _company_rows(page, iid: str) -> dict:
+    """COMPANY_ROW_JS, reading a page mid-navigation as "no list yet"."""
+    try:
+        return page.evaluate(COMPANY_ROW_JS, iid)
+    except Exception:  # noqa: BLE001 — execution context replaced mid-navigation
+        return {"list": False, "rows": 0, "link": False}
+
+
 def _select_company(page, *, store: str, wait_s: float = 6.0) -> None:
     """Multi-company logins land on a "Companies" list: open this store's company.
 
@@ -637,17 +645,17 @@ def _select_company(page, *, store: str, wait_s: float = 6.0) -> None:
     """
     iid = (_load_store_profile(store).get("adp_run") or {}).get("iid", "")
     deadline = time.monotonic() + wait_s
-    info = page.evaluate(COMPANY_ROW_JS, iid)
+    info = _company_rows(page, iid)
     while not info["list"] and time.monotonic() < deadline:
         page.wait_for_timeout(500)
-        info = page.evaluate(COMPANY_ROW_JS, iid)
+        info = _company_rows(page, iid)
     if not info["list"]:
         return
     # Row links render before their "Client ID" text; wait for the match to settle.
     rows_deadline = time.monotonic() + 15.0
     while iid and not info["link"] and time.monotonic() < rows_deadline:
         page.wait_for_timeout(500)
-        info = page.evaluate(COMPANY_ROW_JS, iid)
+        info = _company_rows(page, iid)
     if not iid or not info["link"]:
         _raise_with_evidence(
             page, store=store,
@@ -657,7 +665,7 @@ def _select_company(page, *, store: str, wait_s: float = 6.0) -> None:
     print(f"[adp_login] step=select-company iid={iid}")
     page.locator("[data-jarvis-company='1']").first.click(timeout=10_000)
     gone = time.monotonic() + 30.0
-    while page.evaluate(COMPANY_ROW_JS, iid)["list"]:
+    while _company_rows(page, iid)["list"]:
         if time.monotonic() > gone:
             _raise_with_evidence(page, store=store, reason=f"ADP company {iid} did not open from the company list")
         page.wait_for_timeout(500)

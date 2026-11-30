@@ -13,7 +13,10 @@ class FakePage:
         self.clicked = mock.MagicMock()
 
     def evaluate(self, _js, _iid):
-        return self.reads.pop(0) if len(self.reads) > 1 else self.reads[0]
+        read = self.reads.pop(0) if len(self.reads) > 1 else self.reads[0]
+        if isinstance(read, Exception):
+            raise read
+        return read
 
     def wait_for_timeout(self, _ms):
         pass
@@ -49,6 +52,12 @@ class SelectCompany(unittest.TestCase):
 
     def test_waits_for_client_ids_to_render(self):
         page = FakePage([{"list": True, "rows": 0, "link": False},
+                         {"list": True, "rows": 1, "link": True}, {"list": False}])
+        r._select_company(page, store="palmetto")
+        page.clicked.assert_called_once()
+
+    def test_a_read_during_navigation_waits_for_the_list(self):
+        page = FakePage([RuntimeError("Execution context was destroyed"),
                          {"list": True, "rows": 1, "link": True}, {"list": False}])
         r._select_company(page, store="palmetto")
         page.clicked.assert_called_once()

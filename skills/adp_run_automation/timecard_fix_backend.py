@@ -584,7 +584,13 @@ class PlaywrightTimecardUi:
         if boxes.count() > 1 and not self._adding:
             raise RuntimeError(f"{boxes.count()} {name!r} boxes open; expected one")
         box = boxes.last
-        box.fill(ampm, timeout=10_000)
+        try:
+            box.fill(ampm, timeout=5_000)
+        except Exception:  # noqa: BLE001 — a freshly added entry's box refuses fill; type instead
+            box.scroll_into_view_if_needed(timeout=5_000)
+            box.click(timeout=5_000)
+            box.press("ControlOrMeta+a")
+            box.press_sequentially(ampm, delay=60)
         box.press("Tab")
         self.page.wait_for_timeout(400)
         shown = box.input_value().strip()

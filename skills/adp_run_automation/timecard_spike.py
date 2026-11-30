@@ -16,6 +16,7 @@ import re
 from typing import Callable, Optional
 
 from skills.adp_run_automation import timecard_fix_backend as tfb
+from skills.adp_run_automation.locators import last
 
 _BOX_FACTS_JS = r"""
 (els) => els.map((el) => {
@@ -107,14 +108,14 @@ def spike_add_entry(
         _say("boxes", {"name": name, "facts": facts(name)})
 
     try:
-        boxes("In Time").last.scroll_into_view_if_needed(timeout=5_000)
+        last(boxes("In Time")).scroll_into_view_if_needed(timeout=5_000)
         _say("scroll", {"ok": True})
     except Exception as exc:  # noqa: BLE001
         _say("scroll", {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:300]})
     shot("scrolled")
 
     def attempt(label: str, name: str, ampm: str, fn) -> bool:
-        box = boxes(name).last
+        box = last(boxes(name))
         try:
             fn(box, ampm)
             page.wait_for_timeout(500)

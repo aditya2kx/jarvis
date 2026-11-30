@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from typing import Optional, Protocol
 
 from skills.adp_run_automation import timecard_ui_backend as tub
+from skills.adp_run_automation.locators import last
 from skills.bhaga_labor.punch_gaps import parse_ampm, to_minutes
 
 APPLIED = "applied"
@@ -552,7 +553,7 @@ class PlaywrightTimecardUi:
         confirm = self.frame.get_by_role(
             "button", name=re.compile(r"^(yes|delete|confirm|ok)\b", re.IGNORECASE))
         if confirm.count():
-            confirm.last.click(timeout=10_000)
+            last(confirm).click(timeout=10_000)
             self.page.wait_for_timeout(800)
         for _ in range(10):
             if len(parse_day_panel(self._snap())) < before:
@@ -573,24 +574,15 @@ class PlaywrightTimecardUi:
         return self.open_day(self._label)
 
     def _fill_time(self, name: str, ampm: str) -> None:
-        # The edit form labels "In Time *"; a form added beside other entries may not.
-        # The panel also keeps hidden time inputs; only a visible one takes a fill.
-        boxes = self.frame.get_by_role("textbox", name=re.compile(rf"^\s*{name}\b")).filter(
-            visible=True)
+        boxes = self.frame.get_by_role("textbox", name=name, exact=True)
         if not boxes.count():
             self._breadcrumb("time-box-missing", ("textbox", "time"))
-            raise RuntimeError(f"no visible {name!r} box open")
+            raise RuntimeError(f"no {name!r} box open")
         # A new entry is appended below the day's others; an edit has exactly one form.
         if boxes.count() > 1 and not self._adding:
             raise RuntimeError(f"{boxes.count()} {name!r} boxes open; expected one")
-        box = boxes.last
-        try:
-            box.fill(ampm, timeout=5_000)
-        except Exception:  # noqa: BLE001 — a freshly added entry's box refuses fill; type instead
-            box.scroll_into_view_if_needed(timeout=5_000)
-            box.click(timeout=5_000)
-            box.press("ControlOrMeta+a")
-            box.press_sequentially(ampm, delay=60)
+        box = last(boxes)
+        box.fill(ampm, timeout=10_000)
         box.press("Tab")
         self.page.wait_for_timeout(400)
         shown = box.input_value().strip()
@@ -598,15 +590,15 @@ class PlaywrightTimecardUi:
             raise RuntimeError(f"{name} box shows {box.input_value()!r}")
 
     def fill_in_time(self, ampm: str) -> None:
-        self._fill_time("In Time", ampm)
+        self._fill_time("In Time *", ampm)
 
     def fill_out_time(self, ampm: str) -> None:
         self._fill_time("Out Time", ampm)
 
     def add_comment(self, text: str) -> None:
         # The entry being written is the one with input boxes; others on the day are read-only.
-        region = self.frame.get_by_role("region", name="Time Entry").filter(
-            has=self.frame.get_by_role("textbox")).last
+        region = last(self.frame.get_by_role("region", name="Time Entry").filter(
+            has=self.frame.get_by_role("textbox")))
         region.get_by_role("button", name="Add new comment").click(timeout=10_000)
         # sdf-textarea keeps its <textarea> in a shadow root; role lookup misses it headless.
         note = self.frame.locator('[data-e2e="comment-note"] textarea')

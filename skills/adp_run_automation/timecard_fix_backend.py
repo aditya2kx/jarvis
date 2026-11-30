@@ -516,15 +516,13 @@ class PlaywrightTimecardUi:
         self._wait_panel(editing=True)
 
     def add_entry_on_day(self) -> None:
-        """The day panel's "Add new entry" link appends a blank entry form.
+        """The day panel's "Add new entry" button appends a blank entry form.
 
-        Scoped to the day dialog: the month view behind it keeps its own
+        Exact name: the month view behind the panel keeps its own
         "Add new entry for <day>" buttons for empty days.
         """
         self._adding = True
-        dialog = self.frame.get_by_role("dialog").last
-        name = re.compile(r"^\s*add new entry", re.IGNORECASE)
-        add = dialog.get_by_role("link", name=name).or_(dialog.get_by_role("button", name=name))
+        add = self.frame.get_by_role("button", name="Add new entry", exact=True)
         if not add.count():
             self._breadcrumb("add-entry-missing", ("entry", "link", "button"))
             raise RuntimeError("no 'Add new entry' control in the day panel")

@@ -572,7 +572,11 @@ class PlaywrightTimecardUi:
         return self.open_day(self._label)
 
     def _fill_time(self, name: str, ampm: str) -> None:
-        boxes = self.frame.get_by_role("textbox", name=name, exact=True)
+        # The edit form labels "In Time *"; a form added beside other entries may not.
+        boxes = self.frame.get_by_role("textbox", name=re.compile(rf"^\s*{name}\b"))
+        if not boxes.count():
+            self._breadcrumb("time-box-missing", ("textbox", "time"))
+            raise RuntimeError(f"no {name!r} box open")
         # A new entry is appended below the day's others; an edit has exactly one form.
         if boxes.count() > 1 and not self._adding:
             raise RuntimeError(f"{boxes.count()} {name!r} boxes open; expected one")
@@ -585,7 +589,7 @@ class PlaywrightTimecardUi:
             raise RuntimeError(f"{name} box shows {box.input_value()!r}")
 
     def fill_in_time(self, ampm: str) -> None:
-        self._fill_time("In Time *", ampm)
+        self._fill_time("In Time", ampm)
 
     def fill_out_time(self, ampm: str) -> None:
         self._fill_time("Out Time", ampm)

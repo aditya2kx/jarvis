@@ -1,3 +1,7 @@
+## 2026-11-30 — Punches: edit any closed punch from the console (Issue #574)
+
+`/labor` → Punches is now the one place to change a punch: every **No issue** row has **Edit** (In and/or Out of one closed punch), re-editable after a write, sent by the same batched **Write to ADP** job. The write lands only while ADP still shows what the edit was based on (`prev_in_time` / `prev_out_time`, migration 100); otherwise `failed`, never overwritten. Live round trip on Dolce Johnson Nov 17 (8:00 → 8:01 → 8:00 PM). Not yet: adding or deleting an entry on a day that already has punches. Same PR: Weekly cap number fields accept mid-edit digits (labor cost % 40 → 35).
+
 ## 2026-11-25 — Store Tasks: managers see and issue shop codes (Issue #568)
 
 Manage → Sign-in lists every store a manager can open (Austin + Houston for multi-store accounts) with the shop code in plaintext, Copy, and Issue new (blank = random 6 digits). Legacy hash-only rows show needs-rotate. Prior codes go to `shop_code_history`. Shop devices still cannot add tasks.

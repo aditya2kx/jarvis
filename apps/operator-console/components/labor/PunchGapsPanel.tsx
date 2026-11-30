@@ -350,12 +350,19 @@ function PunchEditActions({ gap, onDone }: { gap: PunchGap; onDone: () => void }
   const closed = gap.entries
     .map((e, index) => ({ ...e, index }))
     .filter((e) => e.in && e.out);
-  const [times, setTimes] = useState(() => closed.map((e) => [e.in!, e.out!] as [string, string]));
   const d = gap.decision;
   const writing = d?.status === "applying";
+  const pending = d?.edit && (d.status === "recorded" || d.status === "failed") ? d : null;
+  const startTimes = () =>
+    closed.map((e): [string, string] =>
+      pending && pending.edit!.index === e.index && pending.inTime && pending.outTime
+        ? [pending.inTime, pending.outTime]
+        : [e.in!, e.out!],
+    );
+  const [times, setTimes] = useState(startTimes);
 
   function open() {
-    setTimes(closed.map((e) => [e.in!, e.out!]));
+    setTimes(startTimes());
     setError(null);
     setEditing(true);
   }

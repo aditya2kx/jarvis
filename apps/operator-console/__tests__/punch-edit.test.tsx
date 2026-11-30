@@ -79,7 +79,8 @@ describe("Punches: edit a closed punch", () => {
     }));
     expect(screen.getByText("was 2:00 PM–8:00 PM")).toBeInTheDocument();
     expect(screen.getByText("Not yet in ADP")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /edit punches for johnson, dolce/i })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: /edit punches for johnson, dolce/i }));
+    expect(screen.getByLabelText("Clock-out time, punch 1")).toHaveValue("20:01");
   });
 
   it("locks the row while its change is being written to ADP", () => {

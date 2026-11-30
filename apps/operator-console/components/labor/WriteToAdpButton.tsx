@@ -182,9 +182,11 @@ export function WriteToAdpButton({ gaps }: { gaps: PunchGap[] }) {
                   ADP?
                 </p>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  Fills the blank Out Time on open entries, or adds the entry on
-                  scheduled days with no punch, in ADP Timecards with a comment
-                  naming you. Days already fixed in ADP are skipped.
+                  Fills the blank Out Time on open entries, adds the entry on
+                  scheduled days with no punch, or changes the punches you
+                  edited, in ADP Timecards with a comment naming you. Days
+                  already fixed in ADP are skipped; a punch changed in ADP since
+                  your edit is left alone.
                 </p>
               </div>
               <ul className="max-h-56 overflow-y-auto px-3 py-2 text-xs">

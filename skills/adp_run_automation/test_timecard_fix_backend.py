@@ -198,6 +198,72 @@ def test_new_entry_out_not_after_in_never_opens_adp():
     assert ui.calls == []
 
 
+# ── Edit a closed entry ───────────────────────────────────────────
+EDITED_PANEL = CLOSED_PANEL.replace("03:00 PM", "03:01 PM")
+
+
+def edit(ui, expect=("09:00", "15:00"), new=("09:00", "15:01"), idx=0):
+    return tfb.apply_entry_edit(ui, date=D, entry_index=idx, expect=expect, new=new, comment="c")
+
+
+def test_edit_fills_both_times_saves_once_and_verifies():
+    ui = FakeUi(CLOSED_PANEL, after_save=EDITED_PANEL)
+    assert edit(ui) == tfb.ApplyResult(tfb.APPLIED)
+    assert ui.calls == ["open:Monday, September 21st", "edit:0", "fill-in:09:00 AM",
+                        "fill:03:01 PM", "comment", "save", "read", "back"]
+
+
+def test_edit_already_at_new_times_writes_nothing():
+    ui = FakeUi(EDITED_PANEL)
+    assert edit(ui).status == tfb.ALREADY_RESOLVED
+    assert "save" not in ui.calls and not any(c.startswith("edit") for c in ui.calls)
+
+
+@pytest.mark.parametrize("panel", [OPEN_PANEL, CLOSED_PANEL.replace("09:00 AM", "09:10 AM")])
+def test_edit_of_entry_changed_in_adp_since_fails_without_writing(panel):
+    ui = FakeUi(panel)
+    res = edit(ui)
+    assert res.status == tfb.FAILED and "changed since the edit" in res.error
+    assert "save" not in ui.calls and ui.calls[-1] == "back"
+
+
+def test_edit_of_entry_no_longer_in_adp_fails_without_writing():
+    ui = FakeUi(CLOSED_PANEL)
+    res = edit(ui, idx=1)
+    assert res.status == tfb.FAILED and "save" not in ui.calls
+
+
+@pytest.mark.parametrize("step", ["edit:0", "fill-in:09:00 AM", "fill:03:01 PM", "comment"])
+def test_edit_failure_before_save_discards_and_never_saves(step):
+    ui = FakeUi(CLOSED_PANEL, fail_at=step)
+    res = edit(ui)
+    assert res.status == tfb.FAILED and "save" not in ui.calls and ui.calls[-1] == "back"
+
+
+def test_edit_save_error_is_failed_and_not_retried():
+    ui = FakeUi(CLOSED_PANEL, fail_at="save")
+    assert edit(ui).status == tfb.FAILED
+    assert ui.calls.count("save") == 1
+
+
+def test_edit_read_back_mismatch_fails():
+    res = edit(FakeUi(CLOSED_PANEL, after_save=CLOSED_PANEL))
+    assert res.status == tfb.FAILED and res.error.startswith("verify")
+
+
+def test_edit_out_not_after_in_never_opens_adp():
+    ui = FakeUi(CLOSED_PANEL)
+    assert edit(ui, new=("15:00", "09:00")).status == tfb.FAILED
+    assert ui.calls == []
+
+
+def test_edit_comment_names_both_times_and_the_approver():
+    text = tfb.edit_comment_text(prev_in="14:00", prev_out="20:00", in_time="14:00",
+                                 out_time="20:01", decided_by="adi@mypalmetto.co")
+    assert text == ("Punch changed from 02:00 PM - 08:00 PM to 02:00 PM - 08:01 PM via "
+                    "BHAGA Operator Console; approved by adi@mypalmetto.co.")
+
+
 def test_add_entry_label_and_new_entry_comment():
     assert tfb.add_entry_label(datetime.date(2026, 10, 3)) == "Saturday, Oct 3rd"
     assert tfb.add_entry_label(datetime.date(2026, 9, 22)) == "Tuesday, Sep 22nd"

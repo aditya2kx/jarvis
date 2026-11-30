@@ -1,5 +1,6 @@
 """Write operator-approved punch fixes into ADP (Issue #356): a clock-out for an
-open entry, or a whole entry for a scheduled day with no punch.
+open entry, a whole entry for a scheduled day with no punch, or new In/Out
+times for a closed entry (``prev_out_time`` set — migration 100).
 
 Entry point for the console "Write to ADP" button: the console flips the chosen
 ``punch_gap_decisions`` rows to ``applying`` and starts daily_refresh with
@@ -31,6 +32,7 @@ import re
 from typing import Optional
 
 from core.datastore import _param_config, fq, get_client
+from skills.adp_run_automation.employee_aliases import derive_canonical
 
 WRITEBACK_FLAG = "BHAGA_PUNCH_FIX_WRITEBACK"
 EVIDENCE_DIR = pathlib.Path.home() / ".bhaga" / "evidence" / "punch-fix"
@@ -109,12 +111,17 @@ def reconcile_not_in_hours(client, store: str) -> int:
 def _load(client, store: str, ids: list[str]) -> list[dict]:
     from google.cloud import bigquery
 
+    # An edit of a closed punch has no gap row; its ADP name comes from adp_punches.
     sql = f"""
       SELECT d.decision_id, CAST(d.date AS STRING) AS date, d.employee_id, d.action,
              d.in_time, d.out_time, d.open_entry_index, d.decided_by,
-             g.raw_employee_name, g.entries_json, g.kind, g.rule
+             d.prev_in_time, d.prev_out_time,
+             COALESCE(g.raw_employee_name, (
+               SELECT ANY_VALUE(p.raw_employee_name) FROM {fq("adp_punches")} p
+               WHERE p.date = d.date AND p.employee_id = d.employee_id)) AS raw_employee_name,
+             g.entries_json, g.kind, g.rule
       FROM {fq("punch_gap_decisions")} d
-      JOIN {fq("adp_timecard_gaps")} g
+      LEFT JOIN {fq("adp_timecard_gaps")} g
         ON g.store = d.store AND g.date = d.date AND g.employee_id = d.employee_id
       WHERE d.store = @store AND d.decision_id IN UNNEST(@ids) AND d.status = 'applying'
     """
@@ -234,7 +241,10 @@ def apply_decisions(store: str, ids: list[str]) -> dict:
             ui = tfb.PlaywrightTimecardUi(page, evidence_dir=EVIDENCE_DIR)
             by_emp: dict[str, list[dict]] = {}
             for r in rows:
-                by_emp.setdefault(r["raw_employee_name"] or r["employee_id"], []).append(r)
+                # Timecards menu spells names "Last, First MI"; an edit's name comes
+                # from the export ("Last First MI").
+                name = derive_canonical(r["raw_employee_name"] or r["employee_id"])
+                by_emp.setdefault(name, []).append(r)
             for name, emp_rows in by_emp.items():
                 try:
                     month = tub.parse_month_view(ui.select_employee(name, current))
@@ -247,21 +257,38 @@ def apply_decisions(store: str, ids: list[str]) -> dict:
                     continue
                 for r in sorted(emp_rows, key=lambda x: x["date"]):
                     date = datetime.date.fromisoformat(r["date"])
-                    new_entry = r["kind"] == "no_entry"
-                    expect_in = _expect_in(r)
-                    if new_entry and not (r.get("in_time") and r.get("out_time")):
-                        record(r, tfb.FAILED, "a new entry needs both In and Out times")
+                    entry_edit = r.get("prev_out_time") is not None
+                    new_entry = not entry_edit and r["kind"] == "no_entry"
+                    expect_in = None if entry_edit else _expect_in(r)
+                    if (entry_edit or new_entry) and not (r.get("in_time") and r.get("out_time")):
+                        record(r, tfb.FAILED, "the entry needs both In and Out times")
                         continue
-                    if not new_entry and (
+                    if entry_edit and (r.get("prev_in_time") is None or r["open_entry_index"] is None):
+                        record(r, tfb.FAILED, "an edit needs the entry and its previous In time")
+                        continue
+                    if not (entry_edit or new_entry) and (
                         r["kind"] not in ("missing_out", "missing_out_after_break") or not expect_in
                     ):
-                        record(r, tfb.FAILED, f"only open clock-outs and missing entries can be "
-                                              f"written (kind={r['kind']})")
+                        record(r, tfb.FAILED, f"only open clock-outs, missing entries and punch "
+                                              f"edits can be written (kind={r['kind']})")
                         continue
                     if not (month.pay_period_start <= date <= month.pay_period_end):
                         record(r, tfb.FAILED,
                                f"{date} is outside ADP's open pay period "
                                f"{month.pay_period_start}..{month.pay_period_end}")
+                        continue
+                    if entry_edit:
+                        res = tfb.apply_entry_edit(
+                            ui, date=date, entry_index=int(r["open_entry_index"]),
+                            expect=(r["prev_in_time"], r["prev_out_time"]),
+                            new=(r["in_time"], r["out_time"]),
+                            comment=tfb.edit_comment_text(
+                                prev_in=r["prev_in_time"], prev_out=r["prev_out_time"],
+                                in_time=r["in_time"], out_time=r["out_time"],
+                                decided_by=r["decided_by"] or "operator",
+                            ),
+                        )
+                        record(r, res.status, res.error, res.evidence_path)
                         continue
                     rule = r["rule"] if r["action"] == "accept" else None
                     if new_entry:

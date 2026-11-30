@@ -14,6 +14,7 @@ import {
   summarizePunchGaps,
   timelineBounds,
   validateDecision,
+  validateEntryEdit,
   mergePunchDays,
   type PunchDayRow,
   type PunchGapRow,
@@ -326,5 +327,60 @@ describe("mergePunchDays", () => {
       decision_status: "applied",
     })], []);
     expect(decisionLabel(ok!)).toBe("Written to ADP");
+  });
+
+  const edited = (status: string) =>
+    day({
+      decision_id: "e1", decision_action: "edit", decision_in_time: "15:57",
+      decision_out_time: "20:04", decision_status: status as PunchDayRow["decision_status"],
+      decision_entry_index: 0, decision_prev_in_time: "15:57", decision_prev_out_time: "20:03",
+    });
+
+  it("an edit of a closed punch is open and sendable until ADP has it", () => {
+    for (const status of ["recorded", "failed"]) {
+      const [ok] = mergePunchDays([], [edited(status)], []);
+      expect(ok!.decision!.edit).toEqual({ index: 0, prevIn: "15:57", prevOut: "20:03" });
+      expect(isOpenGap(ok!)).toBe(true);
+      expect(writableToAdp([ok!])).toEqual([ok]);
+    }
+    for (const status of ["applying", "not_in_hours"]) {
+      const [ok] = mergePunchDays([], [edited(status)], []);
+      expect(isOpenGap(ok!)).toBe(true);
+      expect(writableToAdp([ok!])).toEqual([]);
+    }
+    const [done] = mergePunchDays([], [edited("applied")], []);
+    expect(isOpenGap(done!)).toBe(false);
+  });
+
+  it("an old gap decision left on a clean day stays out of review and of Write to ADP", () => {
+    const [ok] = mergePunchDays([], [day({
+      decision_id: "d1", decision_action: "accept", decision_out_time: "20:03",
+      decision_status: "recorded",
+    })], []);
+    expect(ok!.decision!.edit).toBeNull();
+    expect(isOpenGap(ok!)).toBe(false);
+    expect(writableToAdp([ok!])).toEqual([]);
+  });
+});
+
+describe("validateEntryEdit", () => {
+  const entries = [
+    { in: "06:30", out: "11:00", hours: 4.5 },
+    { in: "11:30", out: "15:00", hours: 3.5 },
+    { in: "16:00", out: null, hours: 0 },
+  ];
+  it("allows a one-minute change to either side", () => {
+    expect(validateEntryEdit(entries, { index: 1, inTime: "11:30", outTime: "15:01" })).toBeNull();
+    expect(validateEntryEdit(entries, { index: 0, inTime: "06:29", outTime: "11:00" })).toBeNull();
+  });
+  it("refuses no change, out before in, an overlap and an open or missing entry", () => {
+    expect(validateEntryEdit(entries, { index: 1, inTime: "11:30", outTime: "15:00" })).toBe("Nothing changed.");
+    expect(validateEntryEdit(entries, { index: 1, inTime: "15:00", outTime: "11:30" })).toBe("Out must be after In.");
+    expect(validateEntryEdit(entries, { index: 1, inTime: "10:59", outTime: "15:00" })).toBe(
+      "Overlaps another punch that day.",
+    );
+    expect(validateEntryEdit(entries, { index: 2, inTime: "16:00", outTime: "20:00" })).toMatch(/no longer closed/);
+    expect(validateEntryEdit(entries, { index: 5, inTime: "16:00", outTime: "20:00" })).toMatch(/no longer closed/);
+    expect(validateEntryEdit(entries, { index: 0, inTime: "", outTime: "11:00" })).toBe("Enter both In and Out times.");
   });
 });

@@ -872,7 +872,10 @@ export function laborPunchGaps(win: DateWindow, store: string): Promise<PunchGap
        l.status AS decision_status,
        l.error AS decision_error,
        l.decided_by,
-       CAST(l.decided_at AS STRING) AS decided_at
+       CAST(l.decided_at AS STRING) AS decided_at,
+       l.open_entry_index AS decision_entry_index,
+       l.prev_in_time AS decision_prev_in_time,
+       l.prev_out_time AS decision_prev_out_time
      FROM ${fq("adp_timecard_gaps")} g
      LEFT JOIN latest l
        ON l.date = g.date AND l.employee_id = g.employee_id
@@ -932,7 +935,10 @@ export function laborPunchDays(win: DateWindow, store: string): Promise<PunchDay
        l.status AS decision_status,
        l.error AS decision_error,
        l.decided_by,
-       CAST(l.decided_at AS STRING) AS decided_at
+       CAST(l.decided_at AS STRING) AS decided_at,
+       l.open_entry_index AS decision_entry_index,
+       l.prev_in_time AS decision_prev_in_time,
+       l.prev_out_time AS decision_prev_out_time
      FROM p
      LEFT JOIN s ON s.date = p.date AND s.employee = p.employee
      LEFT JOIN latest l ON l.date = p.date AND l.employee_id = p.employee
@@ -974,6 +980,36 @@ export function punchGapFor(
      GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11`,
     { store, date: dateParam(date), employee },
   ).then((rows) => rows[0] ?? null);
+}
+
+/**
+ * One clocked person-day's punches from the Timecard export, plus whether ADP
+ * flags the day as a gap and the latest decision status (server-side check
+ * before recording an edit of a closed punch).
+ */
+export function punchDayFor(
+  store: string,
+  date: string,
+  employee: string,
+): Promise<{ entries_json: string | null; has_gap: boolean; decision_status: string | null }> {
+  return q<{ entries_json: string | null; has_gap: boolean; decision_status: string | null }>(
+    `SELECT
+       (SELECT TO_JSON_STRING(ARRAY_AGG(
+          STRUCT(in_time AS \`in\`, out_time AS \`out\`, ROUND(IFNULL(total_hours, 0), 2) AS hours)
+          ORDER BY punch_index))
+        FROM ${fq("adp_punches")}
+        WHERE date = @date AND COALESCE(NULLIF(TRIM(canonical_name), ''), employee_id) = @employee
+       ) AS entries_json,
+       EXISTS (
+         SELECT 1 FROM ${fq("adp_timecard_gaps")}
+         WHERE store = @store AND date = @date AND employee_id = @employee
+       ) AS has_gap,
+       (SELECT status FROM ${fq("punch_gap_decisions")}
+        WHERE store = @store AND date = @date AND employee_id = @employee
+        ORDER BY decided_at DESC LIMIT 1
+       ) AS decision_status`,
+    { store, date: dateParam(date), employee },
+  ).then((rows) => rows[0] ?? { entries_json: null, has_gap: false, decision_status: null });
 }
 
 /** Day-level clocked shifts for coverage swimlanes (Issue #213). */

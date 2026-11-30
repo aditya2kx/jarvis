@@ -16,6 +16,7 @@ import {
   acceptPunchGapsAction,
   decidePunchGapAction,
   dismissPunchGapsAction,
+  editPunchEntryAction,
 } from "@/app/labor/actions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -53,6 +54,7 @@ import {
   summarizePunchGaps,
   timelineBounds,
   validateDecision,
+  validateEntryEdit,
   writableToAdp,
   type PunchGap,
   type PunchGapColumn,
@@ -143,6 +145,11 @@ function DecisionBadge({ gap }: { gap: PunchGap }) {
       <span className="whitespace-nowrap text-[11px] tabular-nums text-foreground/80">
         {decisionTimes(d)}
       </span>
+      {d.edit ? (
+        <span className="whitespace-nowrap text-[11px] tabular-nums text-muted-foreground">
+          was {rangeText(d.edit.prevIn, d.edit.prevOut)}
+        </span>
+      ) : null}
       <span
         className={cn("text-[11px]", line.tone)}
         title={d.error ?? undefined}
@@ -208,10 +215,6 @@ function GapActions({ gap, onDone }: { gap: PunchGap; onDone: () => void }) {
         )}
       </div>
     );
-  }
-
-  if (gap.kind === "ok") {
-    return <span className="block text-right text-xs text-muted-foreground/60">—</span>;
   }
 
   if (reviewOnly) {
@@ -333,6 +336,138 @@ function GapActions({ gap, onDone }: { gap: PunchGap; onDone: () => void }) {
       {error ? (
         <span className="text-[11px] text-destructive">{error}</span>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * Edit a closed punch on a day ADP does not flag (migration 100): change the In
+ * and/or Out of one entry. Records a decision only — Write to ADP sends it.
+ */
+function PunchEditActions({ gap, onDone }: { gap: PunchGap; onDone: () => void }) {
+  const { isPending, error, run, setError } = useConsoleAction();
+  const [editing, setEditing] = useState(false);
+  const closed = gap.entries
+    .map((e, index) => ({ ...e, index }))
+    .filter((e) => e.in && e.out);
+  const [times, setTimes] = useState(() => closed.map((e) => [e.in!, e.out!] as [string, string]));
+  const d = gap.decision;
+  const writing = d?.status === "applying";
+
+  function open() {
+    setTimes(closed.map((e) => [e.in!, e.out!]));
+    setError(null);
+    setEditing(true);
+  }
+
+  function save() {
+    const changed = closed.filter(
+      (e, i) => times[i]![0] !== e.in || times[i]![1] !== e.out,
+    );
+    if (changed.length !== 1) {
+      setError(changed.length ? "Change one punch at a time." : "Nothing changed.");
+      return;
+    }
+    const i = closed.indexOf(changed[0]!);
+    const input = {
+      date: gap.date,
+      employee: gap.employee,
+      index: changed[0]!.index,
+      inTime: times[i]![0],
+      outTime: times[i]![1],
+    };
+    const problem = validateEntryEdit(gap.entries, input);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    void run(() => editPunchEntryAction(input), { saving: "Saving…" }).then((ack) => {
+      if (ack.ok) {
+        setEditing(false);
+        onDone();
+      }
+    });
+  }
+
+  if (!editing) {
+    return (
+      <div className="flex items-start justify-end gap-1">
+        {d ? <DecisionBadge gap={gap} /> : null}
+        {writing || !closed.length ? null : d ? (
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label={`Edit punches for ${gap.employee} on ${gap.date}`}
+            onClick={open}
+          >
+            <PencilIcon />
+          </Button>
+        ) : (
+          <Button size="xs" variant="outline" onClick={open}>
+            <PencilIcon data-icon="inline-start" />
+            Edit
+          </Button>
+        )}
+      </div>
+    );
+  }
+
+  const set = (i: number, side: 0 | 1, v: string) => {
+    setTimes((prev) => prev.map((t, j) => (j === i ? (side ? [t[0], v] : [v, t[1]]) : t)));
+    setError(null);
+  };
+  return (
+    <div className="flex flex-col items-end gap-1">
+      {closed.map((e, i) => (
+        <div key={e.index} className="flex items-center gap-1">
+          <Input
+            type="time"
+            aria-label={`Clock-in time, punch ${i + 1}`}
+            value={times[i]![0]}
+            onChange={(ev) => set(i, 0, ev.target.value)}
+            className="h-7 w-[7.5rem] text-xs tabular-nums"
+          />
+          <Input
+            type="time"
+            aria-label={`Clock-out time, punch ${i + 1}`}
+            value={times[i]![1]}
+            onChange={(ev) => set(i, 1, ev.target.value)}
+            onKeyDown={(ev) => {
+              if (ev.key === "Enter") save();
+              if (ev.key === "Escape") setEditing(false);
+            }}
+            className="h-7 w-[7.5rem] text-xs tabular-nums"
+          />
+        </div>
+      ))}
+      <div className="flex items-center gap-1">
+        <span
+          className={cn(
+            "text-[11px]",
+            error ? "text-destructive" : "text-muted-foreground",
+          )}
+        >
+          {error ?? "Goes to ADP on Write to ADP"}
+        </span>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          disabled={isPending}
+          onClick={save}
+          aria-label="Save punch change"
+        >
+          <CheckIcon />
+        </Button>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          disabled={isPending}
+          onClick={() => setEditing(false)}
+          aria-label="Cancel edit"
+        >
+          <XIcon />
+        </Button>
+      </div>
     </div>
   );
 }
@@ -741,9 +876,9 @@ export function PunchGapsPanel({
           drops — those hours are missing from every chart above until fixed.
           A missing clock-out is closed at the end of the scheduled shift, or
           later if a late clock-in would otherwise pay less than the scheduled
-          hours; a completed punch is never changed. A scheduled day with no
-          punch suggests the scheduled shift — dismiss it if they didn&apos;t
-          work.
+          hours. A scheduled day with no punch suggests the scheduled shift —
+          dismiss it if they didn&apos;t work. Edit any other punch from its
+          row; nothing reaches ADP until Write to ADP.
           {summary.undecided > 0 && summary.suggestedHours > 0 ? (
             <>
               {" "}
@@ -913,7 +1048,11 @@ export function PunchGapsPanel({
                       <SuggestionCell gap={gap} />
                     </TableCell>
                     <TableCell className="text-right">
-                      <GapActions gap={gap} onDone={() => router.refresh()} />
+                      {gap.kind === "ok" ? (
+                        <PunchEditActions gap={gap} onDone={() => router.refresh()} />
+                      ) : (
+                        <GapActions gap={gap} onDone={() => router.refresh()} />
+                      )}
                     </TableCell>
                   </TableRow>
                 ))}

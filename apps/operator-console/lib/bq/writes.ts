@@ -1242,15 +1242,18 @@ export async function recordPunchGapDecision(row: {
   note: string | null;
   status: string;
   decided_by: string;
+  /** Edit of a closed punch: what ADP showed (migration 100). */
+  prev_in_time?: string | null;
+  prev_out_time?: string | null;
 }): Promise<string> {
   const decisionId = crypto.randomUUID();
   await mutate(
     `INSERT INTO ${fq("punch_gap_decisions")} (
        decision_id, store, date, employee_id, action, in_time, out_time,
-       open_entry_index, note, status, decided_by, decided_at
+       open_entry_index, note, status, decided_by, decided_at, prev_in_time, prev_out_time
      ) VALUES (
        @id, @store, @date, @employee, @action, @in_time, @out_time,
-       @open_idx, @note, @status, @by, CURRENT_TIMESTAMP()
+       @open_idx, @note, @status, @by, CURRENT_TIMESTAMP(), @prev_in, @prev_out
      )`,
     {
       id: decisionId,
@@ -1264,8 +1267,17 @@ export async function recordPunchGapDecision(row: {
       note: row.note,
       status: row.status,
       by: row.decided_by,
+      prev_in: row.prev_in_time ?? null,
+      prev_out: row.prev_out_time ?? null,
     },
-    { in_time: "STRING", out_time: "STRING", open_idx: "INT64", note: "STRING" },
+    {
+      in_time: "STRING",
+      out_time: "STRING",
+      open_idx: "INT64",
+      note: "STRING",
+      prev_in: "STRING",
+      prev_out: "STRING",
+    },
   );
   return decisionId;
 }

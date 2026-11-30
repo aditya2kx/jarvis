@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""skills/adp_run_automation/timecard_fix_backend - write an operator-approved
-clock-out into an open ADP timecard entry (Issue #356).
+"""skills/adp_run_automation/timecard_fix_backend - write operator-approved
+punch fixes into ADP timecard entries (Issue #356).
 
-The ONLY write this module makes: fill the Out Time of an entry ADP shows as
-open ("Out Time Blank · Missing Out Punch"), attach a comment, Save once. It
-never edits a completed entry, never deletes, never touches payroll.
+The only writes this module makes: fill the Out Time of an entry ADP shows as
+open ("Out Time Blank · Missing Out Punch"), add an entry on a day with none,
+or change the In/Out of one closed entry the operator edited — each with a
+comment and a single Save. It never deletes and never touches payroll.
 
 Selectors calibrated live 2026-10-03 against RUN > Time > Timecards: the day
 panel (``Show details for Monday, September 21st``) lists each entry with an
@@ -106,6 +107,15 @@ def comment_text(
     return text[:COMMENT_MAX]
 
 
+def edit_comment_text(
+    *, prev_in: str, prev_out: str, in_time: str, out_time: str, decided_by: str,
+) -> str:
+    text = (f"Punch changed from {to_ampm(prev_in)} - {to_ampm(prev_out)} to "
+            f"{to_ampm(in_time)} - {to_ampm(out_time)} via BHAGA Operator Console; "
+            f"approved by {decided_by}.")
+    return text[:COMMENT_MAX]
+
+
 def apply_out_punch(
     ui: TimecardUi,
     *,
@@ -176,6 +186,79 @@ def apply_out_punch(
     return ApplyResult(
         FAILED,
         f"verify: ADP shows {got} after Save, wanted {(expect_in, out_time)}"
+        + (f" ({verify_err})" if verify_err else ""),
+        ev,
+    )
+
+
+def apply_entry_edit(
+    ui: TimecardUi,
+    *,
+    date: datetime.date,
+    entry_index: int,
+    expect: tuple[str, str],
+    new: tuple[str, str],
+    comment: str,
+) -> ApplyResult:
+    """Change one closed entry from ``expect`` to ``new`` (both ``(in, out)``).
+
+    Writes only while ADP still shows ``expect`` at ``entry_index``: an entry
+    already at ``new`` is ``already_resolved``, anything else (changed in ADP
+    since the operator's edit) is ``failed`` with no write. Saves once, never
+    retries, ``applied`` only when a fresh read shows ``new``.
+    """
+    in_time, out_time = new
+    if to_minutes(out_time) <= to_minutes(in_time):
+        return ApplyResult(FAILED, f"out {out_time} is not after in {in_time}")
+    try:
+        entries = parse_day_panel(ui.open_day(day_button_label(date)))
+    except Exception as exc:  # noqa: BLE001 — day not visible (other pay period, etc.)
+        return ApplyResult(FAILED, f"open-day: {type(exc).__name__}: {exc}"[:300],
+                           ui.evidence("open-day"))
+    got = entries[entry_index] if entry_index < len(entries) else None
+    if got == new:
+        ui.back()
+        return ApplyResult(ALREADY_RESOLVED, f"ADP already shows {new}")
+    if got != expect:
+        ev = ui.evidence("entry-changed")
+        ui.back()
+        return ApplyResult(FAILED, f"ADP entry {entry_index} is {got}, expected {expect} — "
+                                   f"changed since the edit; edit it again", ev)
+
+    step = "edit"
+    try:
+        ui.edit_entry(entry_index)
+        step = "fill-in"
+        ui.fill_in_time(to_ampm(in_time))
+        step = "fill-out"
+        ui.fill_out_time(to_ampm(out_time))
+        step = "comment"
+        ui.add_comment(comment)
+    except Exception as exc:  # noqa: BLE001 — nothing saved yet; discard the edit
+        ev = ui.evidence(step)
+        ui.back()
+        return ApplyResult(FAILED, f"{step}: {type(exc).__name__}: {exc}"[:300], ev)
+
+    try:
+        ui.save()
+    except Exception as exc:  # noqa: BLE001 — Save may or may not have landed
+        ev = ui.evidence("save")
+        return ApplyResult(FAILED, f"save: {type(exc).__name__}: {exc}"[:300], ev)
+
+    try:
+        after = parse_day_panel(ui.day_snapshot())
+        verify_err = None
+    except Exception as exc:  # noqa: BLE001
+        after, verify_err = [], f"{type(exc).__name__}: {exc}"
+    got = after[entry_index] if entry_index < len(after) else None
+    if got == new:
+        ui.back()
+        return ApplyResult(APPLIED)
+    ev = ui.evidence("verify")
+    ui.back()
+    return ApplyResult(
+        FAILED,
+        f"verify: ADP shows {got} after Save, wanted {new}"
         + (f" ({verify_err})" if verify_err else ""),
         ev,
     )

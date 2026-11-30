@@ -66,7 +66,17 @@ export interface PunchGapRow {
   decision_error: string | null;
   decided_by: string | null;
   decided_at: string | null;
+  decision_entry_index?: number | null;
+  decision_prev_in_time?: string | null;
+  decision_prev_out_time?: string | null;
   [key: string]: unknown;
+}
+
+/** An edit of a closed entry: which entry, and what ADP showed when it was edited. */
+export interface PunchEdit {
+  index: number;
+  prevIn: string;
+  prevOut: string;
 }
 
 export interface PunchGap {
@@ -93,6 +103,7 @@ export interface PunchGap {
     error: string | null;
     by: string | null;
     at: string | null;
+    edit: PunchEdit | null;
   } | null;
 }
 
@@ -144,6 +155,9 @@ type DecisionColumns = Pick<
   | "decision_error"
   | "decided_by"
   | "decided_at"
+  | "decision_entry_index"
+  | "decision_prev_in_time"
+  | "decision_prev_out_time"
 >;
 
 type CoworkerShift = { date: string; employee: string; in_time: string | null; out_time: string | null };
@@ -159,6 +173,14 @@ function toDecision(r: DecisionColumns): PunchGap["decision"] {
         error: r.decision_error,
         by: r.decided_by,
         at: r.decided_at,
+        edit:
+          r.decision_prev_out_time && r.decision_prev_in_time && r.decision_entry_index != null
+            ? {
+                index: Number(r.decision_entry_index),
+                prevIn: r.decision_prev_in_time,
+                prevOut: r.decision_prev_out_time,
+              }
+            : null,
       }
     : null;
 }
@@ -306,6 +328,36 @@ export function validateDecision(
     : null;
 }
 
+export type EntryEditInput = {
+  date: string;
+  employee: string;
+  index: number;
+  inTime: string;
+  outTime: string;
+};
+
+/**
+ * Validate new times for one closed entry against the day's entries; returns an
+ * error string or null. Shared by the inline hint and the server action.
+ */
+export function validateEntryEdit(
+  entries: PunchEntry[],
+  input: Pick<EntryEditInput, "index" | "inTime" | "outTime">,
+): string | null {
+  const entry = entries[input.index];
+  if (!entry?.in || !entry.out) return "That punch is no longer closed in ADP — refresh the page.";
+  const a = toMinutes(input.inTime);
+  const b = toMinutes(input.outTime);
+  if (a == null || b == null) return "Enter both In and Out times.";
+  if (b <= a) return "Out must be after In.";
+  if (input.inTime === entry.in && input.outTime === entry.out) return "Nothing changed.";
+  const overlaps = entries.some((e, i) => {
+    if (i === input.index || !e.in || !e.out) return false;
+    return a < toMinutes(e.out)! && toMinutes(e.in)! < b;
+  });
+  return overlaps ? "Overlaps another punch that day." : null;
+}
+
 export interface PunchGapSummary {
   total: number;
   undecided: number;
@@ -318,8 +370,8 @@ export interface PunchGapSummary {
  * row is dismissed — so an accepted row stays visible and revertible until then.
  */
 export function isOpenGap(gap: PunchGap): boolean {
-  if (gap.kind === "ok") return false;
   const d = gap.decision;
+  if (gap.kind === "ok" && !d?.edit) return false;
   if (!d) return true;
   if (d.action === "reject") return false;
   return d.status !== "applied" && d.status !== "already_resolved";
@@ -435,13 +487,16 @@ export function pct(min: number, bounds: { start: number; end: number }): number
 
 /**
  * Accepted/edited punches not yet in ADP (or whose write failed) — what the
- * "Write to ADP" button sends: a clock-out for an open entry, or a whole new
- * entry for a scheduled day with no punch.
+ * "Write to ADP" button sends: a clock-out for an open entry, a whole new
+ * entry for a scheduled day with no punch, or new times for a closed punch.
  */
 export function writableToAdp(gaps: PunchGap[]): PunchGap[] {
   return gaps.filter(
     (g) =>
-      (g.kind === "missing_out" || g.kind === "missing_out_after_break" || g.kind === "no_entry") &&
+      (g.kind === "missing_out" ||
+        g.kind === "missing_out_after_break" ||
+        g.kind === "no_entry" ||
+        (g.kind === "ok" && g.decision?.edit != null)) &&
       g.decision != null &&
       g.decision.id != null &&
       g.decision.action !== "reject" &&

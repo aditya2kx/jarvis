@@ -410,6 +410,9 @@ function NumberField({
   min: number;
   onChange: (v: number) => void;
 }) {
+  // While focused, keep what the user typed: mid-entry can be "" or below `min`
+  // (e.g. "3" on the way to "35"), and forcing the saved value back blocks editing.
+  const [typing, setTyping] = useState<string | null>(null);
   return (
     <label className="flex flex-col gap-1">
       <span className="text-xs text-muted-foreground">{label}</span>
@@ -418,10 +421,14 @@ function NumberField({
           type="number"
           min={min}
           step={step}
-          value={value}
+          value={typing ?? value}
+          onFocus={() => setTyping(String(value))}
+          onBlur={() => setTyping(null)}
           onChange={(e) => {
-            const v = Number(e.target.value);
-            if (Number.isFinite(v) && v >= min) onChange(v);
+            const raw = e.target.value;
+            setTyping(raw);
+            const v = Number(raw);
+            if (raw !== "" && Number.isFinite(v) && v >= min) onChange(v);
           }}
           className="h-7 w-16 text-xs tabular-nums"
         />

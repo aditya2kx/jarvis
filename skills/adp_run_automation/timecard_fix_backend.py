@@ -545,8 +545,10 @@ class PlaywrightTimecardUi:
         print(f"[punch-fix] BREADCRUMB {tag} aria={lines[:25]}")
 
     def delete_entry(self, index: int) -> None:
-        """Actions → Delete on one entry, confirming ADP's prompt when it asks."""
-        before = len(parse_day_panel(self._snap()))
+        """Actions → Delete on one entry. ADP greys the entry out and swaps its
+        Actions menu for "Undo" until Save, so the Undo is the sign it took."""
+        undo = self.frame.get_by_role("button", name="Undo", exact=True)
+        before = undo.count()
         self.frame.get_by_role("button", name="Actions").nth(index).click(timeout=10_000)
         self.page.wait_for_timeout(600)
         menu = self.frame.get_by_role("menuitem", name="Delete", exact=True)
@@ -560,11 +562,11 @@ class PlaywrightTimecardUi:
             last(confirm).click(timeout=10_000)
             self.page.wait_for_timeout(800)
         for _ in range(10):
-            if len(parse_day_panel(self._snap())) < before:
+            if undo.count() > before:
                 return
             self.page.wait_for_timeout(500)
-        self._breadcrumb("delete-still-listed", ("button", "dialog", "delete"))
-        raise RuntimeError("entry still listed after Delete")
+        self._breadcrumb("delete-not-marked", ("button", "dialog", "delete"))
+        raise RuntimeError("entry not marked for delete (no Undo)")
 
     def open_add_entry(self, date: datetime.date) -> Optional[str]:
         """Open the add-entry form; if the day already has entries, open its

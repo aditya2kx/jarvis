@@ -58,6 +58,12 @@ class FakeUi:
     def fill_in_time(self, ampm):
         self._step(f"fill-in:{ampm}")
 
+    def add_entry_on_day(self):
+        self._step("add-on-day")
+
+    def delete_entry(self, index):
+        self._step(f"delete:{index}")
+
     def add_comment(self, text):
         self._step("comment")
 
@@ -270,3 +276,97 @@ def test_add_entry_label_and_new_entry_comment():
     text = tfb.comment_text(out_time="20:30", in_time="13:30", decided_by="a@b", rule="scheduled_shift")
     assert text.startswith("Missing punch entered as 01:30 PM - 08:30 PM")
     assert "the scheduled shift" in text
+
+
+# Dolce, Tue Nov 17: one closed entry, then the same day with an 8:30–8:31 PM entry added.
+ONE = CLOSED_PANEL.replace("09:00 AM", "02:00 PM").replace("03:00 PM", "08:00 PM")
+TWO = ONE.replace("  - button \"Save\"\n", "") + (
+    "  - heading \"Time Entry\" [level=3]\n  - button \"Actions\"\n"
+    "  - text: In Time 08:30 PM Out Time 08:31 PM Total Hours 0:01HRS\n  - button \"Save\"\n")
+EXTRA = ("20:30", "20:31")
+
+
+def add_more(ui, new=EXTRA):
+    return tfb.apply_added_entry(ui, date=D, new=new, comment="c")
+
+
+def delete(ui, idx=1, expect=EXTRA):
+    return tfb.apply_entry_delete(ui, date=D, entry_index=idx, expect=expect)
+
+
+def test_parse_two_entries():
+    assert tfb.parse_day_panel(TWO) == [("14:00", "20:00"), EXTRA]
+
+
+def test_add_alongside_existing_saves_once_and_verifies():
+    ui = FakeUi(ONE, after_save=TWO)
+    assert add_more(ui) == tfb.ApplyResult(tfb.APPLIED)
+    assert ui.calls == ["open:Monday, September 21st", "add-on-day", "fill-in:08:30 PM",
+                        "fill:08:31 PM", "comment", "save", "read", "back"]
+
+
+def test_add_already_in_adp_writes_nothing():
+    ui = FakeUi(TWO)
+    assert add_more(ui).status == tfb.ALREADY_RESOLVED
+    assert "save" not in ui.calls and "add-on-day" not in ui.calls
+
+
+def test_add_overlapping_an_entry_fails_without_writing():
+    ui = FakeUi(ONE)
+    res = add_more(ui, new=("19:30", "20:30"))
+    assert res.status == tfb.FAILED and "overlaps" in res.error
+    assert "save" not in ui.calls and "add-on-day" not in ui.calls
+
+
+def test_add_backwards_never_opens_adp():
+    ui = FakeUi(ONE)
+    assert add_more(ui, new=("20:31", "20:30")).status == tfb.FAILED
+    assert ui.calls == []
+
+
+def test_add_failure_before_save_discards():
+    ui = FakeUi(ONE, fail_at="comment")
+    res = add_more(ui)
+    assert res.status == tfb.FAILED and "save" not in ui.calls and ui.calls[-1] == "back"
+
+
+def test_add_read_back_must_keep_the_other_entries():
+    only_new = TWO.split("  - heading \"Time Entry\"")[0] + TWO.split("08:00 PM Total Hours 6:00HRS\n")[1]
+    res = add_more(FakeUi(ONE, after_save=only_new))
+    assert res.status == tfb.FAILED and res.error.startswith("verify")
+
+
+def test_delete_saves_once_and_verifies_by_read_back():
+    ui = FakeUi(TWO, after_save=ONE)
+    assert delete(ui) == tfb.ApplyResult(tfb.APPLIED)
+    assert ui.calls == ["open:Monday, September 21st", "delete:1", "save", "read", "back"]
+
+
+def test_delete_already_gone_writes_nothing():
+    ui = FakeUi(ONE)
+    assert delete(ui).status == tfb.ALREADY_RESOLVED
+    assert "save" not in ui.calls and not any(c.startswith("delete") for c in ui.calls)
+
+
+def test_delete_of_a_changed_entry_fails_without_writing():
+    ui = FakeUi(TWO)
+    res = delete(ui, idx=0)
+    assert res.status == tfb.FAILED and "changed since the delete" in res.error
+    assert "save" not in ui.calls and not any(c.startswith("delete") for c in ui.calls)
+
+
+def test_delete_step_failure_discards():
+    ui = FakeUi(TWO, fail_at="delete:1")
+    res = delete(ui)
+    assert res.status == tfb.FAILED and res.error.startswith("delete:")
+    assert "save" not in ui.calls
+
+
+def test_delete_read_back_mismatch_is_failed():
+    res = delete(FakeUi(TWO, after_save=TWO))
+    assert res.status == tfb.FAILED and res.error.startswith("verify")
+
+
+def test_added_comment_text():
+    assert tfb.added_comment_text(in_time="20:30", out_time="20:31", decided_by="a@b") == (
+        "Punch added 08:30 PM - 08:31 PM via BHAGA Operator Console; approved by a@b.")

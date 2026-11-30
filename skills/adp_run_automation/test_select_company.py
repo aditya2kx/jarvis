@@ -65,17 +65,17 @@ class SelectCompany(unittest.TestCase):
 class CompanyPage:
     """RUN with one login over several companies: a footer Client ID and a Company List."""
 
-    def __init__(self, active, *, menu=True):
+    def __init__(self, active, *, menu=("sidebar", "legacy")):
         self.active, self.menu, self.listing, self.url = active, menu, False, DASHBOARD
-        self.list_opens = 0
+        self.list_opens, self.reloads = 0, 0
 
     def evaluate(self, js, iid=None):
         if js == r._FOOTER_CLIENT_ID_JS:
             return ["29808083"] if self.listing else ([self.active] if self.active else [])
         if js == r._OPEN_COMPANY_LIST_JS:
-            if self.menu:
+            if ("sidebar" if iid else "legacy") in self.menu:
                 self.listing, self.list_opens = True, self.list_opens + 1
-            return None
+            return True
         if js == r.COMPANY_ROW_JS:
             self.want = iid
             return {"list": self.listing, "rows": int(self.listing), "link": self.listing}
@@ -94,6 +94,9 @@ class CompanyPage:
 
     def wait_for_load_state(self, _state):
         pass
+
+    def reload(self, **_kw):
+        self.reloads += 1
 
 
 class EnsureCompany(unittest.TestCase):
@@ -116,12 +119,25 @@ class EnsureCompany(unittest.TestCase):
         self.assertEqual(page.active, "32653321")
         self.assertEqual(page.list_opens, 1)
 
+    def test_multi_company_shell_opens_through_the_sidebar(self):
+        page = CompanyPage("30109821", menu=("sidebar",))
+        r._ensure_company(page, store="houston")
+        self.assertEqual(page.active, "32653321")
+
+    def test_legacy_menu_still_works_when_the_sidebar_does_not(self):
+        page = CompanyPage("30109821", menu=("legacy",))
+        with mock.patch.object(r.time, "monotonic", side_effect=_clock(step=3.0)):
+            r._ensure_company(page, store="houston")
+        self.assertEqual(page.active, "32653321")
+        self.assertEqual(page.reloads, 0)
+
     def test_switch_that_does_not_take_raises_naming_both_ids(self):
-        page = CompanyPage("30109821", menu=False)
+        page = CompanyPage("30109821", menu=())
         with mock.patch.object(r, "_raise_with_evidence", side_effect=RuntimeError("wrong")) as rwe, \
                 mock.patch.object(r.time, "monotonic", side_effect=_clock()):
             with self.assertRaises(RuntimeError):
                 r._ensure_company(page, store="houston")
+        self.assertEqual(page.reloads, 1)
         reason = rwe.call_args.kwargs["reason"]
         self.assertIn("30109821", reason)
         self.assertIn("32653321", reason)

@@ -3,9 +3,10 @@
 punch fixes into ADP timecard entries (Issue #356).
 
 The only writes this module makes: fill the Out Time of an entry ADP shows as
-open ("Out Time Blank · Missing Out Punch"), add an entry on a day with none,
-or change the In/Out of one closed entry the operator edited — each with a
-comment and a single Save. It never deletes and never touches payroll.
+open ("Out Time Blank · Missing Out Punch"), add an entry (on a day with none
+or alongside existing ones), change the In/Out of one closed entry, or delete
+one closed entry — each operator-approved, with a single Save. It never touches
+payroll.
 
 Selectors calibrated live 2026-10-03 against RUN > Time > Timecards: the day
 panel (``Show details for Monday, September 21st``) lists each entry with an
@@ -53,6 +54,8 @@ class TimecardUi(Protocol):
     def edit_entry(self, index: int) -> None: ...
     def fill_out_time(self, ampm: str) -> None: ...
     def open_add_entry(self, date: datetime.date) -> Optional[str]: ...  # None: day has entries
+    def add_entry_on_day(self) -> None: ...  # open day panel → new blank entry
+    def delete_entry(self, index: int) -> None: ...
     def fill_in_time(self, ampm: str) -> None: ...
     def add_comment(self, text: str) -> None: ...
     def save(self) -> None: ...
@@ -114,6 +117,146 @@ def edit_comment_text(
             f"{to_ampm(in_time)} - {to_ampm(out_time)} via BHAGA Operator Console; "
             f"approved by {decided_by}.")
     return text[:COMMENT_MAX]
+
+
+def added_comment_text(*, in_time: str, out_time: str, decided_by: str) -> str:
+    text = (f"Punch added {to_ampm(in_time)} - {to_ampm(out_time)} via BHAGA Operator "
+            f"Console; approved by {decided_by}.")
+    return text[:COMMENT_MAX]
+
+
+def _overlaps(a: tuple[str, str], b: tuple[Optional[str], Optional[str]]) -> bool:
+    if b[0] is None or b[1] is None:
+        return False
+    return to_minutes(a[0]) < to_minutes(b[1]) and to_minutes(b[0]) < to_minutes(a[1])
+
+
+def _save_and_read(ui: TimecardUi) -> tuple[Optional[list], Optional[ApplyResult], Optional[str]]:
+    """Save once, then read the day back: (entries, failure, read error)."""
+    try:
+        ui.save()
+    except Exception as exc:  # noqa: BLE001 — Save may or may not have landed
+        ev = ui.evidence("save")
+        return None, ApplyResult(FAILED, f"save: {type(exc).__name__}: {exc}"[:300], ev), None
+    try:
+        return parse_day_panel(ui.day_snapshot()), None, None
+    except Exception as exc:  # noqa: BLE001
+        return [], None, f"{type(exc).__name__}: {exc}"
+
+
+def apply_added_entry(
+    ui: TimecardUi,
+    *,
+    date: datetime.date,
+    new: tuple[str, str],
+    comment: str,
+) -> ApplyResult:
+    """Add one closed entry ``new`` to a day that already has punches.
+
+    An identical entry already in ADP is ``already_resolved`` (a repeat click or
+    a hand fix); one that would overlap an existing entry is ``failed`` with no
+    write. Saves once, never retries, ``applied`` only when a fresh read shows
+    ``new`` beside every entry that was there before.
+    """
+    in_time, out_time = new
+    if to_minutes(out_time) <= to_minutes(in_time):
+        return ApplyResult(FAILED, f"out {out_time} is not after in {in_time}")
+    try:
+        before = parse_day_panel(ui.open_day(day_button_label(date)))
+    except Exception as exc:  # noqa: BLE001 — day not visible (other pay period, etc.)
+        return ApplyResult(FAILED, f"open-day: {type(exc).__name__}: {exc}"[:300],
+                           ui.evidence("open-day"))
+    if new in before:
+        ui.back()
+        return ApplyResult(ALREADY_RESOLVED, f"ADP already shows {new}")
+    if any(_overlaps(new, e) for e in before):
+        ev = ui.evidence("add-overlap")
+        ui.back()
+        return ApplyResult(FAILED, f"{new} overlaps ADP entries {before} — changed since "
+                                   f"the change; make it again", ev)
+
+    step = "add"
+    try:
+        ui.add_entry_on_day()
+        step = "fill-in"
+        ui.fill_in_time(to_ampm(in_time))
+        step = "fill-out"
+        ui.fill_out_time(to_ampm(out_time))
+        step = "comment"
+        ui.add_comment(comment)
+    except Exception as exc:  # noqa: BLE001 — nothing saved yet; discard the form
+        ev = ui.evidence(step)
+        ui.back()
+        return ApplyResult(FAILED, f"{step}: {type(exc).__name__}: {exc}"[:300], ev)
+
+    after, failed, verify_err = _save_and_read(ui)
+    if failed:
+        return failed
+    if new in after and all(after.count(e) >= before.count(e) for e in before):
+        ui.back()
+        return ApplyResult(APPLIED)
+    ev = ui.evidence("verify")
+    ui.back()
+    return ApplyResult(
+        FAILED,
+        f"verify: ADP shows {after} after Save, wanted {before} plus {new}"
+        + (f" ({verify_err})" if verify_err else ""),
+        ev,
+    )
+
+
+def apply_entry_delete(
+    ui: TimecardUi,
+    *,
+    date: datetime.date,
+    entry_index: int,
+    expect: tuple[str, str],
+) -> ApplyResult:
+    """Delete the closed entry ``expect`` at ``entry_index``.
+
+    An entry no longer anywhere on the day is ``already_resolved``; a different
+    entry at ``entry_index`` (ADP changed since the operator's delete) is
+    ``failed`` with no write. Saves once, never retries, ``applied`` only when a
+    fresh read shows one fewer ``expect`` and every other entry still there.
+    """
+    try:
+        before = parse_day_panel(ui.open_day(day_button_label(date)))
+    except Exception as exc:  # noqa: BLE001 — day not visible (other pay period, etc.)
+        return ApplyResult(FAILED, f"open-day: {type(exc).__name__}: {exc}"[:300],
+                           ui.evidence("open-day"))
+    if expect not in before:
+        ui.back()
+        return ApplyResult(ALREADY_RESOLVED, f"ADP no longer shows {expect}")
+    got = before[entry_index] if entry_index < len(before) else None
+    if got != expect:
+        ev = ui.evidence("entry-changed")
+        ui.back()
+        return ApplyResult(FAILED, f"ADP entry {entry_index} is {got}, expected {expect} — "
+                                   f"changed since the delete; delete it again", ev)
+
+    try:
+        ui.delete_entry(entry_index)
+    except Exception as exc:  # noqa: BLE001 — nothing saved yet; discard
+        ev = ui.evidence("delete")
+        ui.back()
+        return ApplyResult(FAILED, f"delete: {type(exc).__name__}: {exc}"[:300], ev)
+
+    after, failed, verify_err = _save_and_read(ui)
+    if failed:
+        return failed
+    want = list(before)
+    want.remove(expect)
+    if sorted(after, key=str) == sorted(want, key=str):
+        ui.back()
+        return ApplyResult(APPLIED)
+    ev = ui.evidence("verify")
+    ui.back()
+    return ApplyResult(
+        FAILED,
+        f"verify: ADP shows {after} after Save, wanted {want}"
+        + (f" ({verify_err})" if verify_err else ""),
+        ev,
+    )
 
 
 def apply_out_punch(
@@ -330,6 +473,7 @@ class PlaywrightTimecardUi:
         self.page = page
         self.frame = page.frame_locator(f'iframe[name="{tub.TIMECARDS_FRAME_NAME}"]')
         self.evidence_dir = evidence_dir
+        self._adding = False
 
     def _snap(self) -> str:
         return self.frame.locator("body").aria_snapshot(timeout=10_000)
@@ -352,7 +496,7 @@ class PlaywrightTimecardUi:
         return runner._wait_timecards_employee(self.page, name)
 
     def open_day(self, label: str) -> str:
-        self._label = label
+        self._label, self._adding = label, False
         self.frame.get_by_role("button", name=f"Show details for {label}").click(timeout=10_000)
         return self._wait_panel()
 
@@ -365,10 +509,35 @@ class PlaywrightTimecardUi:
             return self.open_day(self._label)
 
     def edit_entry(self, index: int) -> None:
+        self._adding = False
         self.frame.get_by_role("button", name="Actions").nth(index).click(timeout=10_000)
         self.page.wait_for_timeout(600)
         self.frame.get_by_role("menuitem", name="Edit", exact=True).click(timeout=10_000)
         self._wait_panel(editing=True)
+
+    def add_entry_on_day(self) -> None:
+        """The day panel's "Add new entry" link appends a blank entry form."""
+        self._adding = True
+        self.frame.get_by_text("Add new entry", exact=True).last.click(timeout=10_000)
+        self._wait_panel(editing=True)
+
+    def delete_entry(self, index: int) -> None:
+        """Actions → Delete on one entry, confirming ADP's prompt when it asks."""
+        before = len(parse_day_panel(self._snap()))
+        self.frame.get_by_role("button", name="Actions").nth(index).click(timeout=10_000)
+        self.page.wait_for_timeout(600)
+        self.frame.get_by_role("menuitem", name="Delete", exact=True).click(timeout=10_000)
+        self.page.wait_for_timeout(800)
+        confirm = self.frame.get_by_role(
+            "button", name=re.compile(r"^(yes|delete|confirm|ok)\b", re.IGNORECASE))
+        if confirm.count():
+            confirm.last.click(timeout=10_000)
+            self.page.wait_for_timeout(800)
+        for _ in range(10):
+            if len(parse_day_panel(self._snap())) < before:
+                return
+            self.page.wait_for_timeout(500)
+        raise RuntimeError("entry still listed after Delete")
 
     def open_add_entry(self, date: datetime.date) -> Optional[str]:
         """Open the add-entry form; if the day already has entries, open its
@@ -382,7 +551,11 @@ class PlaywrightTimecardUi:
         return self.open_day(self._label)
 
     def _fill_time(self, name: str, ampm: str) -> None:
-        box = self.frame.get_by_role("textbox", name=name, exact=True)
+        boxes = self.frame.get_by_role("textbox", name=name, exact=True)
+        # A new entry is appended below the day's others; an edit has exactly one form.
+        if boxes.count() > 1 and not self._adding:
+            raise RuntimeError(f"{boxes.count()} {name!r} boxes open; expected one")
+        box = boxes.last
         box.fill(ampm, timeout=10_000)
         box.press("Tab")
         self.page.wait_for_timeout(400)
@@ -397,7 +570,9 @@ class PlaywrightTimecardUi:
         self._fill_time("Out Time", ampm)
 
     def add_comment(self, text: str) -> None:
-        region = self.frame.get_by_role("region", name="Time Entry")
+        # The entry being written is the one with input boxes; others on the day are read-only.
+        region = self.frame.get_by_role("region", name="Time Entry").filter(
+            has=self.frame.get_by_role("textbox")).last
         region.get_by_role("button", name="Add new comment").click(timeout=10_000)
         # sdf-textarea keeps its <textarea> in a shadow root; role lookup misses it headless.
         note = self.frame.locator('[data-e2e="comment-note"] textarea')

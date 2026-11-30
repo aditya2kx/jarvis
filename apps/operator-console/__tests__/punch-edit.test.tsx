@@ -56,7 +56,8 @@ describe("Punches: edit a closed punch", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save punch change" }));
     await waitFor(() => expect(editPunchEntryAction).toHaveBeenCalledTimes(1));
     expect(editPunchEntryAction).toHaveBeenCalledWith({
-      date: "2026-11-17", employee: "Johnson, Dolce", index: 0, inTime: "14:00", outTime: "20:01",
+      date: "2026-11-17", employee: "Johnson, Dolce", op: "edit", index: 0, inTime: "14:00",
+      outTime: "20:01",
     });
   });
 
@@ -81,6 +82,53 @@ describe("Punches: edit a closed punch", () => {
     expect(screen.getByText("Not yet in ADP")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /edit punches for johnson, dolce/i }));
     expect(screen.getByLabelText("Clock-out time, punch 1")).toHaveValue("20:01");
+  });
+
+  it("records an added punch beside the existing one", async () => {
+    show(day());
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add punch" }));
+    fireEvent.change(screen.getByLabelText("Clock-in time, new punch"), { target: { value: "20:30" } });
+    fireEvent.change(screen.getByLabelText("Clock-out time, new punch"), { target: { value: "20:31" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save punch change" }));
+    await waitFor(() => expect(editPunchEntryAction).toHaveBeenCalledTimes(1));
+    expect(editPunchEntryAction).toHaveBeenCalledWith({
+      date: "2026-11-17", employee: "Johnson, Dolce", op: "add", index: null, inTime: "20:30",
+      outTime: "20:31",
+    });
+  });
+
+  it("records a deleted punch, and refuses two changes at once", async () => {
+    show(day({ entries_json: JSON.stringify([
+      { in: "14:00", out: "20:00", hours: 6 }, { in: "20:30", out: "20:31", hours: 0.02 },
+    ]) }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete punch 2" }));
+    expect(screen.getByLabelText("Clock-out time, punch 2")).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Clock-out time, punch 1"), { target: { value: "20:01" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save punch change" }));
+    expect(screen.getByText("Change one punch at a time.")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Clock-out time, punch 1"), { target: { value: "20:00" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save punch change" }));
+    await waitFor(() => expect(editPunchEntryAction).toHaveBeenCalledTimes(1));
+    expect(editPunchEntryAction).toHaveBeenCalledWith({
+      date: "2026-11-17", employee: "Johnson, Dolce", op: "delete", index: 1, inTime: null,
+      outTime: null,
+    });
+  });
+
+  it("shows a pending delete and reopens with that punch marked", () => {
+    show(day({
+      entries_json: JSON.stringify([
+        { in: "14:00", out: "20:00", hours: 6 }, { in: "20:30", out: "20:31", hours: 0.02 },
+      ]),
+      decision_id: "x1", decision_action: "delete_entry", decision_status: "recorded",
+      decision_entry_index: 1, decision_prev_in_time: "20:30", decision_prev_out_time: "20:31",
+    }));
+    expect(screen.getByText("Deleted")).toBeInTheDocument();
+    expect(screen.getByText("delete 8:30 PM – 8:31 PM")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /edit punches for johnson, dolce/i }));
+    expect(screen.getByRole("button", { name: "Keep punch 2" })).toBeInTheDocument();
   });
 
   it("locks the row while its change is being written to ADP", () => {

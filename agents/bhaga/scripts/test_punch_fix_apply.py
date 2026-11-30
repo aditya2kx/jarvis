@@ -175,6 +175,8 @@ def _fake_write_session(monkeypatch, resync, rows=None):
     monkeypatch.setattr(tfb, "apply_new_entry", landed("new"))
     monkeypatch.setattr(tfb, "apply_entry_edit", landed("edit"))
     monkeypatch.setattr(tfb, "apply_out_punch", landed("out"))
+    monkeypatch.setattr(tfb, "apply_added_entry", landed("add"))
+    monkeypatch.setattr(tfb, "apply_entry_delete", landed("delete"))
     monkeypatch.setattr(pfa, "_resync_in_session", resync)
     statuses.calls = calls
     statuses.selected = selected
@@ -204,6 +206,55 @@ def test_closed_punch_edit_without_a_gap_row_goes_to_apply_entry_edit(monkeypatc
     assert kw["comment"].startswith("Punch changed from 02:00 PM - 08:00 PM to 02:00 PM - 08:01 PM")
     # The export's "Johnson Dolce J" is picked in the Timecards menu as "Johnson, Dolce J".
     assert statuses.selected == ["Johnson, Dolce J"]
+
+
+DOLCE_ADD = {**DOLCE_EDIT, "decision_id": "d4", "action": "add_entry", "in_time": "20:30",
+             "out_time": "20:31", "open_entry_index": None, "prev_in_time": None,
+             "prev_out_time": None}
+DOLCE_DELETE = {**DOLCE_EDIT, "decision_id": "d5", "action": "delete_entry", "in_time": None,
+                "out_time": None, "open_entry_index": 1, "prev_in_time": "20:30",
+                "prev_out_time": "20:31"}
+
+
+def test_added_entry_goes_to_apply_added_entry(monkeypatch):
+    statuses = _fake_write_session(monkeypatch, lambda *a: [], rows=[DOLCE_ADD])
+    assert pfa.apply_decisions("palmetto", ["d4"])["applied"] == 1
+    (name, kw), = statuses.calls
+    assert name == "add" and kw["new"] == ("20:30", "20:31")
+    assert kw["comment"].startswith("Punch added 08:30 PM - 08:31 PM")
+
+
+def test_deleted_entry_goes_to_apply_entry_delete(monkeypatch):
+    statuses = _fake_write_session(monkeypatch, lambda *a: [], rows=[DOLCE_DELETE])
+    assert pfa.apply_decisions("palmetto", ["d5"])["applied"] == 1
+    (name, kw), = statuses.calls
+    assert name == "delete" and kw["entry_index"] == 1 and kw["expect"] == ("20:30", "20:31")
+
+
+def test_delete_without_its_previous_times_fails_without_opening_the_day(monkeypatch):
+    statuses = _fake_write_session(monkeypatch, lambda *a: [],
+                                   rows=[{**DOLCE_DELETE, "prev_out_time": None}])
+    assert pfa.apply_decisions("palmetto", ["d5"])["failed"] == 1 and statuses.calls == []
+
+
+def test_add_outside_the_pay_period_fails_without_opening_the_day(monkeypatch):
+    statuses = _fake_write_session(monkeypatch, lambda *a: [],
+                                   rows=[{**DOLCE_ADD, "date": "2026-10-05"}])
+    assert pfa.apply_decisions("palmetto", ["d4"])["failed"] == 1 and statuses.calls == []
+
+
+def test_delete_is_in_hours_once_its_punch_is_gone():
+    gone = {"date": "2026-09-22", "employee_id": "Johnson, Dolce", "in_time": "14:00",
+            "out_time": "20:00"}
+    assert pfa.punch_in_export(DOLCE_DELETE, [gone])
+    assert not pfa.punch_in_export(DOLCE_DELETE, [gone, {**gone, "in_time": "20:30",
+                                                         "out_time": "20:31"}])
+
+
+def test_in_hours_sql_treats_a_delete_as_in_hours_once_gone():
+    sql = pfa.missing_from_hours_sql("palmetto")
+    assert "d.action = 'delete_entry'" in sql
+    assert "p.in_time = d.prev_in_time AND p.out_time = d.prev_out_time" in sql
 
 
 def test_closed_punch_edit_missing_previous_in_fails_without_opening_the_day(monkeypatch):

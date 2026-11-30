@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowDownIcon,
@@ -9,7 +9,9 @@ import {
   Loader2Icon,
   ChevronsUpDownIcon,
   PencilIcon,
+  PlusIcon,
   RotateCcwIcon,
+  Trash2Icon,
   XIcon,
 } from "lucide-react";
 import {
@@ -54,7 +56,7 @@ import {
   summarizePunchGaps,
   timelineBounds,
   validateDecision,
-  validateEntryEdit,
+  validateEntryChange,
   writableToAdp,
   type PunchGap,
   type PunchGapColumn,
@@ -111,7 +113,14 @@ function DecisionBadge({ gap }: { gap: PunchGap }) {
       </Badge>
     );
   }
-  const verb = d.action === "accept" ? "Accepted" : "Edited";
+  const verb =
+    d.change?.op === "add"
+      ? "Added"
+      : d.change?.op === "delete"
+        ? "Deleted"
+        : d.action === "accept"
+          ? "Accepted"
+          : "Edited";
   const adp: Record<string, { text: string; tone: string }> = {
     recorded: { text: "Not yet in ADP", tone: "text-muted-foreground" },
     pending_write: { text: "Not yet in ADP", tone: "text-muted-foreground" },
@@ -145,9 +154,9 @@ function DecisionBadge({ gap }: { gap: PunchGap }) {
       <span className="whitespace-nowrap text-[11px] tabular-nums text-foreground/80">
         {decisionTimes(d)}
       </span>
-      {d.edit ? (
+      {d.change?.op === "edit" ? (
         <span className="whitespace-nowrap text-[11px] tabular-nums text-muted-foreground">
-          was {rangeText(d.edit.prevIn, d.edit.prevOut)}
+          was {rangeText(d.change.prevIn, d.change.prevOut)}
         </span>
       ) : null}
       <span
@@ -341,8 +350,9 @@ function GapActions({ gap, onDone }: { gap: PunchGap; onDone: () => void }) {
 }
 
 /**
- * Edit a closed punch on a day ADP does not flag (migration 100): change the In
- * and/or Out of one entry. Records a decision only — Write to ADP sends it.
+ * Change a day ADP does not flag (migration 100, Issue #576): edit the In/Out
+ * of one punch, delete one, or add one. Records a decision only — Write to ADP
+ * sends it.
  */
 function PunchEditActions({ gap, onDone }: { gap: PunchGap; onDone: () => void }) {
   const { isPending, error, run, setError } = useConsoleAction();
@@ -352,38 +362,52 @@ function PunchEditActions({ gap, onDone }: { gap: PunchGap; onDone: () => void }
     .filter((e) => e.in && e.out);
   const d = gap.decision;
   const writing = d?.status === "applying";
-  const pending = d?.edit && (d.status === "recorded" || d.status === "failed") ? d : null;
+  const pending = d?.change && (d.status === "recorded" || d.status === "failed") ? d : null;
   const startTimes = () =>
     closed.map((e): [string, string] =>
-      pending && pending.edit!.index === e.index && pending.inTime && pending.outTime
+      pending?.change?.op === "edit" && pending.change.index === e.index && pending.inTime && pending.outTime
         ? [pending.inTime, pending.outTime]
         : [e.in!, e.out!],
     );
   const [times, setTimes] = useState(startTimes);
+  const [deleted, setDeleted] = useState<number | null>(null);
+  const [added, setAdded] = useState<[string, string] | null>(null);
 
   function open() {
     setTimes(startTimes());
+    setDeleted(pending?.change?.op === "delete" ? pending.change.index : null);
+    setAdded(
+      pending?.change?.op === "add" && pending.inTime && pending.outTime
+        ? [pending.inTime, pending.outTime]
+        : null,
+    );
     setError(null);
     setEditing(true);
   }
 
   function save() {
-    const changed = closed.filter(
-      (e, i) => times[i]![0] !== e.in || times[i]![1] !== e.out,
+    const edited = closed.filter(
+      (e, i) => e.index !== deleted && (times[i]![0] !== e.in || times[i]![1] !== e.out),
     );
-    if (changed.length !== 1) {
-      setError(changed.length ? "Change one punch at a time." : "Nothing changed.");
+    const count = edited.length + (deleted != null ? 1 : 0) + (added ? 1 : 0);
+    if (count !== 1) {
+      setError(count ? "Change one punch at a time." : "Nothing changed.");
       return;
     }
-    const i = closed.indexOf(changed[0]!);
-    const input = {
-      date: gap.date,
-      employee: gap.employee,
-      index: changed[0]!.index,
-      inTime: times[i]![0],
-      outTime: times[i]![1],
-    };
-    const problem = validateEntryEdit(gap.entries, input);
+    const base = { date: gap.date, employee: gap.employee };
+    const input =
+      deleted != null
+        ? { ...base, op: "delete" as const, index: deleted, inTime: null, outTime: null }
+        : added
+          ? { ...base, op: "add" as const, index: null, inTime: added[0], outTime: added[1] }
+          : {
+              ...base,
+              op: "edit" as const,
+              index: edited[0]!.index,
+              inTime: times[closed.indexOf(edited[0]!)]![0],
+              outTime: times[closed.indexOf(edited[0]!)]![1],
+            };
+    const problem = validateEntryChange(gap.entries, input);
     if (problem) {
       setError(problem);
       return;
@@ -423,30 +447,102 @@ function PunchEditActions({ gap, onDone }: { gap: PunchGap; onDone: () => void }
     setTimes((prev) => prev.map((t, j) => (j === i ? (side ? [t[0], v] : [v, t[1]]) : t)));
     setError(null);
   };
+  const keys = (ev: KeyboardEvent) => {
+    if (ev.key === "Enter") save();
+    if (ev.key === "Escape") setEditing(false);
+  };
+  const timeBox = "h-7 w-[7.5rem] text-xs tabular-nums";
   return (
     <div className="flex flex-col items-end gap-1">
-      {closed.map((e, i) => (
-        <div key={e.index} className="flex items-center gap-1">
+      {closed.map((e, i) => {
+        const gone = deleted === e.index;
+        return (
+          <div key={e.index} className="flex items-center gap-1">
+            <Input
+              type="time"
+              aria-label={`Clock-in time, punch ${i + 1}`}
+              value={times[i]![0]}
+              disabled={gone}
+              onChange={(ev) => set(i, 0, ev.target.value)}
+              className={cn(timeBox, gone && "line-through")}
+            />
+            <Input
+              type="time"
+              aria-label={`Clock-out time, punch ${i + 1}`}
+              value={times[i]![1]}
+              disabled={gone}
+              onChange={(ev) => set(i, 1, ev.target.value)}
+              onKeyDown={keys}
+              className={cn(timeBox, gone && "line-through")}
+            />
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              disabled={isPending}
+              aria-label={gone ? `Keep punch ${i + 1}` : `Delete punch ${i + 1}`}
+              onClick={() => {
+                setDeleted(gone ? null : e.index);
+                setError(null);
+              }}
+              className={gone ? undefined : "text-muted-foreground hover:text-destructive"}
+            >
+              {gone ? <RotateCcwIcon /> : <Trash2Icon />}
+            </Button>
+          </div>
+        );
+      })}
+      {added ? (
+        <div className="flex items-center gap-1">
           <Input
+            autoFocus
             type="time"
-            aria-label={`Clock-in time, punch ${i + 1}`}
-            value={times[i]![0]}
-            onChange={(ev) => set(i, 0, ev.target.value)}
-            className="h-7 w-[7.5rem] text-xs tabular-nums"
-          />
-          <Input
-            type="time"
-            aria-label={`Clock-out time, punch ${i + 1}`}
-            value={times[i]![1]}
-            onChange={(ev) => set(i, 1, ev.target.value)}
-            onKeyDown={(ev) => {
-              if (ev.key === "Enter") save();
-              if (ev.key === "Escape") setEditing(false);
+            aria-label="Clock-in time, new punch"
+            value={added[0]}
+            onChange={(ev) => {
+              setAdded([ev.target.value, added[1]]);
+              setError(null);
             }}
-            className="h-7 w-[7.5rem] text-xs tabular-nums"
+            className={timeBox}
           />
+          <Input
+            type="time"
+            aria-label="Clock-out time, new punch"
+            value={added[1]}
+            onChange={(ev) => {
+              setAdded([added[0], ev.target.value]);
+              setError(null);
+            }}
+            onKeyDown={keys}
+            className={timeBox}
+          />
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            disabled={isPending}
+            aria-label="Remove new punch"
+            onClick={() => {
+              setAdded(null);
+              setError(null);
+            }}
+          >
+            <XIcon />
+          </Button>
         </div>
-      ))}
+      ) : (
+        <Button
+          size="xs"
+          variant="ghost"
+          disabled={isPending}
+          onClick={() => {
+            setAdded(["", ""]);
+            setError(null);
+          }}
+          className="text-muted-foreground"
+        >
+          <PlusIcon data-icon="inline-start" />
+          Add punch
+        </Button>
+      )}
       <div className="flex items-center gap-1">
         <span
           className={cn(
@@ -884,8 +980,8 @@ export function PunchGapsPanel({
           A missing clock-out is closed at the end of the scheduled shift, or
           later if a late clock-in would otherwise pay less than the scheduled
           hours. A scheduled day with no punch suggests the scheduled shift —
-          dismiss it if they didn&apos;t work. Edit any other punch from its
-          row; nothing reaches ADP until Write to ADP.
+          dismiss it if they didn&apos;t work. Edit, add or delete any other
+          punch from its row; nothing reaches ADP until Write to ADP.
           {summary.undecided > 0 && summary.suggestedHours > 0 ? (
             <>
               {" "}

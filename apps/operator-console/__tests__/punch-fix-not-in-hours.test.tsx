@@ -10,8 +10,15 @@ const CIMINO = {
   employee: "Denton, Cimino R",
   in_time: "06:30",
   out_time: "13:30",
+  action: "accept",
+  prev_in_time: null,
+  prev_out_time: null,
 };
-const HILLARY = { date: "2026-10-02", employee: "Huynh, Hillary", in_time: null, out_time: "20:33" };
+const HILLARY = { ...CIMINO, date: "2026-10-02", employee: "Huynh, Hillary", in_time: null, out_time: "20:33" };
+const DOLCE = {
+  date: "2026-11-17", employee: "Johnson, Dolce", in_time: null, out_time: null,
+  action: "delete_entry", prev_in_time: "20:30", prev_out_time: "20:31",
+};
 
 describe("punch fixes not in hours", () => {
   it("renders nothing when every written fix is in hours", () => {
@@ -26,6 +33,10 @@ describe("punch fixes not in hours", () => {
     expect(msg.items[0]).toContain("Denton, Cimino R");
     expect(msg.items[0]).toContain("6:30 AM – 1:30 PM");
     expect(msg.items[1]).toContain("out 8:33 PM");
+  });
+
+  it("names a deleted punch by the times that should be gone", () => {
+    expect(punchFixesNotInHoursMessage([DOLCE])!.items[0]).toContain("delete 8:30 PM – 8:31 PM");
   });
 
   it("uses the singular for one fix", () => {

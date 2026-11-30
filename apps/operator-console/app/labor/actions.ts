@@ -11,9 +11,9 @@ import {
   buildPunchGaps,
   formatClock,
   validateDecision,
-  validateEntryEdit,
+  validateEntryChange,
   type DecisionInput,
-  type EntryEditInput,
+  type EntryChangeInput,
   type PunchEntry,
 } from "@/lib/labor/punch-gaps";
 import { saveScheduleRules } from "@/lib/labor/schedule-rules-store";
@@ -314,13 +314,14 @@ export async function decidePunchGapAction(
 }
 
 /**
- * Change the In/Out of one closed punch (migration 100). Validates against the
- * day's punches in the Timecard export, not the client's copy, and records what
- * ADP showed so the write only lands while ADP still shows it. Days ADP flags
- * as a gap use decidePunchGapAction. Nothing reaches ADP until "Write to ADP".
+ * Edit, add or delete one punch on a day ADP does not flag (migration 100,
+ * Issue #576). Validates against the day's punches in the Timecard export, not
+ * the client's copy, and records what ADP showed for an edited / deleted punch
+ * so the write only lands while ADP still shows it. Days ADP flags as a gap use
+ * decidePunchGapAction. Nothing reaches ADP until "Write to ADP".
  */
 export async function editPunchEntryAction(
-  input: EntryEditInput,
+  input: EntryChangeInput,
 ): Promise<ActionAck<{ decisionId: string }>> {
   const store = await currentStore();
   const denied = await actionDenied("editPunchEntryAction");
@@ -332,28 +333,30 @@ export async function editPunchEntryAction(
       throw new Error("A change to this day is being written to ADP — wait for it to finish.");
     }
     const entries = JSON.parse(day.entries_json ?? "[]") as PunchEntry[];
-    const problem = validateEntryEdit(entries, input);
+    const problem = validateEntryChange(entries, input);
     if (problem) throw new Error(problem);
-    const prev = entries[input.index]!;
+    const prev = input.op === "add" ? null : entries[input.index!]!;
     const decisionId = await recordPunchGapDecision({
       store,
       date: input.date,
       employee_id: input.employee,
-      action: "edit",
-      in_time: input.inTime,
-      out_time: input.outTime,
-      open_entry_index: input.index,
+      action: input.op === "add" ? "add_entry" : input.op === "delete" ? "delete_entry" : "edit",
+      in_time: input.op === "delete" ? null : input.inTime,
+      out_time: input.op === "delete" ? null : input.outTime,
+      open_entry_index: prev ? input.index : null,
       note: null,
       status: "recorded",
       decided_by: await operatorEmail(),
-      prev_in_time: prev.in,
-      prev_out_time: prev.out,
+      prev_in_time: prev?.in ?? null,
+      prev_out_time: prev?.out ?? null,
     });
+    const what =
+      input.op === "delete"
+        ? `delete ${formatClock(prev!.in)} – ${formatClock(prev!.out)}`
+        : `${input.op === "add" ? "add " : ""}${formatClock(input.inTime)} – ${formatClock(input.outTime)}`;
     return okAck({
       data: { decisionId },
-      message:
-        `Saved ${input.employee}, ${input.date}: ${formatClock(input.inTime)} – ` +
-        `${formatClock(input.outTime)}. Not in ADP yet — use Write to ADP.`,
+      message: `Saved ${input.employee}, ${input.date}: ${what}. Not in ADP yet — use Write to ADP.`,
     });
   } catch (e) {
     return failAck(e);

@@ -7,6 +7,7 @@ import {
   planHorizonAdditions,
 } from "@/lib/inventory/restockHorizon";
 import { isConsolePreview } from "@/lib/config/preview";
+import type { PunchGapAction } from "@/lib/labor/punch-gaps";
 import type { SlackDestination } from "@/lib/automations/slackDestination";
 
 // Every write here mirrors the exact statement cloud/webhook/handler.py uses
@@ -1235,14 +1236,14 @@ export async function recordPunchGapDecision(row: {
   store: string;
   date: string;
   employee_id: string;
-  action: "accept" | "edit" | "reject";
+  action: PunchGapAction;
   in_time: string | null;
   out_time: string | null;
   open_entry_index: number | null;
   note: string | null;
   status: string;
   decided_by: string;
-  /** Edit of a closed punch: what ADP showed (migration 100). */
+  /** Edit / delete of a closed punch: what ADP showed (migration 100). */
   prev_in_time?: string | null;
   prev_out_time?: string | null;
 }): Promise<string> {

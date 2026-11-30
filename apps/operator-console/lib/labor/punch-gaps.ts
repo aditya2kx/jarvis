@@ -15,7 +15,7 @@ export type PunchGapKind =
   | "missing_in"
   | "ok";
 
-export type PunchGapAction = "accept" | "edit" | "reject";
+export type PunchGapAction = "accept" | "edit" | "reject" | "add_entry" | "delete_entry";
 
 export type PunchGapStatus =
   | "recorded"
@@ -72,12 +72,16 @@ export interface PunchGapRow {
   [key: string]: unknown;
 }
 
-/** An edit of a closed entry: which entry, and what ADP showed when it was edited. */
-export interface PunchEdit {
-  index: number;
-  prevIn: string;
-  prevOut: string;
-}
+/** A change to a day ADP does not flag. */
+export type PunchChangeOp = "edit" | "add" | "delete";
+
+/**
+ * A change to a day ADP does not flag: which entry (edit / delete) and what
+ * ADP showed for it, so the write only lands while ADP still shows that.
+ */
+export type PunchChange =
+  | { op: "edit" | "delete"; index: number; prevIn: string; prevOut: string }
+  | { op: "add"; index: null; prevIn: null; prevOut: null };
 
 export interface PunchGap {
   key: string;
@@ -103,7 +107,7 @@ export interface PunchGap {
     error: string | null;
     by: string | null;
     at: string | null;
-    edit: PunchEdit | null;
+    change: PunchChange | null;
   } | null;
 }
 
@@ -162,6 +166,22 @@ type DecisionColumns = Pick<
 
 type CoworkerShift = { date: string; employee: string; in_time: string | null; out_time: string | null };
 
+function toChange(r: DecisionColumns): PunchChange | null {
+  if (r.decision_action === "add_entry") {
+    return { op: "add", index: null, prevIn: null, prevOut: null };
+  }
+  if (!r.decision_prev_in_time || !r.decision_prev_out_time || r.decision_entry_index == null) {
+    return null;
+  }
+  const op = r.decision_action === "delete_entry" ? "delete" : "edit";
+  return {
+    op,
+    index: Number(r.decision_entry_index),
+    prevIn: r.decision_prev_in_time,
+    prevOut: r.decision_prev_out_time,
+  };
+}
+
 function toDecision(r: DecisionColumns): PunchGap["decision"] {
   return r.decision_action && r.decision_status
     ? {
@@ -173,14 +193,7 @@ function toDecision(r: DecisionColumns): PunchGap["decision"] {
         error: r.decision_error,
         by: r.decided_by,
         at: r.decided_at,
-        edit:
-          r.decision_prev_out_time && r.decision_prev_in_time && r.decision_entry_index != null
-            ? {
-                index: Number(r.decision_entry_index),
-                prevIn: r.decision_prev_in_time,
-                prevOut: r.decision_prev_out_time,
-              }
-            : null,
+        change: toChange(r),
       }
     : null;
 }
@@ -328,34 +341,51 @@ export function validateDecision(
     : null;
 }
 
-export type EntryEditInput = {
+/** One change to a day ADP does not flag; `index` is null for an add. */
+export type EntryChangeInput = {
   date: string;
   employee: string;
-  index: number;
-  inTime: string;
-  outTime: string;
+  op: PunchChangeOp;
+  index: number | null;
+  inTime: string | null;
+  outTime: string | null;
 };
 
+const GONE = "That punch is no longer closed in ADP — refresh the page.";
+
 /**
- * Validate new times for one closed entry against the day's entries; returns an
- * error string or null. Shared by the inline hint and the server action.
+ * Validate one edit / add / delete against the day's entries; returns an error
+ * string or null. Shared by the inline hint and the server action.
  */
-export function validateEntryEdit(
+export function validateEntryChange(
   entries: PunchEntry[],
-  input: Pick<EntryEditInput, "index" | "inTime" | "outTime">,
+  input: Pick<EntryChangeInput, "op" | "index" | "inTime" | "outTime">,
 ): string | null {
-  const entry = entries[input.index];
-  if (!entry?.in || !entry.out) return "That punch is no longer closed in ADP — refresh the page.";
-  const a = toMinutes(input.inTime);
-  const b = toMinutes(input.outTime);
-  if (a == null || b == null) return "Enter both In and Out times.";
-  if (b <= a) return "Out must be after In.";
-  if (input.inTime === entry.in && input.outTime === entry.out) return "Nothing changed.";
-  const overlaps = entries.some((e, i) => {
-    if (i === input.index || !e.in || !e.out) return false;
-    return a < toMinutes(e.out)! && toMinutes(e.in)! < b;
-  });
-  return overlaps ? "Overlaps another punch that day." : null;
+  const entry = input.index != null ? entries[input.index] : undefined;
+  switch (input.op) {
+    case "delete":
+      return entry?.in && entry.out ? null : GONE;
+    case "edit":
+    case "add": {
+      if (input.op === "edit" && (!entry?.in || !entry.out)) return GONE;
+      const a = toMinutes(input.inTime ?? "");
+      const b = toMinutes(input.outTime ?? "");
+      if (a == null || b == null) return "Enter both In and Out times.";
+      if (b <= a) return "Out must be after In.";
+      if (input.op === "edit" && input.inTime === entry!.in && input.outTime === entry!.out) {
+        return "Nothing changed.";
+      }
+      const overlaps = entries.some((e, i) => {
+        if ((input.op === "edit" && i === input.index) || !e.in || !e.out) return false;
+        return a < toMinutes(e.out)! && toMinutes(e.in)! < b;
+      });
+      return overlaps ? "Overlaps another punch that day." : null;
+    }
+    default: {
+      const never: never = input.op;
+      return never;
+    }
+  }
 }
 
 export interface PunchGapSummary {
@@ -371,7 +401,7 @@ export interface PunchGapSummary {
  */
 export function isOpenGap(gap: PunchGap): boolean {
   const d = gap.decision;
-  if (gap.kind === "ok" && !d?.edit) return false;
+  if (gap.kind === "ok" && !d?.change) return false;
   if (!d) return true;
   if (d.action === "reject") return false;
   return d.status !== "applied" && d.status !== "already_resolved";
@@ -403,11 +433,20 @@ export function decisionLabel(gap: PunchGap): string {
   if (d.status === "applied") return "Written to ADP";
   if (d.status === "not_in_hours") return "In ADP, not in hours yet";
   if (d.status === "already_resolved") return "Already fixed in ADP";
+  if (d.change?.op === "add") return "Added";
+  if (d.change?.op === "delete") return "Deleted";
   return d.action === "accept" ? "Accepted" : "Edited";
 }
 
-/** "9:00 AM – 3:00 PM" for a new entry, "out 3:00 PM" for a clock-out. */
-export function decisionTimes(d: { inTime: string | null; outTime: string | null }): string {
+/** "9:00 AM – 3:00 PM" for a new entry, "out 3:00 PM" for a clock-out, "delete …" for a delete. */
+export function decisionTimes(d: {
+  inTime: string | null;
+  outTime: string | null;
+  change?: { op: PunchChangeOp; prevIn: string | null; prevOut: string | null } | null;
+}): string {
+  if (d.change?.op === "delete") {
+    return `delete ${formatClock(d.change.prevIn)} – ${formatClock(d.change.prevOut)}`;
+  }
   return d.inTime
     ? `${formatClock(d.inTime)} – ${formatClock(d.outTime)}`
     : `out ${formatClock(d.outTime)}`;
@@ -488,7 +527,8 @@ export function pct(min: number, bounds: { start: number; end: number }): number
 /**
  * Accepted/edited punches not yet in ADP (or whose write failed) — what the
  * "Write to ADP" button sends: a clock-out for an open entry, a whole new
- * entry for a scheduled day with no punch, or new times for a closed punch.
+ * entry for a scheduled day with no punch, or an edited, added or deleted
+ * punch on any other day.
  */
 export function writableToAdp(gaps: PunchGap[]): PunchGap[] {
   return gaps.filter(
@@ -496,7 +536,7 @@ export function writableToAdp(gaps: PunchGap[]): PunchGap[] {
       (g.kind === "missing_out" ||
         g.kind === "missing_out_after_break" ||
         g.kind === "no_entry" ||
-        (g.kind === "ok" && g.decision?.edit != null)) &&
+        (g.kind === "ok" && g.decision?.change != null)) &&
       g.decision != null &&
       g.decision.id != null &&
       g.decision.action !== "reject" &&

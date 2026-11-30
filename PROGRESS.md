@@ -1,6 +1,6 @@
-## 2026-11-30 — Punches: edit any closed punch from the console (Issue #574)
+## 2026-11-30 — Punches: edit, add or delete any punch from the console (Issues #574, #576, #577)
 
-`/labor` → Punches is now the one place to change a punch: every **No issue** row has **Edit** (In and/or Out of one closed punch), re-editable after a write, sent by the same batched **Write to ADP** job. The write lands only while ADP still shows what the edit was based on (`prev_in_time` / `prev_out_time`, migration 100); otherwise `failed`, never overwritten. Live round trip on Dolce Johnson Nov 17 (8:00 → 8:01 → 8:00 PM). Not yet: adding or deleting an entry on a day that already has punches. Same PR: Weekly cap number fields accept mid-edit digits (labor cost % 40 → 35).
+`/labor` → Punches is now the one place to change a punch: every **No issue** row has **Edit** — change the In and/or Out of one closed punch, delete one, or add one beside the others — re-editable after a write, sent by the same batched **Write to ADP** job. An edit or delete lands only while ADP still shows what it was based on (`prev_in_time` / `prev_out_time`, migration 100); otherwise `failed`, never overwritten. Live round trip on Dolce Johnson Nov 17 (8:00 → 8:01 → 8:00 PM; then add 8:30–8:31 PM and delete it). Same PR: the ADP login switches company through RUN's multi-company sidebar as well as the legacy Company List (a blank multi-company shell had failed a run), and Weekly cap number fields accept mid-edit digits (labor cost % 40 → 35).
 
 ## 2026-11-25 — Store Tasks: managers see and issue shop codes (Issue #568)
 

@@ -528,6 +528,7 @@ class PlaywrightTimecardUi:
             raise RuntimeError("no 'Add new entry' control in the day panel")
         add.first.click(timeout=10_000)
         self._wait_panel(editing=True)
+        self._breadcrumb("add-entry-form", ("textbox",))
 
     def _breadcrumb(self, tag: str, words: tuple[str, ...]) -> None:
         """Log the panel's aria lines naming ``words`` (controls only, no comments)."""
@@ -573,10 +574,12 @@ class PlaywrightTimecardUi:
 
     def _fill_time(self, name: str, ampm: str) -> None:
         # The edit form labels "In Time *"; a form added beside other entries may not.
-        boxes = self.frame.get_by_role("textbox", name=re.compile(rf"^\s*{name}\b"))
+        # The panel also keeps hidden time inputs; only a visible one takes a fill.
+        boxes = self.frame.get_by_role("textbox", name=re.compile(rf"^\s*{name}\b")).filter(
+            visible=True)
         if not boxes.count():
             self._breadcrumb("time-box-missing", ("textbox", "time"))
-            raise RuntimeError(f"no {name!r} box open")
+            raise RuntimeError(f"no visible {name!r} box open")
         # A new entry is appended below the day's others; an edit has exactly one form.
         if boxes.count() > 1 and not self._adding:
             raise RuntimeError(f"{boxes.count()} {name!r} boxes open; expected one")

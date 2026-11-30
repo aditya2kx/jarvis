@@ -516,17 +516,39 @@ class PlaywrightTimecardUi:
         self._wait_panel(editing=True)
 
     def add_entry_on_day(self) -> None:
-        """The day panel's "Add new entry" link appends a blank entry form."""
+        """The day panel's "Add new entry" link appends a blank entry form.
+
+        Scoped to the day dialog: the month view behind it keeps its own
+        "Add new entry for <day>" buttons for empty days.
+        """
         self._adding = True
-        self.frame.get_by_text("Add new entry", exact=True).last.click(timeout=10_000)
+        dialog = self.frame.get_by_role("dialog").last
+        name = re.compile(r"^\s*add new entry", re.IGNORECASE)
+        add = dialog.get_by_role("link", name=name).or_(dialog.get_by_role("button", name=name))
+        if not add.count():
+            self._breadcrumb("add-entry-missing", ("entry", "link", "button"))
+            raise RuntimeError("no 'Add new entry' control in the day panel")
+        add.first.click(timeout=10_000)
         self._wait_panel(editing=True)
+
+    def _breadcrumb(self, tag: str, words: tuple[str, ...]) -> None:
+        """Log the panel's aria lines naming ``words`` (controls only, no comments)."""
+        try:
+            lines = [ln.strip() for ln in self._snap().splitlines()
+                     if any(w in ln.lower() for w in words) and "text:" not in ln]
+        except Exception as exc:  # noqa: BLE001
+            lines = [f"snapshot failed: {exc}"]
+        print(f"[punch-fix] BREADCRUMB {tag} aria={lines[:25]}")
 
     def delete_entry(self, index: int) -> None:
         """Actions → Delete on one entry, confirming ADP's prompt when it asks."""
         before = len(parse_day_panel(self._snap()))
         self.frame.get_by_role("button", name="Actions").nth(index).click(timeout=10_000)
         self.page.wait_for_timeout(600)
-        self.frame.get_by_role("menuitem", name="Delete", exact=True).click(timeout=10_000)
+        menu = self.frame.get_by_role("menuitem", name="Delete", exact=True)
+        if not menu.count():
+            self._breadcrumb("delete-menu", ("menuitem",))
+        menu.click(timeout=10_000)
         self.page.wait_for_timeout(800)
         confirm = self.frame.get_by_role(
             "button", name=re.compile(r"^(yes|delete|confirm|ok)\b", re.IGNORECASE))
@@ -537,6 +559,7 @@ class PlaywrightTimecardUi:
             if len(parse_day_panel(self._snap())) < before:
                 return
             self.page.wait_for_timeout(500)
+        self._breadcrumb("delete-still-listed", ("button", "dialog", "delete"))
         raise RuntimeError("entry still listed after Delete")
 
     def open_add_entry(self, date: datetime.date) -> Optional[str]:

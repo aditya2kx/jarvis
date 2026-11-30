@@ -395,6 +395,8 @@ describe("validateEntryChange", () => {
   it("refuses no change, out before in, an overlap and an open or missing entry", () => {
     expect(validateEntryChange(entries, { op: "edit", index: 1, inTime: "11:30", outTime: "15:00" })).toBe("Nothing changed.");
     expect(validateEntryChange(entries, { op: "edit", index: 1, inTime: "15:00", outTime: "11:30" })).toBe("Out must be after In.");
+    expect(validateEntryChange(entries, { op: "add", index: null, inTime: "20:30", outTime: "20:32" })).toMatch(/longer than 2 minutes/);
+    expect(validateEntryChange(entries, { op: "add", index: null, inTime: "20:30", outTime: "20:33" })).toBeNull();
     expect(validateEntryChange(entries, { op: "edit", index: 1, inTime: "10:59", outTime: "15:00" })).toBe(
       "Overlaps another punch that day.",
     );
@@ -412,7 +414,7 @@ describe("validateEntryChange: add and delete", () => {
   const add = (inTime: string, outTime: string) =>
     validateEntryChange(entries, { op: "add", index: null, inTime, outTime });
   it("adds a punch that fits around the others", () => {
-    expect(add("20:30", "20:31")).toBeNull();
+    expect(add("20:30", "20:40")).toBeNull();
     expect(add("08:00", "09:00")).toBeNull();
   });
   it("refuses an add that overlaps, runs backwards or is blank", () => {

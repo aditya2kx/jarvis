@@ -467,6 +467,10 @@ def apply_new_entry(
     )
 
 
+_ALERT_TEXT_JS = """b => [...b.querySelectorAll('[role="alert"], sdf-alert, sdf-inline-alert')]
+  .map(e => e.innerText.replace(/\\s+/g, ' ').trim()).filter(Boolean).join(' | ').slice(0, 200)"""
+
+
 class PlaywrightTimecardUi:
     """``TimecardUi`` over the live Timecards iframe for one employee."""
 
@@ -614,15 +618,34 @@ class PlaywrightTimecardUi:
             raise RuntimeError("comment dialog did not close")
 
     def save(self) -> None:
+        """Save; a form still open afterwards means ADP refused it (e.g. "A time
+        pair must be greater than 2 minutes") — raise with ADP's message, unsaved."""
         self.frame.locator('sdf-button[data-e2e="save-btn"]:visible').click(timeout=10_000)
         self.page.wait_for_timeout(2500)
+        for _ in range(6):
+            if not self.frame.get_by_role("textbox").count():
+                return
+            self.page.wait_for_timeout(500)
+        try:
+            shown = self.frame.locator("body").evaluate(_ALERT_TEXT_JS)
+        except Exception:  # noqa: BLE001
+            shown = ""
+        self.evidence("save-refused")
+        self.back()
+        raise RuntimeError(f"ADP refused Save: {shown or 'form still open, no message shown'}")
 
     def back(self) -> None:
+        """Back to the month view, discarding any unsaved form."""
         try:
             self.frame.get_by_role("button", name="Back").first.click(timeout=5_000)
             self.page.wait_for_timeout(800)
         except Exception:  # noqa: BLE001 — already back on the month view
-            pass
+            return
+        for scope in (self.frame, self.page):
+            if scope.get_by_text("If you leave before saving").count():
+                scope.get_by_role("button", name="OK", exact=True).first.click(timeout=5_000)
+                self.page.wait_for_timeout(800)
+                return
 
     def evidence(self, tag: str) -> Optional[str]:
         try:

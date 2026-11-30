@@ -357,6 +357,9 @@ const GONE = "That punch is no longer closed in ADP — refresh the page.";
  * Validate one edit / add / delete against the day's entries; returns an error
  * string or null. Shared by the inline hint and the server action.
  */
+/** ADP refuses to save a time pair of this many minutes or fewer. */
+const ADP_MIN_PAIR_MINUTES = 2;
+
 export function validateEntryChange(
   entries: PunchEntry[],
   input: Pick<EntryChangeInput, "op" | "index" | "inTime" | "outTime">,
@@ -372,6 +375,7 @@ export function validateEntryChange(
       const b = toMinutes(input.outTime ?? "");
       if (a == null || b == null) return "Enter both In and Out times.";
       if (b <= a) return "Out must be after In.";
+      if (b - a <= ADP_MIN_PAIR_MINUTES) return "ADP needs a punch longer than 2 minutes.";
       if (input.op === "edit" && input.inTime === entry!.in && input.outTime === entry!.out) {
         return "Nothing changed.";
       }

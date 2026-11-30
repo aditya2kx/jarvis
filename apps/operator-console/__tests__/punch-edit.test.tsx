@@ -89,12 +89,12 @@ describe("Punches: edit a closed punch", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     fireEvent.click(screen.getByRole("button", { name: "Add punch" }));
     fireEvent.change(screen.getByLabelText("Clock-in time, new punch"), { target: { value: "20:30" } });
-    fireEvent.change(screen.getByLabelText("Clock-out time, new punch"), { target: { value: "20:31" } });
+    fireEvent.change(screen.getByLabelText("Clock-out time, new punch"), { target: { value: "20:40" } });
     fireEvent.click(screen.getByRole("button", { name: "Save punch change" }));
     await waitFor(() => expect(editPunchEntryAction).toHaveBeenCalledTimes(1));
     expect(editPunchEntryAction).toHaveBeenCalledWith({
       date: "2026-11-17", employee: "Johnson, Dolce", op: "add", index: null, inTime: "20:30",
-      outTime: "20:31",
+      outTime: "20:40",
     });
   });
 

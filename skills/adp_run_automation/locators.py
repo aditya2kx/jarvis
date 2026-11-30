@@ -2,7 +2,7 @@
 
 patchright 1.59 never resolves ``Locator.last`` (``nth=-1``) for an action — the
 call waits for the element until it times out, while ``.first`` / ``.nth(i)``
-work (Issue #576 spike, 2026-11-30). Use ``last()`` instead;
+work (found live on Issue #576, 2026-11-30). Use ``last()`` instead;
 ``test_no_locator_last.py`` keeps ``.last`` out of this code.
 """
 

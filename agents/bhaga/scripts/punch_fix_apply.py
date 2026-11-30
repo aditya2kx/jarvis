@@ -221,22 +221,6 @@ def _apply_day_change(ui, month, r: dict, date: datetime.date, record) -> None:
     if not (month.pay_period_start <= date <= month.pay_period_end):
         return record(r, tfb.FAILED, f"{date} is outside ADP's open pay period "
                                      f"{month.pay_period_start}..{month.pay_period_end}")
-    if r["action"] == ADD and os.environ.get("BHAGA_PUNCH_FIX_SPIKE") == "1":
-        from skills.adp_run_automation import timecard_spike
-
-        def keep(path: str) -> Optional[str]:
-            if os.environ.get("BHAGA_SECRETS_BACKEND") != "gcp":
-                return path
-            from agents.bhaga.scripts import gcs_cache
-            return gcs_cache.upload_evidence(pathlib.Path(path), refresh_date=date)
-
-        try:
-            note = timecard_spike.spike_add_entry(
-                ui, date=date, in_time=r["in_time"], out_time=r["out_time"], keep=keep)
-        except Exception as exc:  # noqa: BLE001 — a spike never writes; just report
-            note = f"spike error: {type(exc).__name__}: {exc}"[:300]
-            ui.back()
-        return record(r, tfb.FAILED, note)
     if r["action"] == ADD:
         res = tfb.apply_added_entry(
             ui, date=date, new=(r["in_time"], r["out_time"]),

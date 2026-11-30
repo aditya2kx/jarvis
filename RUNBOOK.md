@@ -468,7 +468,11 @@ re-changed any time it is not `applying` (including after it reached ADP), and t
 while ADP still shows `prev_*` — a punch changed in ADP since is `failed`, never overwritten. An
 add that ADP already has is `already_resolved`; one that now overlaps a punch is `failed`. A
 delete counts as in hours once its punch is gone from `adp_punches`. One change per person-day
-per write.
+per write. ADP refuses a punch of 2 minutes or less ("A time pair must be greater than 2
+minutes"), so the console rejects it; any Save ADP refuses is `failed` with ADP's message and the
+form discarded. In ADP a delete only greys the entry out (its **…** menu becomes **Undo**) until
+Save. Automation code uses `locators.last()`, never patchright's `Locator.last`, which never
+resolves (`test_no_locator_last.py`; schedule delete follow-up Issue #578).
 **Write N to ADP** (flag `PUNCH_FIX_WRITEBACK`, `docs/FEATURE_FLAGS.md`) flips the rows to
 `applying` and starts the ADP job on **Cloud Run** — never in the operator's browser — with
 `BHAGA_PUNCH_FIX_APPLY_ONLY=1`, `BHAGA_PUNCH_FIX_WRITEBACK=1`,

@@ -167,6 +167,8 @@ BQ_TARGETS: list[Target] = [
     # migration 099 (Issue #558): square_location_hours is a best-effort nightly copy of Square
     # opening hours (a Labor page fallback; a miss only logs [store_hours]) — not a pipeline
     # freshness signal. NOT a BQ_TARGETS entry.
+    # migration 100 (Issue #574): prev_in_time / prev_out_time columns on punch_gap_decisions
+    # (operator input, see 084) — no new table. NOT a BQ_TARGETS entry.
     # migration 040 (Issue #166): adp_payroll_liability is a sparse paycheck
     # calibration snapshot (check_date), not a nightly freshness signal —
     # intentionally NOT a BQ_TARGETS entry (same class as store_config /

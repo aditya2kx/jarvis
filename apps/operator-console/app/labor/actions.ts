@@ -5,13 +5,16 @@ import { FEATURES } from "@/lib/config/features";
 import { operatorEmail } from "@/lib/auth/identity";
 import { currentStore } from "@/lib/config/current-store";
 import { revalidatePath } from "next/cache";
-import { punchGapFor } from "@/lib/bq/queries";
+import { punchDayFor, punchGapFor } from "@/lib/bq/queries";
 import { recordPunchGapDecision } from "@/lib/bq/writes";
 import {
   buildPunchGaps,
   formatClock,
   validateDecision,
+  validateEntryChange,
   type DecisionInput,
+  type EntryChangeInput,
+  type PunchEntry,
 } from "@/lib/labor/punch-gaps";
 import { saveScheduleRules } from "@/lib/labor/schedule-rules-store";
 import { startScheduleWrite } from "@/lib/bhaga/schedule-write";
@@ -305,6 +308,56 @@ export async function decidePunchGapAction(
         ? `Dismissed — ${input.employee}, ${input.date}.`
         : `Saved ${input.employee}, ${input.date}: ${inTime ? `${formatClock(inTime)} – ` : "out "}${formatClock(outTime)}.`;
     return okAck({ data: { decisionId }, message });
+  } catch (e) {
+    return failAck(e);
+  }
+}
+
+/**
+ * Edit, add or delete one punch on a day ADP does not flag (migration 100,
+ * Issue #576). Validates against the day's punches in the Timecard export, not
+ * the client's copy, and records what ADP showed for an edited / deleted punch
+ * so the write only lands while ADP still shows it. Days ADP flags as a gap use
+ * decidePunchGapAction. Nothing reaches ADP until "Write to ADP".
+ */
+export async function editPunchEntryAction(
+  input: EntryChangeInput,
+): Promise<ActionAck<{ decisionId: string }>> {
+  const store = await currentStore();
+  const denied = await actionDenied("editPunchEntryAction");
+  if (denied) return denied;
+  try {
+    const day = await punchDayFor(store, input.date, input.employee);
+    if (day.has_gap) throw new Error("ADP flags this day — fix it from its Needs review row.");
+    if (day.decision_status === "applying") {
+      throw new Error("A change to this day is being written to ADP — wait for it to finish.");
+    }
+    const entries = JSON.parse(day.entries_json ?? "[]") as PunchEntry[];
+    const problem = validateEntryChange(entries, input);
+    if (problem) throw new Error(problem);
+    const prev = input.op === "add" ? null : entries[input.index!]!;
+    const decisionId = await recordPunchGapDecision({
+      store,
+      date: input.date,
+      employee_id: input.employee,
+      action: input.op === "add" ? "add_entry" : input.op === "delete" ? "delete_entry" : "edit",
+      in_time: input.op === "delete" ? null : input.inTime,
+      out_time: input.op === "delete" ? null : input.outTime,
+      open_entry_index: prev ? input.index : null,
+      note: null,
+      status: "recorded",
+      decided_by: await operatorEmail(),
+      prev_in_time: prev?.in ?? null,
+      prev_out_time: prev?.out ?? null,
+    });
+    const what =
+      input.op === "delete"
+        ? `delete ${formatClock(prev!.in)} – ${formatClock(prev!.out)}`
+        : `${input.op === "add" ? "add " : ""}${formatClock(input.inTime)} – ${formatClock(input.outTime)}`;
+    return okAck({
+      data: { decisionId },
+      message: `Saved ${input.employee}, ${input.date}: ${what}. Not in ADP yet — use Write to ADP.`,
+    });
   } catch (e) {
     return failAck(e);
   }

@@ -497,9 +497,18 @@ def _ensure_logged_in(page, *, store: str, timeout_ms: int = 60_000) -> None:
     _ensure_company(page, store=store)
 
 
-_OPEN_COMPANY_LIST_JS = (
-    "() => { const a = document.querySelector('a[href=\"#xfm-SSOGROUP\"]'); if (a) a.click(); }"
-)
+# RUN serves two shells: the legacy top menu ("Company List" anchor) and a
+# multi-company sidebar ("Companies" button). Both can be in the DOM while only
+# one responds, so callers alternate between them.
+_OPEN_COMPANY_LIST_JS = r"""
+(sidebar) => {
+  const el = sidebar
+    ? document.querySelector('[data-targetid="Companies"] button')
+    : document.querySelector('a[href="#xfm-SSOGROUP"]');
+  if (el) el.click();
+  return !!el;
+}
+"""
 
 _FOOTER_CLIENT_ID_JS = r"""
 () => [...new Set(((document.body && document.body.innerText) || '')
@@ -537,20 +546,10 @@ def _ensure_company(page, *, store: str) -> None:
         print(f"[adp_login] BREADCRUMB adp_company_unverified store={store} want={iid} url={page.url}")
         return
     print(f"[adp_login] BREADCRUMB adp_company_mismatch store={store} active={active} want={iid}")
-    # A click right after a page load can land before RUN binds its menu, so
-    # re-click until the list shows. The link navigates; reads mid-reload throw.
-    listed = time.monotonic() + 45.0
-    next_click = 0.0
-    while time.monotonic() < listed:
-        try:
-            if page.evaluate(COMPANY_ROW_JS, iid)["list"]:
-                break
-            if time.monotonic() >= next_click:
-                page.evaluate(_OPEN_COMPANY_LIST_JS)
-                next_click = time.monotonic() + 8.0
-        except Exception:  # noqa: BLE001 — execution context replaced mid-navigation
-            pass
-        page.wait_for_timeout(500)
+    if not _open_company_list(page, iid):
+        print(f"[adp_login] BREADCRUMB adp_company_list_missing store={store} — reloading once")
+        page.reload(wait_until="domcontentloaded")
+        _open_company_list(page, iid)
     _select_company(page, store=store, wait_s=5.0)
     if _active_client_id(page, wait_s=20.0) != iid:
         _raise_with_evidence(
@@ -559,6 +558,29 @@ def _ensure_company(page, *, store: str) -> None:
                    f"and switching through the Company List did not take.",
         )
     print(f"[adp_login] step=company-switched store={store} iid={iid}")
+
+
+def _open_company_list(page, iid: str, *, wait_s: float = 45.0) -> bool:
+    """Click until RUN shows its company list; True once it does.
+
+    A click right after a page load can land before RUN binds its menu, so
+    re-click, alternating sidebar and legacy menu. The legacy link navigates;
+    reads mid-reload throw.
+    """
+    deadline = time.monotonic() + wait_s
+    next_click, clicks = 0.0, 0
+    while time.monotonic() < deadline:
+        try:
+            if page.evaluate(COMPANY_ROW_JS, iid)["list"]:
+                return True
+            if time.monotonic() >= next_click:
+                page.evaluate(_OPEN_COMPANY_LIST_JS, clicks % 2 == 0)
+                clicks += 1
+                next_click = time.monotonic() + 8.0
+        except Exception:  # noqa: BLE001 — execution context replaced mid-navigation
+            pass
+        page.wait_for_timeout(500)
+    return False
 
 
 def _confirm_dashboard(page, *, store: str, wait_ms: int = 20_000) -> None:
@@ -607,6 +629,14 @@ COMPANY_ROW_JS = r"""
 """
 
 
+def _company_rows(page, iid: str) -> dict:
+    """COMPANY_ROW_JS, reading a page mid-navigation as "no list yet"."""
+    try:
+        return page.evaluate(COMPANY_ROW_JS, iid)
+    except Exception:  # noqa: BLE001 — execution context replaced mid-navigation
+        return {"list": False, "rows": 0, "link": False}
+
+
 def _select_company(page, *, store: str, wait_s: float = 6.0) -> None:
     """Multi-company logins land on a "Companies" list: open this store's company.
 
@@ -615,17 +645,17 @@ def _select_company(page, *, store: str, wait_s: float = 6.0) -> None:
     """
     iid = (_load_store_profile(store).get("adp_run") or {}).get("iid", "")
     deadline = time.monotonic() + wait_s
-    info = page.evaluate(COMPANY_ROW_JS, iid)
+    info = _company_rows(page, iid)
     while not info["list"] and time.monotonic() < deadline:
         page.wait_for_timeout(500)
-        info = page.evaluate(COMPANY_ROW_JS, iid)
+        info = _company_rows(page, iid)
     if not info["list"]:
         return
     # Row links render before their "Client ID" text; wait for the match to settle.
     rows_deadline = time.monotonic() + 15.0
     while iid and not info["link"] and time.monotonic() < rows_deadline:
         page.wait_for_timeout(500)
-        info = page.evaluate(COMPANY_ROW_JS, iid)
+        info = _company_rows(page, iid)
     if not iid or not info["link"]:
         _raise_with_evidence(
             page, store=store,
@@ -635,7 +665,7 @@ def _select_company(page, *, store: str, wait_s: float = 6.0) -> None:
     print(f"[adp_login] step=select-company iid={iid}")
     page.locator("[data-jarvis-company='1']").first.click(timeout=10_000)
     gone = time.monotonic() + 30.0
-    while page.evaluate(COMPANY_ROW_JS, iid)["list"]:
+    while _company_rows(page, iid)["list"]:
         if time.monotonic() > gone:
             _raise_with_evidence(page, store=store, reason=f"ADP company {iid} did not open from the company list")
         page.wait_for_timeout(500)

@@ -48,6 +48,7 @@ export const MUTATING_ACTIONS = [
   { name: "approveUnavailabilityAction", page: "labor", heavy: "adp-unavail-approve", access: ["labor:availability"] },
   { name: "pollUnavailabilityApproveAction", page: "labor", heavy: null, access: ["labor:availability"] },
   { name: "decidePunchGapAction", page: "labor", heavy: null, access: ["labor:punch-gaps"] },
+  { name: "editPunchEntryAction", page: "labor", heavy: null, access: ["labor:punch-gaps"] },
   { name: "acceptPunchGapsAction", page: "labor", heavy: null, access: ["labor:punch-gaps"] },
   { name: "dismissPunchGapsAction", page: "labor", heavy: null, access: ["labor:punch-gaps"] },
   { name: "writePunchGapsToAdpAction", page: "labor", heavy: "adp-punch-fix", access: ["labor:punch-gaps"] },

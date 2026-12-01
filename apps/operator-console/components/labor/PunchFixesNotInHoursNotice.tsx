@@ -21,6 +21,10 @@ export function punchFixesNotInHoursMessage(
         `${r.employee} · ${formatDate(r.date)} · ${decisionTimes({
           inTime: r.in_time,
           outTime: r.out_time,
+          change:
+            r.action === "delete_entry"
+              ? { op: "delete", prevIn: r.prev_in_time, prevOut: r.prev_out_time }
+              : null,
         })}`,
     ),
   };

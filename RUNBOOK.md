@@ -460,12 +460,25 @@ soft-fail: a Timecards UI error drops `adp_timecard_gaps` from the load and neve
 
 **Console** `/labor` → **Punches** (just above Solo vs team): every clocked person-day in the Period from `adp_punches`; a day ADP flags replaces its row with the gap kind, and Issue → **No issue** lists the clean days. **Needs review** shows only undecided / not-yet-written gaps. Select rows → **Accept N** / **Dismiss N**, or Edit a
 time per row; each choice is a `punch_gap_decisions` row (latest `decided_at` per gap wins).
+Any **No issue** row has **Edit** too (`editPunchEntryAction`, migration 100, Issue #576):
+change the In and/or Out of one closed punch (`action='edit'`), delete one (`delete_entry`) or
+add one beside the others (`add_entry`). An edit or delete stores the entry's position and what
+ADP showed (`prev_in_time` / `prev_out_time`); it stays in Needs review until written, can be
+re-changed any time it is not `applying` (including after it reached ADP), and the write lands only
+while ADP still shows `prev_*` — a punch changed in ADP since is `failed`, never overwritten. An
+add that ADP already has is `already_resolved`; one that now overlaps a punch is `failed`. A
+delete counts as in hours once its punch is gone from `adp_punches`. One change per person-day
+per write. ADP refuses a punch of 2 minutes or less ("A time pair must be greater than 2
+minutes"), so the console rejects it; any Save ADP refuses is `failed` with ADP's message and the
+form discarded. In ADP a delete only greys the entry out (its **…** menu becomes **Undo**) until
+Save. Automation code uses `locators.last()`, never patchright's `Locator.last`, which never
+resolves (`test_no_locator_last.py`; schedule delete follow-up Issue #578).
 **Write N to ADP** (flag `PUNCH_FIX_WRITEBACK`, `docs/FEATURE_FLAGS.md`) flips the rows to
 `applying` and starts the ADP job on **Cloud Run** — never in the operator's browser — with
 `BHAGA_PUNCH_FIX_APPLY_ONLY=1`, `BHAGA_PUNCH_FIX_WRITEBACK=1`,
 `BHAGA_PUNCH_FIX_DECISION_IDS=<ids>` (`agents/bhaga/scripts/punch_fix_apply.py`). Per row it
-re-reads the day, fills the Out Time (or adds the whole entry for `no_entry`) with a comment
-naming the approver, Saves **once**, and reads it back. ADP's Timecard export lags a Timecards
+re-reads the day, fills the Out Time (adds the whole entry for `no_entry`; sets both times on
+an edited closed punch) with a comment naming the approver, Saves **once**, and reads it back. ADP's Timecard export lags a Timecards
 save (Issue #358: a fix saved 40 s before the download was missing from it, so Labor said
 "Written to ADP ✓" while hours and `/payroll` lacked the shift), so the **same login** then waits
 `BHAGA_PUNCH_FIX_RESYNC_WAIT_S` (default 90 s) and re-downloads the export — up to 3 times —

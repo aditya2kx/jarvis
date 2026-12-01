@@ -1,5 +1,8 @@
 """Write operator-approved punch fixes into ADP (Issue #356): a clock-out for an
-open entry, or a whole entry for a scheduled day with no punch.
+open entry, a whole entry for a scheduled day with no punch, new In/Out times
+for a closed entry (``prev_out_time`` set — migration 100), or an added /
+deleted entry on a day that already has punches (``add_entry`` /
+``delete_entry``, Issue #576).
 
 Entry point for the console "Write to ADP" button: the console flips the chosen
 ``punch_gap_decisions`` rows to ``applying`` and starts daily_refresh with
@@ -31,10 +34,13 @@ import re
 from typing import Optional
 
 from core.datastore import _param_config, fq, get_client
+from skills.adp_run_automation.employee_aliases import derive_canonical
 
 WRITEBACK_FLAG = "BHAGA_PUNCH_FIX_WRITEBACK"
 EVIDENCE_DIR = pathlib.Path.home() / ".bhaga" / "evidence" / "punch-fix"
 NOT_IN_HOURS = "not_in_hours"
+ADD = "add_entry"
+DELETE = "delete_entry"
 RESYNC_ATTEMPTS = 3
 
 
@@ -43,8 +49,15 @@ def _resync_wait_s() -> int:
 
 
 def punch_in_export(row: dict, punches: list[dict]) -> bool:
-    """True when the parsed Timecard export holds the punch this decision wrote:
-    a new entry (in_time set) matches on in and out, a filled clock-out on out."""
+    """True when the parsed Timecard export reflects this decision: a new entry
+    (in_time set) matches on in and out, a filled clock-out on out, and a
+    delete once its punch is gone."""
+    if row.get("action") == DELETE:
+        return not any(
+            p["date"] == str(row["date"]) and p["employee_id"] == row["employee_id"]
+            and p["in_time"] == row["prev_in_time"] and p["out_time"] == row["prev_out_time"]
+            for p in punches
+        )
     return any(
         p["date"] == str(row["date"]) and p["employee_id"] == row["employee_id"]
         and p["out_time"] == row["out_time"]
@@ -53,30 +66,41 @@ def punch_in_export(row: dict, punches: list[dict]) -> bool:
     )
 
 
-# Same rule as punch_in_export, against the loaded table, on each person-day's
-# latest decision. Mirrored by the console's punchFixesNotInHours (queries.ts) so
-# "in hours" means one thing on every surface.
+# Same rule as punch_in_export, against the loaded table: true when decision ``d``
+# is reflected in adp_punches. Mirrored by the console's punchFixesNotInHours
+# (queries.ts) so "in hours" means one thing on every surface.
+_IN_HOURS_SQL = """(
+  IF(d.action = 'delete_entry',
+     NOT EXISTS (SELECT 1 FROM {punches} p
+                 WHERE p.date = d.date AND p.employee_id = d.employee_id
+                   AND p.in_time = d.prev_in_time AND p.out_time = d.prev_out_time),
+     d.out_time IS NOT NULL AND EXISTS (
+       SELECT 1 FROM {punches} p
+       WHERE p.date = d.date AND p.employee_id = d.employee_id
+         AND p.out_time = d.out_time
+         AND (d.in_time IS NULL OR p.in_time = d.in_time))))"""
+
+# On each person-day's latest decision.
 _MISSING_FROM_HOURS_SQL = """
   SELECT decision_id, status FROM (
-    SELECT d.decision_id, d.status, d.date, d.employee_id, d.in_time, d.out_time
-    FROM {decisions} d
+    SELECT d.* FROM {decisions} d
     WHERE d.store = {store}
     QUALIFY ROW_NUMBER() OVER (
       PARTITION BY d.store, d.date, d.employee_id ORDER BY d.decided_at DESC) = 1
   ) d
-  WHERE d.status IN ('applied', 'not_in_hours') AND d.out_time IS NOT NULL
-    AND NOT EXISTS (
-      SELECT 1 FROM {punches} p
-      WHERE p.date = d.date AND p.employee_id = d.employee_id
-        AND p.out_time = d.out_time
-        AND (d.in_time IS NULL OR p.in_time = d.in_time)
-    )
+  WHERE d.status IN ('applied', 'not_in_hours')
+    AND (d.out_time IS NOT NULL OR d.action = 'delete_entry')
+    AND NOT {in_hours}
 """
+
+
+def _in_hours_sql() -> str:
+    return _IN_HOURS_SQL.format(punches=fq("adp_punches"))
 
 
 def _missing_sql(store_expr: str) -> str:
     return _MISSING_FROM_HOURS_SQL.format(
-        decisions=fq("punch_gap_decisions"), punches=fq("adp_punches"), store=store_expr)
+        decisions=fq("punch_gap_decisions"), store=store_expr, in_hours=_in_hours_sql())
 
 
 def missing_from_hours(client, store: str) -> list[dict]:
@@ -96,11 +120,7 @@ def reconcile_not_in_hours(client, store: str) -> int:
     """Flip not_in_hours → applied for every decision whose own punch is now loaded."""
     sql = f"""UPDATE {fq("punch_gap_decisions")} d
               SET status = 'applied', error = NULL, applied_at = CURRENT_TIMESTAMP()
-              WHERE d.store = @store AND d.status = 'not_in_hours' AND EXISTS (
-                SELECT 1 FROM {fq("adp_punches")} p
-                WHERE p.date = d.date AND p.employee_id = d.employee_id
-                  AND p.out_time = d.out_time
-                  AND (d.in_time IS NULL OR p.in_time = d.in_time))"""
+              WHERE d.store = @store AND d.status = 'not_in_hours' AND {_in_hours_sql()}"""
     job = client.query(sql, job_config=_param_config([("store", "STRING", store)]))
     job.result()
     return job.num_dml_affected_rows or 0
@@ -109,12 +129,17 @@ def reconcile_not_in_hours(client, store: str) -> int:
 def _load(client, store: str, ids: list[str]) -> list[dict]:
     from google.cloud import bigquery
 
+    # An edit of a closed punch has no gap row; its ADP name comes from adp_punches.
     sql = f"""
       SELECT d.decision_id, CAST(d.date AS STRING) AS date, d.employee_id, d.action,
              d.in_time, d.out_time, d.open_entry_index, d.decided_by,
-             g.raw_employee_name, g.entries_json, g.kind, g.rule
+             d.prev_in_time, d.prev_out_time,
+             COALESCE(g.raw_employee_name, (
+               SELECT ANY_VALUE(p.raw_employee_name) FROM {fq("adp_punches")} p
+               WHERE p.date = d.date AND p.employee_id = d.employee_id)) AS raw_employee_name,
+             g.entries_json, g.kind, g.rule
       FROM {fq("punch_gap_decisions")} d
-      JOIN {fq("adp_timecard_gaps")} g
+      LEFT JOIN {fq("adp_timecard_gaps")} g
         ON g.store = d.store AND g.date = d.date AND g.employee_id = d.employee_id
       WHERE d.store = @store AND d.decision_id IN UNNEST(@ids) AND d.status = 'applying'
     """
@@ -184,6 +209,30 @@ def _resync_in_session(page, dashboard_url: str, store: str, applied: list[dict]
     return missing
 
 
+def _apply_day_change(ui, month, r: dict, date: datetime.date, record) -> None:
+    """Add or delete one closed entry on a day that already has punches."""
+    from skills.adp_run_automation import timecard_fix_backend as tfb
+
+    if r["action"] == ADD and not (r.get("in_time") and r.get("out_time")):
+        return record(r, tfb.FAILED, "the entry needs both In and Out times")
+    if r["action"] == DELETE and (r["open_entry_index"] is None or not r.get("prev_in_time")
+                                  or not r.get("prev_out_time")):
+        return record(r, tfb.FAILED, "a delete needs the entry and its In and Out times")
+    if not (month.pay_period_start <= date <= month.pay_period_end):
+        return record(r, tfb.FAILED, f"{date} is outside ADP's open pay period "
+                                     f"{month.pay_period_start}..{month.pay_period_end}")
+    if r["action"] == ADD:
+        res = tfb.apply_added_entry(
+            ui, date=date, new=(r["in_time"], r["out_time"]),
+            comment=tfb.added_comment_text(in_time=r["in_time"], out_time=r["out_time"],
+                                           decided_by=r["decided_by"] or "operator"))
+    else:
+        res = tfb.apply_entry_delete(
+            ui, date=date, entry_index=int(r["open_entry_index"]),
+            expect=(r["prev_in_time"], r["prev_out_time"]))
+    record(r, res.status, res.error, res.evidence_path)
+
+
 def apply_decisions(store: str, ids: list[str]) -> dict:
     """Write each ``applying`` decision, then confirm each applied punch reached
     the Timecard export; return status counts plus ``max_date`` (latest date ADP
@@ -211,9 +260,10 @@ def apply_decisions(store: str, ids: list[str]) -> dict:
             d = datetime.date.fromisoformat(row["date"])
             counts["max_date"] = max(counts.get("max_date") or d, d)
         _set_status(client, row["decision_id"], status, error)
-        line = (f"date={row['date']} emp={row['employee_id']!r} "
-                f"{'in=' + str(row['in_time']) + ' ' if row.get('in_time') else ''}out={row['out_time']} "
-                f"status={status}")
+        what = (f"delete={row['prev_in_time']}-{row['prev_out_time']}"
+                if row["action"] == DELETE else
+                f"{'in=' + str(row['in_time']) + ' ' if row.get('in_time') else ''}out={row['out_time']}")
+        line = f"date={row['date']} emp={row['employee_id']!r} {what} status={status}"
         if status == tfb.FAILED:
             if evidence and os.environ.get("BHAGA_SECRETS_BACKEND") == "gcp":
                 try:
@@ -234,7 +284,10 @@ def apply_decisions(store: str, ids: list[str]) -> dict:
             ui = tfb.PlaywrightTimecardUi(page, evidence_dir=EVIDENCE_DIR)
             by_emp: dict[str, list[dict]] = {}
             for r in rows:
-                by_emp.setdefault(r["raw_employee_name"] or r["employee_id"], []).append(r)
+                # Timecards menu spells names "Last, First MI"; an edit's name comes
+                # from the export ("Last First MI").
+                name = derive_canonical(r["raw_employee_name"] or r["employee_id"])
+                by_emp.setdefault(name, []).append(r)
             for name, emp_rows in by_emp.items():
                 try:
                     month = tub.parse_month_view(ui.select_employee(name, current))
@@ -247,21 +300,41 @@ def apply_decisions(store: str, ids: list[str]) -> dict:
                     continue
                 for r in sorted(emp_rows, key=lambda x: x["date"]):
                     date = datetime.date.fromisoformat(r["date"])
-                    new_entry = r["kind"] == "no_entry"
-                    expect_in = _expect_in(r)
-                    if new_entry and not (r.get("in_time") and r.get("out_time")):
-                        record(r, tfb.FAILED, "a new entry needs both In and Out times")
+                    if r["action"] in (ADD, DELETE):
+                        _apply_day_change(ui, month, r, date, record)
                         continue
-                    if not new_entry and (
+                    entry_edit = r.get("prev_out_time") is not None
+                    new_entry = not entry_edit and r["kind"] == "no_entry"
+                    expect_in = None if entry_edit else _expect_in(r)
+                    if (entry_edit or new_entry) and not (r.get("in_time") and r.get("out_time")):
+                        record(r, tfb.FAILED, "the entry needs both In and Out times")
+                        continue
+                    if entry_edit and (r.get("prev_in_time") is None or r["open_entry_index"] is None):
+                        record(r, tfb.FAILED, "an edit needs the entry and its previous In time")
+                        continue
+                    if not (entry_edit or new_entry) and (
                         r["kind"] not in ("missing_out", "missing_out_after_break") or not expect_in
                     ):
-                        record(r, tfb.FAILED, f"only open clock-outs and missing entries can be "
-                                              f"written (kind={r['kind']})")
+                        record(r, tfb.FAILED, f"only open clock-outs, missing entries and punch "
+                                              f"edits can be written (kind={r['kind']})")
                         continue
                     if not (month.pay_period_start <= date <= month.pay_period_end):
                         record(r, tfb.FAILED,
                                f"{date} is outside ADP's open pay period "
                                f"{month.pay_period_start}..{month.pay_period_end}")
+                        continue
+                    if entry_edit:
+                        res = tfb.apply_entry_edit(
+                            ui, date=date, entry_index=int(r["open_entry_index"]),
+                            expect=(r["prev_in_time"], r["prev_out_time"]),
+                            new=(r["in_time"], r["out_time"]),
+                            comment=tfb.edit_comment_text(
+                                prev_in=r["prev_in_time"], prev_out=r["prev_out_time"],
+                                in_time=r["in_time"], out_time=r["out_time"],
+                                decided_by=r["decided_by"] or "operator",
+                            ),
+                        )
+                        record(r, res.status, res.error, res.evidence_path)
                         continue
                     rule = r["rule"] if r["action"] == "accept" else None
                     if new_entry:

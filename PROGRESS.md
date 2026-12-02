@@ -1,6 +1,6 @@
 ## 2026-12-02 — Store Tasks: Edit task from the open sheet (Issue #584)
 
-Managers open a task and use **Edit task** for photo required, recurring, delete (same form as Manage). One-day tasks patch via `PATCH /v1/tasks/<id>`; promoting to repeating saves a template and removes the one-off. Crew unchanged; ClickUp days stay read-only.
+Managers open a task and use **Edit task** for photo required, recurring, delete (same form as Manage). One-day tasks patch via `PATCH /v1/tasks/<id>`; promoting to repeating saves a template and removes the one-off. Named people add from the day list (header **Add** + bottom row); shop identity cannot. Crew edit unchanged; ClickUp days stay read-only.
 
 ## 2026-12-02 — Store Tasks: assign-before-done, manager CRUD, count quantities (Issue #581)
 

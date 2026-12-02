@@ -67,7 +67,9 @@ nightly inventory (BHAGA) ──GET /internal/stores/<s>/closing-counts──▶
   it always counts for the assignee. Shop is never in the assignee list.
 - **Manage → Tasks / Counts.** A manager adds, edits, reorders and **deletes** repeating tasks
   (delete stops them from today on; history stays). Opening any Store Tasks–owned task also
-  shows **Edit task** for managers (same form: photo required, recurring, delete). Manage → Counts
+  shows **Edit task** for managers (same form: photo required, recurring, delete). Named people
+  add from the day list (**Add** in the header or bottom row); the shop identity cannot.
+  Manage → Counts
   edits closing-count fields (name, section, unit, example); staff type quantities only (units
   shown beside the inputs); blank units get section defaults; Houston with blank units copies
   Austin's once. The closing count sits as a normal row on the closing list (not pinned), shows

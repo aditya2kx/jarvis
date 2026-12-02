@@ -232,21 +232,15 @@ export async function pollPayrollDraft(opts: {
     }
   }
 
+  // Until this execution finishes, the BQ row may still be the previous run's
+  // ``ok`` — reading it as done showed "Preview done" seconds after the click
+  // (Houston 2026-12-02). The job exits 0 when a draft gives up, so once it is
+  // done the row says which way it went.
   const status = await getCloudRunExecutionStatus(opts.executionName);
-  if (status.failed) {
+  if (status.failed || !status.done) {
     return { ...status, mode: "cloud", ...snap };
   }
-  if (bqRun?.status === "ok") {
-    return {
-      done: true,
-      succeeded: true,
-      failed: false,
-      message: null,
-      mode: "cloud",
-      ...snap,
-    };
-  }
-  if (bqRun?.status === "fail" && status.done) {
+  if (bqRun?.status === "fail") {
     return {
       done: true,
       succeeded: false,

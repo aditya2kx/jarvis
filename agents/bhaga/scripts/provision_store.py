@@ -43,12 +43,22 @@ def store_env(profile: dict) -> dict[str, str]:
     }
 
 
-def run_request_body(profile: dict, module: str = "agents.bhaga.scripts.daily_refresh") -> dict:
+def run_request_body(profile: dict, module: str = "agents.bhaga.scripts.daily_refresh",
+                     extra_env: dict[str, str] | None = None) -> dict:
     """``jobs:run`` body for one of the store's jobs: same image, store args + env."""
+    env = {**store_env(profile), **(extra_env or {})}
     return {"overrides": {"containerOverrides": [{
         "args": ["-m", module, "--store", profile["store_id"]],
-        "env": [{"name": k, "value": v} for k, v in store_env(profile).items()],
+        "env": [{"name": k, "value": v} for k, v in env.items()],
     }]}}
+
+
+# Hourly ADP-vs-console payroll check (#579), at the profile's
+# payroll_reconcile_minute: stores share one ADP login and OTP, so their ticks
+# get different minutes and never sign in together. Clear of the :05
+# unavailability reminder; 08-20 CT keeps clear of the 21:30 / 22:30 nightlies.
+def payroll_reconcile_cron(profile: dict) -> str:
+    return f"{int(profile.get('payroll_reconcile_minute', 35))} 8-20 * * *"
 
 
 # Austin runs these from the webhook against `bhaga`; a Slack store gets its own
@@ -98,11 +108,12 @@ def ensure_bucket(profile: dict, *, dry_run: bool) -> None:
 
 def ensure_scheduler(profile: dict, *, schedule: str, paused: bool, dry_run: bool,
                      name: str | None = None,
-                     module: str = "agents.bhaga.scripts.daily_refresh") -> None:
+                     module: str = "agents.bhaga.scripts.daily_refresh",
+                     extra_env: dict[str, str] | None = None) -> None:
     name = name or f"bhaga-nightly-{profile['store_id']}"
     uri = (f"https://{REGION}-run.googleapis.com/apis/run.googleapis.com/v1/"
            f"namespaces/{PROJECT}/jobs/{JOB}:run")
-    body = json.dumps(run_request_body(profile, module))
+    body = json.dumps(run_request_body(profile, module, extra_env))
     verb = ("update" if _exists(["gcloud", "scheduler", "jobs", "describe", name,
                                  f"--project={PROJECT}", f"--location={REGION}"]) else "create")
     _sh(["gcloud", "scheduler", "jobs", verb, "http", name, f"--project={PROJECT}",
@@ -127,10 +138,17 @@ def main(argv: list[str] | None = None) -> int:
     cli.add_argument("--skip-dataset", action="store_true")
     cli.add_argument("--chat-only", action="store_true",
                      help="Only create the Slack store's team-pulse / unavailability-reminder schedulers.")
+    cli.add_argument("--payroll-reconcile", action="store_true",
+                     help="Only create the hourly bhaga-payroll-reconcile-<store> scheduler (any store).")
     cli.add_argument("--dry-run", action="store_true")
     args = cli.parse_args(argv)
 
     profile = json.loads((PROFILES / f"{args.store}.json").read_text())
+    if args.payroll_reconcile:
+        ensure_scheduler(profile, schedule=payroll_reconcile_cron(profile), paused=args.paused,
+                         dry_run=args.dry_run, name=f"bhaga-payroll-reconcile-{profile['store_id']}",
+                         extra_env={"BHAGA_PAYROLL_RECONCILE": "1"})
+        return 0
     if profile.get("bq_dataset", "bhaga") == "bhaga":
         print(f"[provision] store {args.store} uses the default targets; nothing to provision")
         return 1

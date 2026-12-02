@@ -2,6 +2,7 @@
   "_doc": "Bootstrap pointer for store_id=palmetto (Austin). Legal entity, display name, and employee roster live in BQ / gitignored config — not in git. Consumed by BHAGA orchestrator and skills.",
   "store_id": "palmetto",
   "display_name": "Austin",
+  "payroll_reconcile_minute": 35,
   "legal_entity": "",
   "google_account_key": "palmetto",
   "bq_dataset": "bhaga",

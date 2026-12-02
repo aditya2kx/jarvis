@@ -10,6 +10,9 @@ import {
   payrollDraftRun,
   payrollSoloPremium,
   punchFixesNotInHours,
+  laborActualShiftDays,
+  laborPunchDays,
+  laborPunchGaps,
   soloCoverageGap,
   soloPremiumDeltaDollars,
 } from "@/lib/bq/queries";
@@ -38,7 +41,9 @@ import { chicagoTodayIso } from "@/lib/filters/range";
 import { hasRunningBhagaJob } from "@/lib/bhaga/recompute";
 import { clockedHoursTargetDate } from "@/lib/labor/actual-schedule-windows";
 import { adpPayrollDetailsUrl } from "@/lib/payroll/adpLink";
-import { previewLine } from "@/lib/payroll/previewDiff";
+import { payrollReadiness, openPunchCounts } from "@/lib/payroll/readiness";
+import { buildPunchGaps, mergePunchDays, type PunchGap } from "@/lib/labor/punch-gaps";
+import { PayrollReadinessCard } from "@/components/payroll/PayrollReadinessCard";
 import { mergeSoloPremium } from "@/lib/payroll/solo-premium";
 import {
   LABOR_TYPE_OPTIONS,
@@ -138,6 +143,7 @@ export default async function PayrollPage({
   let soloGap: string[] = [];
   let hoursScrapedAt: string | null = null;
   let fixesNotInHours: PunchFixNotInHoursRow[] = [];
+  let punchGaps: PunchGap[] = [];
   let error: string | undefined;
   try {
     const settled = await Promise.all([
@@ -214,7 +220,8 @@ export default async function PayrollPage({
 
   if (!error && tipStart && tipEnd) {
     try {
-      const [s, e, empRows, hoursScraped, running, notInHours] = await Promise.all([
+      const punchWin = { start: tipStart, end: tipEnd, label: "Pay period", preset: "custom" as const };
+      const [s, e, empRows, hoursScraped, running, notInHours, gapRows, coworkers, punchDays] = await Promise.all([
         adpShiftsForPeriod(store, tipStart, tipEnd),
         tipExemptions(store, tipStart, tipEnd),
         listCanonicalEmployees(store),
@@ -224,8 +231,12 @@ export default async function PayrollPage({
         // instead of accepting a click it cannot honour.
         hasRunningBhagaJob().catch(() => false),
         punchFixesNotInHours(store, tipStart, tipEnd).catch(() => []),
+        showPreviewHints ? laborPunchGaps(punchWin, store).catch(() => []) : Promise.resolve([]),
+        showPreviewHints ? laborActualShiftDays(punchWin).catch(() => []) : Promise.resolve([]),
+        showPreviewHints ? laborPunchDays(punchWin, store).catch(() => []) : Promise.resolve([]),
       ]);
       fixesNotInHours = notInHours;
+      punchGaps = mergePunchDays(buildPunchGaps(gapRows, coworkers), punchDays, coworkers);
       shifts = s;
       exemptions = e;
       employees = empRows.map((r) => r.employee_name);
@@ -248,16 +259,23 @@ export default async function PayrollPage({
     0,
   );
   const totalPerks = displayRows.reduce((s, p) => s + (Number(p.perks) || 0), 0);
-  const hoursVsPreview = previewLine(
-    totalHours,
-    draftRun?.preview_hours,
-    "hours",
-  );
-  const payVsPreview = previewLine(
-    totalPay,
-    draftRun?.preview_gross,
-    "pay",
-  );
+  // Unpaid, not yet submitted: the only time "is it safe to run payroll" has an answer.
+  const readiness =
+    FEATURES.adpPayrollDraft && showPreviewHints && tipStart && tipEnd
+      ? payrollReadiness({
+          ...openPunchCounts(punchGaps),
+          consoleHours: totalHours,
+          consolePay: totalPay,
+          run: draftRun,
+          hoursReadAt: hoursScrapedAt,
+          periodOpen: Boolean(selectedOpt?.is_current),
+          periodEnd: tipEnd,
+        })
+      : null;
+  const punchesHref =
+    tipStart && tipEnd
+      ? `/labor?range=custom&from=${tipStart}&to=${tipEnd}#punch-gaps`
+      : "/labor#punch-gaps";
 
   const periodLabel =
     selectedPeriodStart && periodEnd
@@ -413,10 +431,6 @@ export default async function PayrollPage({
                     : adpPayrollDetailsUrl()
                 }
                 initialHasPreview={draftRun?.status === "ok"}
-                initialPreviewHours={draftRun?.preview_hours ?? null}
-                initialPreviewGross={draftRun?.preview_gross ?? null}
-                consoleHours={totalHours}
-                consoleTotalPay={totalPay}
                 initialStatus={
                   draftRun?.status === "running" ||
                   draftRun?.status === "ok" ||
@@ -457,7 +471,11 @@ export default async function PayrollPage({
         <p className="text-sm text-muted-foreground">Data unavailable: {error}</p>
       ) : (
         <>
-          <PunchFixesNotInHoursNotice rows={fixesNotInHours} />
+          {readiness ? (
+            <PayrollReadinessCard readiness={readiness} punchesHref={punchesHref} />
+          ) : (
+            <PunchFixesNotInHoursNotice rows={fixesNotInHours} />
+          )}
           {can("summary") ? (
             <div className="flex flex-col gap-2">
               <p className="text-xs text-muted-foreground">
@@ -480,10 +498,6 @@ export default async function PayrollPage({
                 <HeadlineStat
                   label="Total hours"
                   display={`${formatHours(totalHours)}h`}
-                  hint={showPreviewHints ? hoursVsPreview?.label : undefined}
-                  hintWarn={Boolean(
-                    showPreviewHints && hoursVsPreview && !hoursVsPreview.match,
-                  )}
                 />
                 <HeadlineStat
                   label="Wages"
@@ -535,10 +549,6 @@ export default async function PayrollPage({
                 <HeadlineStat
                   label="Total pay"
                   display={formatDollars(totalPay)}
-                  hint={showPreviewHints ? payVsPreview?.label : undefined}
-                  hintWarn={Boolean(
-                    showPreviewHints && payVsPreview && !payVsPreview.match,
-                  )}
                 />
               </div>
               <InfoNote summary="How these totals compare to ADP">

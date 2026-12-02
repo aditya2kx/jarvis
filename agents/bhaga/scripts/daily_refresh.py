@@ -542,31 +542,104 @@ def _rebuild_stale_solo_hours(store: str, period_start: str, period_end: str) ->
 
 
 def _open_payroll_drafts(store: str) -> list[dict]:
-    """Ok drafts for unpaid periods that closed in the last 10 days."""
+    """Drafts of unpaid periods that closed in the last 10 days.
+
+    Ok runs, failed runs (ADP may still hold an older keying) and runs stuck in
+    ``running`` for over 2h (the job died). A live ``running`` row is left
+    alone so two jobs never key the same draft.
+    """
     from core.datastore import fq, read_query  # noqa: PLC0415
 
     return read_query(
         f"""
         SELECT FORMAT_DATE('%F', d.period_start) AS period_start,
                FORMAT_DATE('%F', d.period_end) AS period_end,
-               d.packet_hours, d.packet_pay
+               d.status, d.error, d.packet_hours, d.packet_pay,
+               d.attempt_hours, d.attempt_pay, d.fail_count
         FROM {fq('payroll_draft_runs')} d
         LEFT JOIN {fq('vw_model_period_summary')} s
           ON s.period_start = d.period_start AND s.period_end = d.period_end
-        WHERE d.store = '{store}' AND d.status = 'ok'
-          AND d.packet_hours IS NOT NULL AND s.adp_total_paid IS NULL
+        WHERE d.store = '{store}' AND s.adp_total_paid IS NULL
+          AND (
+            (d.status = 'ok' AND d.packet_hours IS NOT NULL)
+            OR d.status = 'fail'
+            OR (d.status = 'running'
+                AND d.started_at_utc < TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 2 HOUR))
+          )
           AND d.period_end >= DATE_SUB(CURRENT_DATE('America/Chicago'), INTERVAL 10 DAY)
         ORDER BY d.period_end
         """
     )
 
 
-def _refresh_stale_payroll_drafts(store: str) -> list[dict]:
-    """Re-run an In Progress ADP draft whose console totals moved since it ran.
+def _execution_store(execution: dict) -> str:
+    """Store an execution runs for: ``BHAGA_STORE`` env wins over ``--store`` (as in main)."""
+    containers = (execution.get("template") or {}).get("containers") or []
+    for c in containers:
+        for e in c.get("env") or []:
+            if e.get("name") == "BHAGA_STORE" and e.get("value"):
+                return e["value"]
+    for c in containers:
+        args = c.get("args") or []
+        if "--store" in args[:-1]:
+            return args[args.index("--store") + 1]
+    return "palmetto"
+
+
+def _other_execution_running(store: str) -> str | None:
+    """Name of another unfinished ``bhaga-daily-refresh`` execution for ``store``, else None.
+
+    Stores run independently, so only the same store's runs count (each has
+    its own dataset and draft). An unreadable list counts as busy.
+    """
+    from agents.bhaga.scripts.adp_schedule_write import fetch_job_executions  # noqa: PLC0415
+
+    own = os.environ.get("CLOUD_RUN_EXECUTION", "")
+    try:
+        executions = fetch_job_executions()
+    except Exception as exc:  # noqa: BLE001
+        return f"unknown ({exc!r})"
+    for e in executions:
+        name = (e.get("name") or "").rsplit("/", 1)[-1]
+        if not e.get("completionTime") and name and name != own and _execution_store(e) == store:
+            return name
+    return None
+
+
+def _failed_at_preview(d: dict) -> bool:
+    """The run signed in and opened the draft; only Preview did not load."""
+    err = d.get("error") or ""
+    return d.get("status") == "fail" and (err == "no_preview" or "preview_wait_timeout" in err)
+
+
+def _same_totals(hours: float, pay: float, ref_hours, ref_pay) -> bool:
+    if ref_hours is None or ref_pay is None:
+        return False
+    return abs(hours - float(ref_hours)) < 0.005 and abs(pay - float(ref_pay)) < 0.005
+
+
+def _draft_prior_fails(d: dict, hours: float, pay: float) -> int | None:
+    """Earlier failed attempts of these totals; ``None`` means ADP already has them.
+
+    An ok draft keyed from the same totals is current. A failure counts only
+    against the totals it tried — new totals start a fresh 3 attempts.
+    """
+    if d.get("status") == "ok":
+        return None if _same_totals(hours, pay, d.get("packet_hours"), d.get("packet_pay")) else 0
+    if _same_totals(hours, pay, d.get("attempt_hours"), d.get("attempt_pay")):
+        return int(d.get("fail_count") or 1)
+    return 0
+
+
+def _refresh_stale_payroll_drafts(store: str, *, materialize_first: bool = True) -> list[dict]:
+    """Re-run an In Progress ADP draft until it matches the console totals.
 
     A punch fix or late timecard after the Monday draft left ADP keyed from the
     old hours until someone pressed the button again. Resume only: a submitted
     payroll (nothing In Progress) or another period's draft is left untouched.
+    A run that stopped before Preview is retried, up to ``DRAFT_ATTEMPTS`` per
+    set of totals across jobs (#579). ``materialize_first=False`` (hourly
+    reconcile) reads the view as /payroll does and rebuilds only when it moved.
     ``BHAGA_PAYROLL_DRAFT_AUTO_REFRESH=0`` turns it off. Never raises.
     """
     if os.environ.get("BHAGA_PAYROLL_DRAFT_AUTO_REFRESH", "").strip().lower() in {
@@ -579,40 +652,68 @@ def _refresh_stale_payroll_drafts(store: str) -> list[dict]:
     except Exception as exc:  # noqa: BLE001
         print(f"[adp_payroll_draft] BREADCRUMB draft_refresh_check_failed {exc!r}")
         return []
+    print(
+        f"[adp_payroll_draft] BREADCRUMB draft_refresh_check store={store} open={len(drafts)} "
+        f"periods={','.join(str(d['period_start']) for d in drafts) or '-'}"
+    )
+    from agents.bhaga.scripts import materialize_model_bq as _mmb  # noqa: PLC0415
     from skills.adp_run_automation.payroll_draft_backend import (  # noqa: PLC0415
+        DRAFT_ATTEMPTS,
         _load_view_rows,
         draft_packet_totals,
-        run_draft,
+        run_draft_until_preview,
     )
 
     results: list[dict] = []
     for d in drafts:
         ps, pe = d["period_start"], d["period_end"]
+        if not materialize_first and d.get("status") == "fail" and not _failed_at_preview(d):
+            # A sign-in failure can text another OTP; the next Sync ADP retries it.
+            print(
+                f"[adp_payroll_draft] BREADCRUMB reconcile_skip_signin_fail period={ps}..{pe} "
+                f"error={(d.get('error') or '')[:80]!r}"
+            )
+            continue
         try:
-            # Tips and solo hours follow the hours; the timecard-only sync
-            # loads hours without the model, so rebuild the period first.
-            from agents.bhaga.scripts import materialize_model_bq as _mmb  # noqa: PLC0415
-
             start = datetime.date.fromisoformat(ps)
             days = (datetime.date.fromisoformat(pe) - start).days + 1
-            _mmb.materialize(
-                store,
-                dates=[(start + datetime.timedelta(days=i)).isoformat() for i in range(days)],
-            )
+            dates = [(start + datetime.timedelta(days=i)).isoformat() for i in range(days)]
+            # Tips and solo hours follow the hours; the timecard-only sync
+            # loads hours without the model, so rebuild the period first.
+            if materialize_first:
+                _mmb.materialize(store, dates=dates)
             rows = _load_view_rows(ps, pe)
             hours, pay = draft_packet_totals(store, rows)
-            if (
-                abs(hours - float(d["packet_hours"] or 0)) < 0.005
-                and abs(pay - float(d["packet_pay"] or 0)) < 0.005
-            ):
+            prior_fails = _draft_prior_fails(d, hours, pay)
+            if prior_fails is None:
+                print(
+                    f"[adp_payroll_draft] BREADCRUMB draft_current period={ps}..{pe} "
+                    f"keyed={d.get('packet_hours')}h/${d.get('packet_pay')} matches now"
+                )
+                continue
+            if not materialize_first:
+                _mmb.materialize(store, dates=dates)
+                rows = _load_view_rows(ps, pe)
+                hours, pay = draft_packet_totals(store, rows)
+                prior_fails = _draft_prior_fails(d, hours, pay)
+                if prior_fails is None:
+                    continue
+            if prior_fails >= DRAFT_ATTEMPTS:
+                print(
+                    f"[adp_payroll_draft] BREADCRUMB draft_gave_up period={ps}..{pe} "
+                    f"fails={prior_fails} now={hours}h/${pay} — waiting for new "
+                    "totals or Run ADP preview"
+                )
                 continue
             print(
                 f"[adp_payroll_draft] BREADCRUMB draft_stale period={ps}..{pe} "
-                f"keyed={d['packet_hours']}h/${d['packet_pay']} now={hours}h/${pay} "
+                f"status={d.get('status')} keyed={d.get('packet_hours')}h/${d.get('packet_pay')} "
+                f"now={hours}h/${pay} attempt={prior_fails + 1}/{DRAFT_ATTEMPTS} "
                 "— re-running the In Progress draft"
             )
             results.append(
-                run_draft(
+                run_draft_until_preview(
+                    prior_fails=prior_fails,
                     store=store,
                     period_start=ps,
                     period_end=pe,
@@ -685,11 +786,11 @@ def _maybe_run_period_end_payroll_draft(
     if dry_run:
         return None
     from skills.adp_run_automation.payroll_draft_backend import (  # noqa: PLC0415
-        run_draft,
+        run_draft_until_preview,
     )
 
     _rebuild_stale_solo_hours(store, ps.isoformat(), pe.isoformat())
-    return run_draft(
+    return run_draft_until_preview(
         store=store,
         period_start=ps.isoformat(),
         period_end=pe.isoformat(),
@@ -1005,6 +1106,18 @@ def _stamp_adp_hours_scraped_at(start: datetime.date, end: datetime.date) -> Non
             )
     except Exception as exc:  # noqa: BLE001
         print(f"[adp-timecard-only] WARN: scraped_at stamp failed: {exc}")
+
+
+def _stamp_after_raw_load(
+    artifacts: dict, refresh_date: datetime.date, *, dry_run: bool
+) -> None:
+    """Stamp scraped_at after a nightly raw load that included the ADP Timecard.
+
+    The load rewrites adp_shifts / adp_punches with scraped_at NULL, and
+    /payroll shows the stamp as "hours read from ADP" (#579).
+    """
+    if artifacts.get("adp_timecard_xlsx") and not dry_run:
+        _stamp_adp_hours_scraped_at(refresh_date - datetime.timedelta(days=13), refresh_date)
 
 
 def apply_force_model_recompute(refresh_date: datetime.date) -> list[str]:
@@ -3185,6 +3298,23 @@ def _run_refresh(run_id: str) -> int:
         _refresh_stale_payroll_drafts(args.store)
         return 0
 
+    # Hourly ``bhaga-payroll-reconcile-<store>`` (#579): catches console-side
+    # changes (rates, bonuses, perks) no ADP sync would, and retries a draft
+    # that stopped before Preview. ADP is only opened when the totals differ.
+    if _env_skip("BHAGA_PAYROLL_RECONCILE"):
+        args.store = os.environ.get("BHAGA_STORE") or args.store
+        os.environ.setdefault("BHAGA_DATASTORE", "bigquery")
+        busy = _other_execution_running(args.store)
+        if busy:
+            print(
+                f"[adp_payroll_draft] BREADCRUMB reconcile_skipped store={args.store} "
+                f"busy={busy} — another {args.store} run is in flight; next tick checks again"
+            )
+            return 0
+        if not args.dry_run:
+            _refresh_stale_payroll_drafts(args.store, materialize_first=False)
+        return 0
+
     # Monday 07:00 CT ``bhaga-payroll-draft`` + /payroll button: Start→Preview
     # and leave In Progress (never Approve/Save/Delete). Before the completeness
     # gate so a 7am Monday run is not refused as "today's sources still in flight".
@@ -3854,6 +3984,7 @@ def _run_refresh(run_id: str) -> int:
             # periods only; do not leave adp_reports done or the next nightly
             # skips ADP forever (2026-08-24 / Issue #267).
             clear_adp_reports_if_shifts_missing(refresh_date)
+            _stamp_after_raw_load(artifacts, refresh_date, dry_run=args.dry_run)
             if step_val:
                 failures.append(("load_raw_bigquery", _handle_partial_raw_load(
                     refresh_date, step_val)))

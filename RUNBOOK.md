@@ -294,7 +294,25 @@ premium). After every **Sync ADP** / punch-fix resync and every verified nightly
 - **Same period only** — Payroll Home's In Progress row must read this period's dates
   (`09/21/2026 10/04/2026`) before Resume, or it leaves the draft untouched
   (`BREADCRUMB resume_only_wrong_period`). An import retry reopens the draft; it never Deletes.
-- A run that reaches no Preview records `fail` / `no_preview`, so the next sync tries again.
+- **Up to 3 attempts per set of totals** (Issue #579). ADP's Preview sometimes hangs (55–57s
+  timeouts on 2026-11-02, 11-18 and 12-01 against a normal 9–18s). The Preview button is pressed
+  once more, then the run records `fail` / `no_preview` with the totals it tried (`attempt_hours` /
+  `attempt_pay`) and `fail_count` (migration 101), and the same job re-runs the draft, resume only
+  (`BREADCRUMB draft_retry attempt=2/3`). After 3 failures of the same totals it stops
+  (`draft_gave_up`) until the totals change or the operator presses **Run ADP Preview** (a fresh 3).
+  A run that fails at sign-in is not retried in the same job — a second sign-in can text another
+  OTP; the next Sync ADP retries it. The stuck-Preview screenshot goes to
+  `gs://<bucket>/<CT date>/evidence/` (`BREADCRUMB no_preview_evidence`).
+- **Hourly check** `bhaga-payroll-reconcile-<store>` (Cloud Scheduler hourly 08-20 CT at the store profile's
+  `payroll_reconcile_minute`: Austin :35, Houston :50, so the two stores' ADP sign-ins — one shared
+  login and OTP — never start together; job env
+  `BHAGA_PAYROLL_RECONCILE=1`): catches console-side changes no ADP sync makes (rates, bonuses,
+  perks, tip exemptions) and retries a hung Preview. It reads the view as `/payroll` does, opens ADP
+  only when the totals differ, never retries a sign-in failure, and skips the tick while another
+  `bhaga-daily-refresh` execution for the **same store** runs (`reconcile_skipped busy=…`). Stores
+  run independently: a Houston run never holds up Austin's check, or the reverse. Create it with
+  `python3 -m agents.bhaga.scripts.provision_store --store <palmetto|houston> --payroll-reconcile`.
+  A `running` row older than 2h (the job died) is treated as failed.
 - ADP's "Something you should be aware of" notice (e.g. hours above an employee's standard) is
   acknowledged with OK before each fill; left open it blocks the rest of the grid.
 - **Stay out of the ADP payroll while a draft runs.** ADP lets one session edit a payroll at a
@@ -302,8 +320,26 @@ premium). After every **Sync ADP** / punch-fix resync and every verified nightly
 - Failures are breadcrumbed (`draft_refresh_failed`) and never fail the nightly or the sync.
 - `BHAGA_PAYROLL_DRAFT_AUTO_REFRESH=0` on the job turns it off.
 
-`/payroll` shows the same thing to the operator: the amber `±X vs last Preview` under Hours / Total
-pay means ADP is behind the console; `Matches last Preview` means it is current.
+**`/payroll` → "Ready to run payroll?"** (both stores, unpaid periods not yet submitted) reads three
+checks live on every page load and shows **Safe to run payroll** only when all pass:
+
+- **Punches** — no open `/labor` Punches rows for the period (undecided, waiting to be written, or
+  in ADP but not in hours yet); links to the period's Punches. Shows when hours were last read from
+  ADP (`scraped_at_utc`, stamped by the nightly and by Sync ADP): a punch edited directly in ADP
+  after that time is not in the console yet — press **Sync ADP**.
+- **ADP matches /payroll** — the last Preview's hours and gross within 0.5h / $1 of the page totals,
+  with when it was read (`preview_at_utc`). A console change flips this at once; the hourly check
+  then re-keys ADP. ADP is only read by a draft run, so an edit made directly in ADP shows after
+  the next run (press Run ADP Preview).
+- **Last ADP run** — reached Preview, is running (`Checking ADP…`), stopped before Preview
+  (attempt N of 3), gave up, or — for the period still open — the close date it waits for.
+
+A gross gap with matching hours means a tip / bonus / reimbursement cell in ADP differs from the
+console. The job log's `COMPARE <name>: … total_pay our=… preview_gross=…` lines name the person;
+`cleared_carried <name> <col> was=…` lists every amount the draft zeroed (ADP pre-fills last
+period's bonuses; the console is the source for these three columns, hours are never touched) and
+`money_fill_missed <name>:<kind>` any cell it could not type or check (2026-12-01: +$115 Johnson,
++$115 Huynh, +$50 Ortiz carried from Nov 2–15, and Williams' tip on grid page 3 — all fixed in #580).
 
 - **ADP's `Regular Hours` column excludes OT**, so it reads lower than the console's `Total hours` by
   the OT figure. On 2026-09-21 that was 2.88h — a real difference, not a fault. Compare against the
@@ -2378,7 +2414,7 @@ The top "0. Pipeline Health" row on the BHAGA Analytics dashboard shows two side
 - **BQ dataset:** `jarvis-bhaga-prod.bhaga`
 - **Raw tables:** `square_transactions`, `adp_shifts`, `adp_punches`, `adp_wage_rates`, `square_daily_rollup`
 - **Wage rates (Issue #213 / #251 / #267):** Earnings Regular (`rate_source=earnings`) plus nightly People → Payroll info refresh for **all recent punchers** (`rate_source=pay_info`; updates raises; preserves OT). **Refuse** MERGE when the new hourly is `< 0.5 ×` the existing rate (`BREADCRUMB refused_rate_drop` — ADP token hourlies on salaried/excluded people). Also grep `wage_rate_gap` / `wage_rate_change` / `wage_rate_flow_issue`. Failures Slack a `:warning:` (tips still run). **Issue #348 (ADP Pay rates card redesign, 2026-09-29):** the rate is read from `[data-test-id="pay-rate-card-N"]` — the card labelled *Default rate* (`added_on` from "Added on" / "Last changed on"); a blank pane is retried by reopening the profile from the Directory (3 attempts, never `page.reload`). Breadcrumbs: `payroll_info_blank` (pane never rendered), `pay_rate_card_no_default` (multi-card, no label → lowest rate), `directory_status_filter_unchanged` (Terminated/Leave filter ticks didn't take), `directory_active_wins` (exact+alias collision resolved to the single Active record). Per-employee outcomes land in BQ `adp_pay_info_outcomes`; anyone with no `ok` row for **≥3 consecutive CT nights** gets one Slack "blind streak" DM per streak (state key `pay_info_blind_streak`; grep `BREADCRUMB pay_info_blind_streak`, failures `pay_info_blind_streak_failed`). Manual: `python3 -m skills.adp_run_automation.pay_info_backend --from-bq-punchers --write-bq`. **Earnings "No Rows To Show":** when the earnings check-date range holds no regular check (period end + store-profile `check_date_lag_days`), for example a rerun inside the open pay period, the step logs `[adp_bundle] earnings SKIPPED: no regular check date in …` and the run stays green. An empty grid when a check is expected still fails the run.
-- **ADP payroll draft (Issue #251):** After the biweek **Sunday** is in BQ (from `bhaga-nightly` 21:30 CT), **Monday 07:00 CT** `bhaga-payroll-draft` runs **headless** Start→Preview and **leaves the draft**. Never Approve/Save. `/payroll`: hide ADP chrome on the **open** biweek; closed unpaid is **Run ADP Preview** XOR **Preview done** (hours + total pay vs last Preview Gross — **no Preview URL**, those hashes 404); paid history is **Open ADP payroll** (`#xfm-Payroll Detail`). Operator logs in as themselves. `bhaga-nightly` does **not** Start payroll. Cloud Run Job **default env has no `BHAGA_ADP_PAYROLL_DRAFT`** (verified 2026-08-24 `gcloud run jobs describe bhaga-daily-refresh`); only the Monday scheduler override sets it. Visible Chromium only with `BHAGA_ADP_HEADED=1`. Next auto: **Mon Sep 7 07:00 CT**. Manual: `python3 -m skills.adp_run_automation.payroll_draft_backend --store palmetto --period-start YYYY-MM-DD --period-end YYYY-MM-DD --no-dry-run --allow-prod-draft --allow-start`.
+- **ADP payroll draft (Issue #251):** After the biweek **Sunday** is in BQ (from `bhaga-nightly` 21:30 CT), **Monday 07:00 CT** `bhaga-payroll-draft` runs **headless** Start→Preview and **leaves the draft**. Never Approve/Save. `/payroll`: hide ADP chrome on the **open** biweek; closed unpaid is **Run ADP Preview** XOR **Preview done**, with the **Ready to run payroll?** card comparing hours + total pay to the last Preview (Issue #579; **no Preview URL**, those hashes 404); paid history is **Open ADP payroll** (`#xfm-Payroll Detail`). Operator logs in as themselves. `bhaga-nightly` does **not** Start payroll. Cloud Run Job **default env has no `BHAGA_ADP_PAYROLL_DRAFT`** (verified 2026-08-24 `gcloud run jobs describe bhaga-daily-refresh`); only the Monday scheduler override sets it. Visible Chromium only with `BHAGA_ADP_HEADED=1`. Next auto: **Mon Sep 7 07:00 CT**. Manual: `python3 -m skills.adp_run_automation.payroll_draft_backend --store palmetto --period-start YYYY-MM-DD --period-end YYYY-MM-DD --no-dry-run --allow-prod-draft --allow-start`.
 - **Curated views:** `vw_daily_sales`, `vw_tips_by_hour`, `vw_labor_daily`, `vw_labor_weekly`, `vw_sales_labor_daily`, `vw_employee_hours_summary`
 - **Model tables:** `model_daily`, `model_labor_daily`, `model_labor_weekly`, `model_labor_period`, `model_tip_alloc_period`, `model_tip_alloc_daily`, `model_period_summary`, `model_forecast_daily`, `model_solo_hours_daily`
 - **Solo-shift premium (Issue #309):** `model_solo_hours_daily` (employee × date solo/team split from `adp_punches` occupancy) + `vw_solo_hours_daily` / `vw_solo_hours_period`. Tunables in `store_config`; keying steps above. `solo_hours + team_hours = total_hours` always. `remote_hours` (migration 072) is a slice of `team_hours` for shifts worked away from the shop — excluded from occupancy, never premium-bearing, annotated in `solo_shift_remote_days`.

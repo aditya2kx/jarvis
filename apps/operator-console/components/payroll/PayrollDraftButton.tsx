@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   pollPayrollDraftAction,
   runPayrollDraftAction,
@@ -10,7 +11,6 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { useActionToast } from "@/lib/actions/ActionToast";
 import { useConsoleAction } from "@/lib/actions/useConsoleAction";
 import { adpPayrollChrome, adpPayrollLinkCopy } from "@/lib/payroll/adpLink";
-import { previewLine } from "@/lib/payroll/previewDiff";
 import { cn } from "@/lib/utils";
 
 type DraftPhase = "idle" | "starting" | "running" | "done" | "error";
@@ -18,7 +18,10 @@ type DraftPhase = "idle" | "starting" | "running" | "done" | "error";
 const POLL_MS = 5000;
 const TIMEOUT_MS = 15 * 60 * 1000;
 
-/** Headless ADP Start→Preview. Status + totals; no Preview URL (session hash). */
+/**
+ * Headless ADP Start→Preview; no Preview URL (session hash). The readiness card
+ * on /payroll shows how the result compares, so a finished run refreshes the page.
+ */
 export function PayrollDraftButton({
   periodStart,
   periodEnd,
@@ -27,10 +30,6 @@ export function PayrollDraftButton({
   submitted = false,
   historicPayrollUrl = null,
   initialHasPreview = false,
-  initialPreviewHours = null,
-  initialPreviewGross = null,
-  consoleHours = 0,
-  consoleTotalPay = 0,
   initialStatus = null,
 }: {
   periodStart: string;
@@ -40,13 +39,10 @@ export function PayrollDraftButton({
   submitted?: boolean;
   historicPayrollUrl?: string | null;
   initialHasPreview?: boolean;
-  initialPreviewHours?: number | null;
-  initialPreviewGross?: number | null;
-  consoleHours?: number;
-  consoleTotalPay?: number;
   initialStatus?: "running" | "ok" | "fail" | null;
 }) {
   const toast = useActionToast();
+  const router = useRouter();
   const { run, setError } = useConsoleAction();
   const [phase, setPhase] = useState<DraftPhase>(
     initialStatus === "running" ? "running" : "idle",
@@ -55,12 +51,6 @@ export function PayrollDraftButton({
     initialStatus === "running" ? "Processing ADP Preview…" : null,
   );
   const [hasPreview, setHasPreview] = useState(initialHasPreview);
-  const [previewHours, setPreviewHours] = useState<number | null>(
-    initialPreviewHours,
-  );
-  const [previewGross, setPreviewGross] = useState<number | null>(
-    initialPreviewGross,
-  );
   const executionRef = useRef<string | null>(null);
   const modeRef = useRef<"local" | "cloud" | null>(null);
   const startedAtRef = useRef<number>(0);
@@ -77,9 +67,7 @@ export function PayrollDraftButton({
     running: busy,
   });
   const canRun = chrome.showButton;
-  const showPreviewDiff = unpaid && hasPreview && !busy && !submitted;
-  const hoursLine = previewLine(consoleHours, previewHours, "hours");
-  const payLine = previewLine(consoleTotalPay, previewGross, "pay");
+  const showPreviewDone = unpaid && hasPreview && !busy && !submitted;
 
   const stopPolling = useCallback(() => {
     if (pollTimerRef.current) {
@@ -90,19 +78,15 @@ export function PayrollDraftButton({
 
   useEffect(() => () => stopPolling(), [stopPolling]);
 
-  const finishOk = useCallback(
-    (hours?: number | null, gross?: number | null) => {
-      stopPolling();
-      setPhase("done");
-      setError(null);
-      setHasPreview(true);
-      if (hours != null) setPreviewHours(hours);
-      if (gross != null) setPreviewGross(gross);
-      setStatusText("Preview done — review and submit in ADP");
-      toast.push("ADP Preview filled — review and submit in ADP", "info");
-    },
-    [setError, stopPolling, toast],
-  );
+  const finishOk = useCallback(() => {
+    stopPolling();
+    setPhase("done");
+    setError(null);
+    setHasPreview(true);
+    setStatusText("Preview done — review and submit in ADP");
+    toast.push("ADP Preview filled — review and submit in ADP", "info");
+    router.refresh();
+  }, [router, setError, stopPolling, toast]);
 
   const finishErr = useCallback(
     (msg: string) => {
@@ -111,8 +95,9 @@ export function PayrollDraftButton({
       setError(msg);
       setStatusText(msg);
       toast.push(msg, "error");
+      router.refresh();
     },
-    [setError, stopPolling, toast],
+    [router, setError, stopPolling, toast],
   );
 
   const pollOnce = useCallback(async () => {
@@ -133,14 +118,12 @@ export function PayrollDraftButton({
       return;
     }
     const execution = ack.data;
-    if (execution?.previewHours != null) setPreviewHours(execution.previewHours);
-    if (execution?.previewGross != null) setPreviewGross(execution.previewGross);
     if (execution?.failed) {
       finishErr(execution.message ?? "ADP Preview job failed");
       return;
     }
     if (execution?.done && execution.succeeded) {
-      finishOk(execution.previewHours, execution.previewGross);
+      finishOk();
       return;
     }
     if (execution?.done && !execution.succeeded) {
@@ -207,7 +190,7 @@ export function PayrollDraftButton({
 
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-      {showPreviewDiff ? (
+      {showPreviewDone ? (
         <Badge variant="outline" className="font-normal">
           {copy.badge}
         </Badge>
@@ -242,12 +225,6 @@ export function PayrollDraftButton({
               ? "Processing…"
               : "Run ADP Preview"}
         </Button>
-      ) : null}
-      {showPreviewDiff ? (
-        <p className="max-w-[18rem] text-[11px] leading-tight text-muted-foreground sm:max-w-xs">
-          {[hoursLine?.label, payLine?.label].filter(Boolean).join(" · ") ||
-            "Last Preview captured — hours and total pay compare after the next run"}
-        </p>
       ) : null}
       {showLiveStatus && statusText ? (
         <p

@@ -638,6 +638,10 @@ def _refresh_stale_payroll_drafts(store: str, *, materialize_first: bool = True)
     except Exception as exc:  # noqa: BLE001
         print(f"[adp_payroll_draft] BREADCRUMB draft_refresh_check_failed {exc!r}")
         return []
+    print(
+        f"[adp_payroll_draft] BREADCRUMB draft_refresh_check store={store} open={len(drafts)} "
+        f"periods={','.join(str(d['period_start']) for d in drafts) or '-'}"
+    )
     from agents.bhaga.scripts import materialize_model_bq as _mmb  # noqa: PLC0415
     from skills.adp_run_automation.payroll_draft_backend import (  # noqa: PLC0415
         DRAFT_ATTEMPTS,
@@ -668,6 +672,10 @@ def _refresh_stale_payroll_drafts(store: str, *, materialize_first: bool = True)
             hours, pay = draft_packet_totals(store, rows)
             prior_fails = _draft_prior_fails(d, hours, pay)
             if prior_fails is None:
+                print(
+                    f"[adp_payroll_draft] BREADCRUMB draft_current period={ps}..{pe} "
+                    f"keyed={d.get('packet_hours')}h/${d.get('packet_pay')} matches now"
+                )
                 continue
             if not materialize_first:
                 _mmb.materialize(store, dates=dates)

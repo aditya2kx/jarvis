@@ -28,9 +28,9 @@ export interface CountItem {
   kind: "text" | "number";
   /** The ClickUp form's section heading (Bases, Granola…). */
   section?: string | null;
-  /** Short unit hint shown under the field (e.g. "tubs + %"). */
+  /** Unit shape shown beside quantity inputs (e.g. "tubs + %", "boxes + stacks"). */
   unit?: string | null;
-  /** Example value (e.g. "38+20%"). */
+  /** Optional legacy example; staff no longer type units into the value. */
   example?: string | null;
 }
 

@@ -1,6 +1,6 @@
-## 2026-12-02 — Store Tasks: assign-before-done, manager CRUD, count units (Issue #581)
+## 2026-12-02 — Store Tasks: assign-before-done, manager CRUD, count quantities (Issue #581)
 
-Managers delete recurring tasks and edit closing-count fields (unit/example) in Manage. Start/Done requires a person (shop never credits Shop); task sheets show Who → photo → done. Closing count is a normal closing-list row with yesterday beside each field; Houston seeds blank units from Austin once.
+Managers delete recurring tasks and edit closing-count fields (unit presets) in Manage. Start/Done requires a person (shop never credits Shop); task sheets show Who → photo → done. Closing count is a normal closing-list row: staff type quantities only (units shown), with yesterday’s count beside each field; blank units get section defaults; Houston seeds from Austin once.
 
 ## 2026-11-30 — Punches: edit, add or delete any punch from the console (Issues #574, #576, #577)
 

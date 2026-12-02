@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, isOffline, SHOP, type Bootstrap, type Count, type CountItem, type Session } from "./api";
+import { displayEntry, entrySpec, formatEntry, parseEntry, withDefaultUnit } from "./countEntry";
 import { PersonPicker } from "./People";
 import { AddPhotos, PhotoGrid } from "./Photos";
 import { TaskSteps, WhoButton } from "./parts";
@@ -33,6 +34,91 @@ interface Props {
   onClose: () => void;
 }
 
+function Qty({
+  value,
+  disabled,
+  onChange,
+  ariaLabel,
+}: {
+  value: string;
+  disabled: boolean;
+  onChange: (v: string) => void;
+  ariaLabel: string;
+}) {
+  return (
+    <Input
+      inputMode="decimal"
+      autoComplete="off"
+      autoCapitalize="off"
+      disabled={disabled}
+      aria-label={ariaLabel}
+      value={value}
+      onChange={(e) => onChange(e.target.value.replace(/[^\d.]/g, ""))}
+      className="min-w-0 flex-1 tabular-nums"
+    />
+  );
+}
+
+function CountFieldRow({
+  item,
+  value,
+  yesterday,
+  readOnly,
+  onChange,
+}: {
+  item: CountItem;
+  value: string;
+  yesterday?: string;
+  readOnly: boolean;
+  onChange: (next: string) => void;
+}) {
+  const field = withDefaultUnit(item);
+  const spec = entrySpec(field.unit);
+  const parts = parseEntry(value, spec);
+  const setPart = (which: "a" | "b", next: string) => {
+    const a = which === "a" ? next : parts.a;
+    const b = which === "b" ? next : parts.b;
+    onChange(formatEntry(a, b, spec));
+  };
+  const yday = yesterday ? displayEntry(yesterday, spec) || yesterday : "";
+
+  return (
+    <Field label={field.name}>
+      <div className="flex flex-wrap items-center gap-2">
+        {spec.mode === "number" && (
+          <>
+            <Qty value={parts.a} disabled={readOnly} onChange={(v) => setPart("a", v)} ariaLabel={field.name} />
+            {spec.unitA && <span className="shrink-0 text-sm text-muted-foreground">{spec.unitA}</span>}
+          </>
+        )}
+        {spec.mode === "whole_pct" && (
+          <>
+            <Qty value={parts.a} disabled={readOnly} onChange={(v) => setPart("a", v)} ariaLabel={`${field.name} whole`} />
+            <span className="shrink-0 text-sm text-muted-foreground">{spec.unitA}</span>
+            <span className="text-muted-foreground">+</span>
+            <Qty value={parts.b} disabled={readOnly} onChange={(v) => setPart("b", v)} ariaLabel={`${field.name} open percent`} />
+            <span className="shrink-0 text-sm text-muted-foreground">{spec.unitB}</span>
+          </>
+        )}
+        {spec.mode === "pair" && (
+          <>
+            <Qty value={parts.a} disabled={readOnly} onChange={(v) => setPart("a", v)} ariaLabel={`${field.name} ${spec.unitA}`} />
+            <span className="shrink-0 text-sm text-muted-foreground">{spec.unitA}</span>
+            <span className="text-muted-foreground">+</span>
+            <Qty value={parts.b} disabled={readOnly} onChange={(v) => setPart("b", v)} ariaLabel={`${field.name} ${spec.unitB}`} />
+            <span className="shrink-0 text-sm text-muted-foreground">{spec.unitB}</span>
+          </>
+        )}
+        {yday && (
+          <span className="w-full text-xs tabular-nums text-muted-foreground sm:ml-auto sm:w-auto" title="Last count">
+            last {yday}
+          </span>
+        )}
+      </div>
+    </Field>
+  );
+}
+
 export function CountForm({ boot, session, date, names, readOnly, tryout, onClose }: Props) {
   const [draft, setDraft] = useState<Draft>(() => (readOnly ? null : JSON.parse(localStorage.getItem(draftKey(boot.store.id, date)) ?? "null")) ?? EMPTY);
   const [saved, setSaved] = useState<Count | null>(null);
@@ -43,6 +129,7 @@ export function CountForm({ boot, session, date, names, readOnly, tryout, onClos
   const me = session.staff.id;
   const shop = me === SHOP;
   const [assigneeId, setAssigneeId] = useState<string | null>(shop ? null : me);
+  const fields = boot.store.count_items.map(withDefaultUnit);
 
   // What is typed survives a locked screen or a closed tab until it is sent.
   useEffect(() => {
@@ -65,7 +152,7 @@ export function CountForm({ boot, session, date, names, readOnly, tryout, onClos
     // eslint-disable-next-line react-hooks/exhaustive-deps -- load once per day
   }, [session.token, date]);
 
-  const filled = boot.store.count_items.filter((i) => draft.items[i.id]?.trim()).length;
+  const filled = fields.filter((i) => draft.items[i.id]?.trim()).length;
   const photos = saved?.photos ?? [];
   const whoName = assigneeId ? names.get(assigneeId) : undefined;
 
@@ -107,16 +194,6 @@ export function CountForm({ boot, session, date, names, readOnly, tryout, onClos
     </Field>
   );
 
-  const fieldLabel = (i: CountItem) => {
-    const bits = [i.unit, i.example ? `e.g. ${i.example}` : ""].filter(Boolean).join(" · ");
-    return (
-      <span className="block">
-        <span>{i.name}</span>
-        {bits && <span className="mt-0.5 block text-xs font-normal text-muted-foreground">{bits}</span>}
-      </span>
-    );
-  };
-
   return (
     <Sheet title={`Closing count · ${dayLabel(date)}`} onClose={onClose}>
       <div className="space-y-4">
@@ -137,30 +214,20 @@ export function CountForm({ boot, session, date, names, readOnly, tryout, onClos
           />
           {!assigneeId && !readOnly && <Notice>Pick who is counting — then fill the numbers and send.</Notice>}
         </section>
-        {sections(boot.store.count_items).map(([section, items]) => (
+        <Notice>Type the numbers only — units stay on the field. “Last” is yesterday’s count so you can see what moved.</Notice>
+        {sections(fields).map(([section, items]) => (
           <section key={section} className="space-y-2">
             {section && <h3 className="text-sm font-medium text-muted-foreground">{section}</h3>}
             <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
               {items.map((i) => (
-                <Field key={i.id} label={fieldLabel(i)}>
-                  <div className="flex items-center gap-2">
-                    <Input
-                      inputMode={i.kind === "number" ? "decimal" : "text"}
-                      autoComplete="off"
-                      autoCapitalize="off"
-                      disabled={readOnly}
-                      placeholder={i.example || undefined}
-                      value={draft.items[i.id] ?? ""}
-                      onChange={(e) => setDraft((d) => ({ ...d, items: { ...d.items, [i.id]: e.target.value } }))}
-                      className="flex-1"
-                    />
-                    {yesterday[i.id] && (
-                      <span className="shrink-0 text-xs tabular-nums text-muted-foreground" title="Yesterday">
-                        yday {yesterday[i.id]}
-                      </span>
-                    )}
-                  </div>
-                </Field>
+                <CountFieldRow
+                  key={i.id}
+                  item={i}
+                  value={draft.items[i.id] ?? ""}
+                  yesterday={yesterday[i.id]}
+                  readOnly={readOnly}
+                  onChange={(next) => setDraft((d) => ({ ...d, items: { ...d.items, [i.id]: next } }))}
+                />
               ))}
             </div>
           </section>
@@ -180,7 +247,7 @@ export function CountForm({ boot, session, date, names, readOnly, tryout, onClos
         {error && <Notice tone="error">{error}</Notice>}
         {!readOnly && (
           <Button onClick={submit} disabled={busy || filled === 0} className="w-full">
-            {busy ? "Sending…" : `Send count (${filled}/${boot.store.count_items.length} filled)`}
+            {busy ? "Sending…" : `Send count (${filled}/${fields.length} filled)`}
           </Button>
         )}
       </div>

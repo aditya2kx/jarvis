@@ -1005,6 +1005,29 @@ class Tasks:
         }
 
     @staticmethod
+    def default_count_unit(section: str | None, name: str) -> str:
+        """When a field has no unit yet, match Austin's closing-form practice (qty only in the UI)."""
+        sec = (section or "").strip().lower()
+        n = (name or "").strip().lower()
+        if sec == "bases":
+            return "tubs" if ("blade" in n or "partial" in n) else "tubs + %"
+        if sec == "granola":
+            return "tubs + %"
+        if sec == "butters":
+            return "tubs"
+        if sec == "bowls":
+            return "stacks" if "lid" in n else "boxes + stacks"
+        if sec == "smoothies":
+            return "boxes" if "spoon" in n else "boxes + stacks"
+        if sec == "gloves":
+            return "pairs"
+        if sec == "milks":
+            return "cartons"
+        if sec == "fruit":
+            return "bunches" if "banana" in n else "each"
+        return "each"
+
+    @staticmethod
     def _clean_count_item(raw: dict, *, require_id: bool = False) -> dict:
         name = (raw.get("name") or "").strip()
         if not name:
@@ -1028,7 +1051,7 @@ class Tasks:
         return out
 
     def count_items(self, store_id: str) -> list[dict]:
-        """Fields for the closing count. Houston with blank units copies Austin's once."""
+        """Fields for the closing count. Blank units get section defaults; Houston may copy Austin once."""
         cfg = self.store(store_id)
         items = [dict(i) for i in cfg.count_items]
         if store_id == "houston" and items and not any(i.get("unit") or i.get("example") for i in items):
@@ -1049,6 +1072,9 @@ class Tasks:
                     seeded = True
             if seeded:
                 self.save_count_items(store_id, items, "seed:palmetto")
+        for i in items:
+            if not i.get("unit"):
+                i["unit"] = self.default_count_unit(i.get("section"), i.get("name") or "")
         return items
 
     def save_count_items(self, store_id: str, items: list[dict], by: str) -> list[dict]:

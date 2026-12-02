@@ -1448,10 +1448,10 @@ def test_closing_count_shows_yesterday_and_shop_must_name_who(env):
 def test_manager_edits_count_items_with_units_and_houston_seeds_from_austin(env):
     c = env.client
     assert c.get("/v1/count-items", headers=env.crew_h).status_code == 403
-    items = [{"id": FIELD, "name": "Açaí", "kind": "text", "unit": "tubs + %", "example": "38+20%"}]
+    items = [{"id": FIELD, "name": "Açaí", "kind": "text", "section": "Bases", "unit": "tubs + %", "example": "38+20%"}]
     assert c.put("/v1/count-items", json={"items": items}, headers=env.boss_h).get_json()["items"][0]["unit"] == "tubs + %"
     houston = json.loads((pathlib.Path(__file__).parent / "stores" / "houston.json").read_text())
-    houston["count_items"] = [{"id": FIELD, "name": "Açaí", "kind": "text"}]
+    houston["count_items"] = [{"id": FIELD, "name": "Açaí", "kind": "text", "section": "Bases"}]
     env.tasks.put_store(model.StoreConfig.from_dict(houston))
     env.tasks.save_staff("houston", {"name": "Lee Manager", "role": "manager", "id": "hou-boss"}, "test")
     env.tasks.set_pin("houston", "hou-boss", "123456")
@@ -1460,3 +1460,15 @@ def test_manager_edits_count_items_with_units_and_houston_seeds_from_austin(env)
     session = c.post("/v1/sessions", json={"staff_id": "hou-boss", "pin": "123456"}, headers=hou).get_json()["session"]
     seeded = c.get("/v1/bootstrap", headers={**hou, "X-Staff-Session": session}).get_json()["store"]["count_items"]
     assert seeded[0]["unit"] == "tubs + %" and seeded[0]["example"] == "38+20%"
+
+
+def test_count_items_fill_blank_units_from_section_defaults(env):
+    """Staff form never asks them to type 'tubs' — blank units get Austin's section defaults."""
+    cfg = env.tasks.store("palmetto")
+    env.tasks.put_store(dataclasses.replace(cfg, count_items=(
+        {"id": "b1", "name": "Açaí", "kind": "text", "section": "Bases"},
+        {"id": "b2", "name": "Blade", "kind": "text", "section": "Bases"},
+        {"id": "w1", "name": "Small bowls", "kind": "text", "section": "Bowls"},
+    )))
+    got = {i["id"]: i["unit"] for i in env.client.get("/v1/count-items", headers=env.boss_h).get_json()["items"]}
+    assert got == {"b1": "tubs + %", "b2": "tubs", "w1": "boxes + stacks"}

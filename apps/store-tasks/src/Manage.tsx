@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp, ChevronLeft, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api, type Bootstrap, type Account, type CountItem, type HistoryDay, type Session, type Staff, type Template } from "./api";
+import { UNIT_PRESETS } from "./countEntry";
 import { FeedbackButton, FeedbackList } from "./Feedback";
 import { repeatLabel } from "./Repeat";
 import { ShopCodeCard } from "./ShopCodeCard";
@@ -219,7 +220,7 @@ function CountFields({ token }: { token: string }) {
   return (
     <div className="space-y-4">
       <Notice>
-        Each closing-count field: name, unit (e.g. tubs + %), and an example (e.g. 38+20%). Staff see yesterday’s number beside today’s. Changes apply the next time someone opens the count.
+        Staff only type quantities — the unit you pick here is shown on the form (tubs + % open, boxes + stacks, …). Yesterday’s count sits beside each field. Changes apply the next time someone opens the count.
       </Notice>
       {failed && <Notice tone="error">{failed}</Notice>}
       <ul className="space-y-3">
@@ -233,10 +234,21 @@ function CountFields({ token }: { token: string }) {
                 <Input value={row.section ?? ""} onChange={(e) => setRow(i, { section: e.target.value || null })} placeholder="Bases, Granola…" />
               </Field>
               <Field label="Unit">
-                <Input value={row.unit ?? ""} onChange={(e) => setRow(i, { unit: e.target.value || null })} placeholder="tubs + %" />
+                <select
+                  className={inputClass}
+                  value={row.unit ?? ""}
+                  onChange={(e) => setRow(i, { unit: e.target.value || null })}
+                >
+                  <option value="">Auto from section</option>
+                  {UNIT_PRESETS.map((p) => (
+                    <option key={p.value} value={p.value}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
               </Field>
-              <Field label="Example">
-                <Input value={row.example ?? ""} onChange={(e) => setRow(i, { example: e.target.value || null })} placeholder="38+20%" />
+              <Field label="Example (optional)">
+                <Input value={row.example ?? ""} onChange={(e) => setRow(i, { example: e.target.value || null })} placeholder="31+95%" />
               </Field>
             </div>
             <button

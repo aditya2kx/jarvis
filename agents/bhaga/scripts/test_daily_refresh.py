@@ -2344,10 +2344,14 @@ class TestRebuildStaleSoloHours(unittest.TestCase):
 class TestRefreshStalePayrollDrafts(unittest.TestCase):
     """Issue #358: a draft keyed from hours that later moved is re-run, resume only."""
 
-    DRAFT = {"period_start": "2026-09-21", "period_end": "2026-10-04",
+    DRAFT = {"period_start": "2026-09-21", "period_end": "2026-10-04", "status": "ok",
              "packet_hours": 393.05, "packet_pay": 9876.0}
+    # Prod 2026-12-01: re-run keyed 390.19h, Preview hung, ADP kept the 383.79h keying.
+    FAILED = {**DRAFT, "status": "fail", "error": "no_preview",
+              "attempt_hours": 393.05, "attempt_pay": 9876.0,
+              "packet_hours": 383.79, "packet_pay": 9700.0}
 
-    def _run(self, now, drafts=None, env=None):
+    def _run(self, now, drafts=None, env=None, **kw):
         import agents.bhaga.scripts.daily_refresh as dr
 
         B = "skills.adp_run_automation.payroll_draft_backend"
@@ -2357,8 +2361,8 @@ class TestRefreshStalePayrollDrafts(unittest.TestCase):
              mock.patch("agents.bhaga.scripts.materialize_model_bq.materialize") as mat, \
              mock.patch(f"{B}._load_view_rows", return_value=[{"employee": "A"}]), \
              mock.patch(f"{B}.draft_packet_totals", return_value=now), \
-             mock.patch(f"{B}.run_draft", return_value={"ok": 1}) as run:
-            out = dr._refresh_stale_payroll_drafts("palmetto")
+             mock.patch(f"{B}.run_draft_until_preview", return_value={"ok": 1}) as run:
+            out = dr._refresh_stale_payroll_drafts("palmetto", **kw)
         return out, mat, run
 
     def test_unchanged_totals_leave_the_draft_alone(self):
@@ -2408,8 +2412,92 @@ class TestRefreshStalePayrollDrafts(unittest.TestCase):
              mock.patch("agents.bhaga.scripts.materialize_model_bq.materialize"), \
              mock.patch(f"{B}._load_view_rows", return_value=[]), \
              mock.patch(f"{B}.draft_packet_totals", return_value=(1.0, 1.0)), \
-             mock.patch(f"{B}.run_draft", side_effect=RuntimeError("adp")):
+             mock.patch(f"{B}.run_draft_until_preview", side_effect=RuntimeError("adp")):
             self.assertEqual(dr._refresh_stale_payroll_drafts("palmetto"), [])
+
+    def test_failed_draft_with_unchanged_totals_is_retried(self):
+        _out, _mat, run = self._run((393.05, 9876.0), drafts=[{**self.FAILED, "fail_count": 1}])
+        kw = run.call_args.kwargs
+        self.assertEqual(kw["prior_fails"], 1)
+        self.assertIs(kw["resume_only"], True)
+        self.assertIs(kw["allow_start"], False)
+
+    def test_legacy_failed_row_without_attempts_starts_fresh(self):
+        legacy = {k: v for k, v in self.FAILED.items() if not k.startswith("attempt_")}
+        _out, _mat, run = self._run((393.05, 9876.0), drafts=[legacy])
+        self.assertEqual(run.call_args.kwargs["prior_fails"], 0)
+
+    def test_three_failures_of_the_same_totals_give_up(self):
+        out, _mat, run = self._run((393.05, 9876.0), drafts=[{**self.FAILED, "fail_count": 3}])
+        self.assertEqual(out, [])
+        run.assert_not_called()
+
+    def test_new_totals_after_giving_up_get_fresh_attempts(self):
+        _out, _mat, run = self._run((395.0, 9900.0), drafts=[{**self.FAILED, "fail_count": 3}])
+        self.assertEqual(run.call_args.kwargs["prior_fails"], 0)
+
+    def test_reconcile_reads_the_view_before_rebuilding(self):
+        out, mat, run = self._run((393.05, 9876.0), materialize_first=False)
+        self.assertEqual(out, [])
+        mat.assert_not_called()
+        run.assert_not_called()
+
+    def test_reconcile_retries_a_hung_preview(self):
+        _out, _mat, run = self._run((393.05, 9876.0), drafts=[{**self.FAILED, "fail_count": 1}],
+                                    materialize_first=False)
+        self.assertEqual(run.call_args.kwargs["prior_fails"], 1)
+
+    def test_reconcile_never_retries_a_signin_failure(self):
+        failed = {**self.FAILED, "error": "RuntimeError('OTP not received')", "fail_count": 1}
+        out, mat, run = self._run((393.05, 9876.0), drafts=[failed], materialize_first=False)
+        self.assertEqual(out, [])
+        mat.assert_not_called()
+        run.assert_not_called()
+        # The next Sync ADP (which signs in anyway) still retries it.
+        _out, _mat, run = self._run((393.05, 9876.0), drafts=[failed])
+        run.assert_called_once()
+
+    def test_reconcile_rebuilds_and_reruns_when_totals_moved(self):
+        _out, mat, run = self._run((401.05, 10010.0), materialize_first=False)
+        mat.assert_called_once()
+        run.assert_called_once()
+
+
+class TestPayrollReconcileTick(unittest.TestCase):
+    """BHAGA_PAYROLL_RECONCILE=1: hourly check, never beside another run (#579)."""
+
+    def _main(self, executions, own="bhaga-daily-refresh-self"):
+        import agents.bhaga.scripts.daily_refresh as dr
+
+        argv = ["daily_refresh", "--store", "palmetto", "--no-slack"]
+        env = {"BHAGA_PAYROLL_RECONCILE": "1",
+               "CLOUD_RUN_EXECUTION": own}
+        with mock.patch.object(sys, "argv", argv), \
+             mock.patch.dict(os.environ, env, clear=False), \
+             mock.patch("agents.bhaga.scripts.adp_schedule_write.fetch_job_executions",
+                        **({"side_effect": executions} if isinstance(executions, Exception)
+                           else {"return_value": executions})), \
+             mock.patch.object(dr, "_refresh_stale_payroll_drafts") as refresh:
+            rc = dr.main()
+        return rc, refresh
+
+    def test_idle_job_checks_the_store(self):
+        rc, refresh = self._main([
+            {"name": "projects/p/locations/l/jobs/j/executions/bhaga-daily-refresh-self"},
+            {"name": "x/executions/old", "completionTime": "2026-12-01T10:00:00Z"},
+        ])
+        self.assertEqual(rc, 0)
+        refresh.assert_called_once_with("palmetto", materialize_first=False)
+
+    def test_another_run_in_flight_skips(self):
+        rc, refresh = self._main([{"name": "x/executions/bhaga-daily-refresh-other"}])
+        self.assertEqual(rc, 0)
+        refresh.assert_not_called()
+
+    def test_unreadable_executions_count_as_busy(self):
+        rc, refresh = self._main(RuntimeError("403"))
+        self.assertEqual(rc, 0)
+        refresh.assert_not_called()
 
 
 class TestPayrollDraftOnlyEarlyExit(unittest.TestCase):

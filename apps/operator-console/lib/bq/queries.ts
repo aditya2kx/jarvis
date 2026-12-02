@@ -2287,28 +2287,41 @@ export interface PayrollDraftRunRow {
   error: string | null;
   preview_hours: number | null;
   preview_gross: number | null;
+  started_at_utc?: string | null;
+  finished_at_utc?: string | null;
+  preview_at_utc?: string | null;
+  fail_count?: number | null;
 }
 
-/** Last Start→Preview for a biweek. Console-only table (migration 065/066). */
+const DRAFT_RUN_COLUMNS = `status, error, preview_hours, preview_gross,
+       CAST(started_at_utc AS STRING) AS started_at_utc,
+       CAST(finished_at_utc AS STRING) AS finished_at_utc`;
+
+/** Last Start→Preview for a biweek. Console-only table (migrations 065/066/101). */
 export async function payrollDraftRun(
   store: string,
   periodStart: string,
   periodEnd: string,
 ): Promise<PayrollDraftRunRow | null> {
-  try {
-    const rows = await q<PayrollDraftRunRow>(
-      `SELECT status, error, preview_hours, preview_gross
+  const params = {
+    store,
+    start: dateParam(periodStart),
+    end: dateParam(periodEnd),
+  };
+  const read = (columns: string) =>
+    q<PayrollDraftRunRow>(
+      `SELECT ${columns}
        FROM ${fq("payroll_draft_runs")}
        WHERE store = @store
          AND period_start = @start
          AND period_end = @end
        LIMIT 1`,
-      {
-        store,
-        start: dateParam(periodStart),
-        end: dateParam(periodEnd),
-      },
+      params,
     );
+  try {
+    const rows = await read(
+      `${DRAFT_RUN_COLUMNS}, CAST(preview_at_utc AS STRING) AS preview_at_utc, fail_count`,
+    ).catch(() => read(DRAFT_RUN_COLUMNS));
     return rows[0] ?? null;
   } catch {
     return null;

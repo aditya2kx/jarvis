@@ -8,12 +8,15 @@ reviews in ADP and submits if it looks right. ``--delete-after`` is cleanup only
 from __future__ import annotations
 
 import argparse
+import datetime
 import os
+import pathlib
 import re
 import sys
 from dataclasses import dataclass, asdict
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, NamedTuple
+from zoneinfo import ZoneInfo
 
 _APPROVE_DENY = (
     "approve",
@@ -409,6 +412,7 @@ def run_draft(
     hold_seconds: int = 180,
     allow_start: bool = False,
     resume_only: bool = False,
+    attempt: int = 1,
 ) -> dict[str, Any]:
     """Build the payroll packet. Live ADP Start is gated; dry-run never Starts.
 
@@ -416,6 +420,8 @@ def run_draft(
     Never Approve/Save. ``keep_draft=False`` Deletes (cleanup only).
     ``resume_only`` refreshes an existing In Progress draft and never starts a
     payroll — with none to resume it records ``no_draft`` and stops.
+    ``attempt`` is this run's position among consecutive tries of the same
+    totals; a failure records it as ``fail_count``.
     """
     rows = view_rows if view_rows is not None else _load_view_rows(
         period_start, period_end
@@ -492,6 +498,9 @@ def run_draft(
             period_end=period_end,
             status="fail",
             error=repr(exc),
+            attempt_hours=packet_hours,
+            attempt_pay=packet_pay,
+            fail_count=attempt,
         )
         raise
     if live.get("skipped"):
@@ -522,6 +531,9 @@ def run_draft(
             period_end=period_end,
             status="fail",
             error="no_preview",
+            attempt_hours=packet_hours,
+            attempt_pay=packet_pay,
+            fail_count=attempt,
         )
         return result
     record_payroll_draft_run(
@@ -533,7 +545,51 @@ def run_draft(
         preview_gross=result["preview_gross"],
         packet_hours=packet_hours,
         packet_pay=packet_pay,
+        attempt_hours=packet_hours,
+        attempt_pay=packet_pay,
+        fail_count=0,
     )
+    return result
+
+
+DRAFT_ATTEMPTS = 3
+
+
+def _stopped_before_preview(result: dict[str, Any]) -> bool:
+    return (
+        not result.get("dry_run")
+        and not result.get("skipped")
+        and result.get("preview_hours") is None
+    )
+
+
+def run_draft_until_preview(*, prior_fails: int = 0, **kw: Any) -> dict[str, Any]:
+    """``run_draft`` with up to ``DRAFT_ATTEMPTS`` tries of the same totals.
+
+    Only a run that logged in and opened the draft but never reached Preview
+    is retried (ADP's Preview intermittently hangs). Retries resume the draft
+    the first try opened and never start a payroll. An exception — login,
+    OTP, a missing draft — is never retried here: a second login can fire
+    another OTP. ``prior_fails`` counts earlier jobs' failures of these totals.
+    """
+    attempt = prior_fails + 1
+    result = run_draft(**kw, attempt=attempt)
+    while _stopped_before_preview(result) and attempt < DRAFT_ATTEMPTS:
+        attempt += 1
+        print(
+            f"[adp_payroll_draft] BREADCRUMB draft_retry store={kw.get('store')} "
+            f"period={kw.get('period_start')}..{kw.get('period_end')} "
+            f"attempt={attempt}/{DRAFT_ATTEMPTS} — no Preview last try"
+        )
+        kw = {**kw, "allow_start": False, "resume_only": True}
+        result = run_draft(**kw, attempt=attempt)
+    if _stopped_before_preview(result):
+        print(
+            f"[adp_payroll_draft] BREADCRUMB draft_gave_up store={kw.get('store')} "
+            f"period={kw.get('period_start')}..{kw.get('period_end')} "
+            f"attempts={attempt}/{DRAFT_ATTEMPTS} — ADP still differs from /payroll"
+        )
+    result["attempts"] = attempt
     return result
 
 
@@ -565,11 +621,18 @@ def record_payroll_draft_run(
     packet_hours: float | None = None,
     packet_pay: float | None = None,
     error: str = "",
+    attempt_hours: float | None = None,
+    attempt_pay: float | None = None,
+    fail_count: int | None = None,
 ) -> None:
     """MERGE latest draft status for a period. Best-effort; never raises.
 
     ``packet_*`` are the console totals the run keyed from; a later load that
     moves them is what makes the draft out of date (migration 086).
+    ``attempt_*`` are the totals the latest finished run tried to key and
+    ``fail_count`` its consecutive failures of them; ``ok`` stamps
+    ``preview_at_utc`` so a later failure never passes the old reading off as
+    current (migration 101).
 
     ``running`` omits totals so a prior Preview snapshot stays until the new
     run finishes. Preview URLs are session hashes and are not stored for UI.
@@ -595,12 +658,24 @@ def record_payroll_draft_run(
             "preview_gross": "FLOAT64",
             "packet_hours": "FLOAT64",
             "packet_pay": "FLOAT64",
+            "preview_at_utc": "TIMESTAMP",
+            "attempt_hours": "FLOAT64",
+            "attempt_pay": "FLOAT64",
+            "fail_count": "INT64",
         }
         if status == "running":
             row["started_at_utc"] = now
         else:
             row["finished_at_utc"] = now
             row["error"] = error or None
+            if status == "ok":
+                row["preview_at_utc"] = now
+            if attempt_hours is not None:
+                row["attempt_hours"] = float(attempt_hours)
+            if attempt_pay is not None:
+                row["attempt_pay"] = float(attempt_pay)
+            if fail_count is not None:
+                row["fail_count"] = int(fail_count)
             if preview_hours is not None:
                 row["preview_hours"] = float(preview_hours)
             if preview_gross is not None:
@@ -821,6 +896,20 @@ def screenshot_preview(page, label: str) -> str:
     page.screenshot(path=str(path), full_page=True)
     print(f"[adp_payroll_draft] screenshot {path}")
     return str(path)
+
+
+def _upload_no_preview_evidence(local_path: str) -> None:
+    """Keep the stuck-Preview screenshot past the job's container. Never raises."""
+    try:
+        from agents.bhaga.scripts.gcs_cache import upload_evidence  # noqa: PLC0415
+
+        uri = upload_evidence(
+            pathlib.Path(local_path),
+            refresh_date=datetime.datetime.now(ZoneInfo("America/Chicago")).date(),
+        )
+        print(f"[adp_payroll_draft] BREADCRUMB no_preview_evidence {uri}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[adp_payroll_draft] BREADCRUMB no_preview_evidence_failed {exc!r}")
 
 
 def _visible_action_labels(page) -> list[str]:
@@ -2544,10 +2633,22 @@ def _click_preview_only(page) -> None:
     page.wait_for_timeout(400)
     print("[adp_payroll_draft] BREADCRUMB clicking Preview payroll")
     btn.click()
-    _wait_preview_ready(page)
+    if _wait_preview_ready(page):
+        return
+    # Preview normally renders in 9-18s; the hangs seen in prod never recovered
+    # by waiting longer, so press it once more before giving up.
+    try:
+        if btn.is_visible():
+            print("[adp_payroll_draft] BREADCRUMB preview_reclick")
+            btn.click()
+            if _wait_preview_ready(page):
+                return
+    except Exception as exc:  # noqa: BLE001
+        print(f"[adp_payroll_draft] BREADCRUMB preview_reclick_failed {exc!r}")
+    raise RuntimeError("preview_wait_timeout")
 
 
-def _wait_preview_ready(page) -> None:
+def _wait_preview_ready(page) -> bool:
     for _ in range(45):
         try:
             if page.get_by_text("Processing", exact=True).first.is_visible():
@@ -2562,11 +2663,12 @@ def _wait_preview_ready(page) -> None:
                 or page.get_by_text("Gross pay").first.is_visible()
             ):
                 print(f"[adp_payroll_draft] preview_ready url={page.url}")
-                return
+                return True
         except Exception:  # noqa: BLE001
             pass
         page.wait_for_timeout(1_000)
     print("[adp_payroll_draft] BREADCRUMB preview_wait_timeout")
+    return False
 
 
 def _dismiss_looks_right_for_screenshot(page) -> None:
@@ -2746,11 +2848,56 @@ def _fill_col_ids(page) -> dict[str, str]:
     return out
 
 
+def _shown_amount(shown: str) -> float:
+    digits = "".join(ch for ch in (shown or "") if ch.isdigit() or ch in ".-")
+    try:
+        return float(digits or "0")
+    except ValueError:
+        return 0.0
+
+
+def _clear_carried_amount(page, *, employee: str, col_id: str) -> bool:
+    """Zero a cell the console has nothing for. True when a value was cleared.
+
+    ADP starts a payroll from the previous run's earnings, so last period's
+    bonus stays in the grid unless something clears it (2026-11-30: $115 /
+    $115 / $50 bonuses carried into Nov 16-29).
+    """
+    idx = _row_index_for_employee(page, employee)
+    if idx is None:
+        return False
+    # AG Grid only renders visible columns; an unrendered cell reads blank.
+    _ensure_ag_col_visible(page, col_id)
+    shown = _read_grid_cell(page, row_index=idx, col_id=col_id)
+    if abs(_shown_amount(shown)) < 0.005:
+        return False
+    print(
+        f"[adp_payroll_draft] BREADCRUMB cleared_carried {employee!r} {col_id} was={shown!r}",
+        flush=True,
+    )
+    return _fill_grid_amount(page, employee=employee, col_id=col_id, amount=0.0, row_index=idx)
+
+
 def _fill_money_lines(page, packet: list[PayrollPacketRow]) -> int:
-    """Type tips / Bonus / Misc Reimb on the Enter payroll grid. Never hours."""
+    """Type tips / Bonus / Misc Reimb on the Enter payroll grid. Never hours.
+
+    Amounts the console has as zero are cleared when ADP shows one. Anyone
+    whose amount could not be typed on any grid page is breadcrumbed
+    (``money_fill_missed``); Preview gross then differs and /payroll says so.
+    """
     page.keyboard.press("Escape")
     page.wait_for_timeout(300)
     filled = 0
+    pending = {
+        (row.employee, kind)
+        for row in packet
+        for kind, amt in (
+            ("tip", row.tips_dollars),
+            ("bonus", row.bonus_dollars),
+            ("misc", row.misc_reimbursement_dollars),
+        )
+        if amt > 0
+    }
     for page_i in range(2):
         ids = _fill_col_ids(page)
         print(f"[adp_payroll_draft] fill_col_ids {ids}", flush=True)
@@ -2765,17 +2912,22 @@ def _fill_money_lines(page, packet: list[PayrollPacketRow]) -> int:
                 "misc": row.misc_reimbursement_dollars,
             }
             for kind, amt in amounts.items():
-                if amt <= 0:
-                    continue
                 col_id = ids.get(kind)
                 if not col_id:
                     continue
                 try:
                     abort_if_forbidden_label(kind)
+                    if amt <= 0:
+                        if _clear_carried_amount(page, employee=row.employee, col_id=col_id):
+                            filled += 1
+                        continue
+                    if (row.employee, kind) not in pending:
+                        continue
                     if _fill_grid_amount(
                         page, employee=row.employee, col_id=col_id, amount=amt
                     ):
                         filled += 1
+                        pending.discard((row.employee, kind))
                         print(
                             f"[adp_payroll_draft] filled {row.employee!r} {kind}={amt:.2f}",
                             flush=True,
@@ -2801,6 +2953,12 @@ def _fill_money_lines(page, packet: list[PayrollPacketRow]) -> int:
                 break
         except Exception:  # noqa: BLE001
             break
+    if pending:
+        print(
+            "[adp_payroll_draft] BREADCRUMB money_fill_missed "
+            + ", ".join(f"{emp}:{kind}" for emp, kind in sorted(pending)),
+            flush=True,
+        )
     return filled
 
 
@@ -3125,6 +3283,7 @@ def run_live_preview(
         except Exception as exc:  # noqa: BLE001
             print(f"[adp_payroll_draft] Preview path ({exc})")
             shots.append(screenshot_preview(page, "no-preview"))
+            _upload_no_preview_evidence(shots[-1])
         print(
             f"[adp_payroll_draft] BREADCRUMB preview_hold store={store} "
             f"secs={hold_seconds} headed={headed} no_save no_approve strict={strict}"

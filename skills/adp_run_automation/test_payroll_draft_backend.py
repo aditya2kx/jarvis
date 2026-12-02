@@ -13,6 +13,8 @@ from skills.adp_run_automation.payroll_draft_backend import (
     abort_if_forbidden_label,
     _active_payroll_is_period,
     _dismiss_adp_error_dialog,
+    _click_preview_only,
+    _fill_money_lines,
     _import_with_cancel_retry,
     classify_rate2_state,
     draft_packet_totals,
@@ -26,6 +28,7 @@ from skills.adp_run_automation.payroll_draft_backend import (
     rate2_split,
     unrepairable_hours_fails,
     run_draft,
+    run_draft_until_preview,
     solo_premium_keying_lines,
     solo_rate2_enabled,
     wage_guardrail_failures,
@@ -278,6 +281,29 @@ class TestGuardrails(unittest.TestCase):
         last = record.call_args_list[-1].kwargs
         self.assertEqual((last["status"], last["error"]), ("fail", "no_preview"))
         self.assertNotIn("packet_hours", last)
+        self.assertEqual((last["attempt_hours"], last["fail_count"]), (12.5, 1))
+
+    def test_ok_run_resets_the_fail_count(self):
+        _out, _p, record = self._live_run(
+            {"preview_hours": 12.5, "preview_gross": 205.63, "screenshots": []}, attempt=2,
+        )
+        ok = record.call_args_list[-1].kwargs
+        self.assertEqual((ok["fail_count"], ok["attempt_hours"]), (0, 12.5))
+
+    def test_exception_records_the_attempt_and_raises(self):
+        B = "skills.adp_run_automation.payroll_draft_backend"
+        with (
+            patch(f"{B}.run_live_preview", side_effect=RuntimeError("login")),
+            patch(f"{B}.record_payroll_draft_run") as record,
+            patch(f"{B}.punch_self_overlaps", return_value=[]),
+        ):
+            with self.assertRaises(RuntimeError):
+                run_draft(store="palmetto", period_start="2026-09-21", period_end="2026-10-04",
+                          dry_run=False, allow_prod_draft=True, attempt=2,
+                          view_rows=[{"employee": "A", "hours_worked": 8, "ot_hours": 0}])
+        last = record.call_args_list[-1].kwargs
+        self.assertEqual((last["status"], last["fail_count"]), ("fail", 2))
+
 
     def test_resume_only_with_nothing_in_progress_records_no_draft(self):
         out, preview, record = self._live_run(
@@ -290,6 +316,136 @@ class TestGuardrails(unittest.TestCase):
             [c.kwargs["status"] for c in record.call_args_list],
             ["running", "no_draft"],
         )
+
+
+class TestRunDraftUntilPreview(unittest.TestCase):
+    """#579: a draft whose Preview hung is retried, resume only, at most 3 times."""
+
+    B = "skills.adp_run_automation.payroll_draft_backend"
+    KW = {"store": "palmetto", "period_start": "2026-11-16", "period_end": "2026-11-29",
+          "dry_run": False, "allow_prod_draft": True, "allow_start": True}
+    NO_PREVIEW = {"preview_hours": None}
+    OK = {"preview_hours": 390.19}
+
+    def _run(self, results, prior_fails=0):
+        with patch(f"{self.B}.run_draft", side_effect=results) as rd:
+            out = run_draft_until_preview(prior_fails=prior_fails, **self.KW)
+        return out, rd
+
+    def test_ok_first_try_runs_once(self):
+        out, rd = self._run([self.OK])
+        self.assertEqual((rd.call_count, out["attempts"]), (1, 1))
+        self.assertIs(rd.call_args.kwargs["allow_start"], True)
+
+    def test_retries_resume_and_never_start(self):
+        out, rd = self._run([self.NO_PREVIEW, self.NO_PREVIEW, self.OK])
+        self.assertEqual(out["preview_hours"], 390.19)
+        self.assertEqual([c.kwargs["attempt"] for c in rd.call_args_list], [1, 2, 3])
+        for c in rd.call_args_list[1:]:
+            self.assertIs(c.kwargs["allow_start"], False)
+            self.assertIs(c.kwargs["resume_only"], True)
+
+    def test_stops_after_three(self):
+        out, rd = self._run([self.NO_PREVIEW] * 5)
+        self.assertEqual((rd.call_count, out["attempts"]), (3, 3))
+
+    def test_earlier_failures_count(self):
+        _out, rd = self._run([self.NO_PREVIEW] * 5, prior_fails=2)
+        self.assertEqual([c.kwargs["attempt"] for c in rd.call_args_list], [3])
+
+    def test_missing_draft_is_not_retried(self):
+        _out, rd = self._run([{"skipped": "no_in_progress_draft", "preview_hours": None}])
+        self.assertEqual(rd.call_count, 1)
+
+    def test_login_failure_is_not_retried(self):
+        with patch(f"{self.B}.run_draft", side_effect=RuntimeError("otp")) as rd:
+            with self.assertRaises(RuntimeError):
+                run_draft_until_preview(**self.KW)
+        self.assertEqual(rd.call_count, 1)
+
+
+class TestFillMoneyLines(unittest.TestCase):
+    """ADP carries last period's bonus into a new payroll; the console is the source (#579)."""
+
+    B = "skills.adp_run_automation.payroll_draft_backend"
+
+    def _fill(self, packet, shown, on_page=lambda emp: "0"):
+        from unittest.mock import MagicMock
+
+        page = MagicMock()
+        page.locator.return_value.first.is_visible.return_value = False
+        typed: list[tuple[str, str, float]] = []
+
+        def fill(page_, *, employee, col_id, amount, row_index=None):
+            if on_page(employee) is None:
+                return False
+            typed.append((employee, col_id, amount))
+            return True
+
+        with patch(f"{self.B}._fill_col_ids",
+                   return_value={"tip": "TIP", "bonus": "BONA", "misc": "MISC"}), \
+             patch(f"{self.B}._ensure_ag_col_visible"), \
+             patch(f"{self.B}._row_index_for_employee", side_effect=lambda page_, emp: on_page(emp)), \
+             patch(f"{self.B}._read_grid_cell",
+                   side_effect=lambda page_, *, row_index, col_id: shown.get(col_id, "")), \
+             patch(f"{self.B}._fill_grid_amount", side_effect=fill), \
+             patch("builtins.print") as out:
+            _fill_money_lines(page, packet)
+        return typed, " ".join(str(c.args[0]) for c in out.call_args_list if c.args)
+
+    def _row(self, **kw):
+        from skills.adp_run_automation.payroll_draft_backend import PayrollPacketRow
+
+        base = dict(employee="Johnson, Dolce", labor_type="hourly", regular_hours=54.4, ot_hours=0.0,
+                    wage_rate=18.0, tips_dollars=54.1, bonus_dollars=0.0,
+                    misc_reimbursement_dollars=0.0)
+        return PayrollPacketRow(**{**base, **kw})
+
+    def test_carried_bonus_is_cleared(self):
+        typed, log = self._fill([self._row()], shown={"BONA": "$115.00"})
+        self.assertIn(("Johnson, Dolce", "BONA", 0.0), typed)
+        self.assertIn(("Johnson, Dolce", "TIP", 54.1), typed)
+        self.assertIn("cleared_carried", log)
+
+    def test_empty_cells_are_left_alone(self):
+        typed, _log = self._fill([self._row()], shown={})
+        self.assertEqual(typed, [("Johnson, Dolce", "TIP", 54.1)])
+
+    def test_an_amount_typed_on_no_page_is_reported(self):
+        typed, log = self._fill([self._row(employee="Williams, Kiara", tips_dollars=31.07)],
+                                shown={}, on_page=lambda emp: None)
+        self.assertEqual(typed, [])
+        self.assertIn("money_fill_missed Williams, Kiara:tip", log)
+
+
+class TestPreviewClick(unittest.TestCase):
+    """A hung Preview is pressed once more, then fails loudly (no silent timeout)."""
+
+    B = "skills.adp_run_automation.payroll_draft_backend"
+
+    def _click(self, ready):
+        from unittest.mock import MagicMock
+
+        page = MagicMock()
+        page.locator.return_value.first.inner_text.return_value = "Preview payroll"
+        with patch(f"{self.B}._wait_preview_ready", side_effect=ready) as wait, \
+             patch(f"{self.B}._dismiss_adp_error_dialog"), \
+             patch(f"{self.B}._dismiss_early_run_modal"):
+            _click_preview_only(page)
+        return page, wait
+
+    def test_ready_first_time(self):
+        _page, wait = self._click([True])
+        self.assertEqual(wait.call_count, 1)
+
+    def test_second_press_recovers(self):
+        page, wait = self._click([False, True])
+        self.assertEqual(wait.call_count, 2)
+        self.assertEqual(page.locator.return_value.first.click.call_count, 2)
+
+    def test_still_hung_raises(self):
+        with self.assertRaisesRegex(RuntimeError, "preview_wait_timeout"):
+            self._click([False, False])
 
 
 class TestActivePayrollPeriodGuard(unittest.TestCase):

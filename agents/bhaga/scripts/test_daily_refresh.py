@@ -2463,6 +2463,29 @@ class TestRefreshStalePayrollDrafts(unittest.TestCase):
         run.assert_called_once()
 
 
+class TestStampAfterRawLoad(unittest.TestCase):
+    """The nightly load blanks scraped_at; /payroll reads it as "hours read from ADP" (#579)."""
+
+    RD = datetime.date(2026, 12, 1)
+
+    def _stamp(self, artifacts, dry_run=False):
+        import agents.bhaga.scripts.daily_refresh as dr
+
+        with mock.patch.object(dr, "_stamp_adp_hours_scraped_at") as stamp:
+            dr._stamp_after_raw_load(artifacts, self.RD, dry_run=dry_run)
+        return stamp
+
+    def test_timecard_loaded_stamps_last_two_weeks(self):
+        stamp = self._stamp({"adp_timecard_xlsx": pathlib.Path("Timecard.xlsx")})
+        stamp.assert_called_once_with(datetime.date(2026, 11, 18), self.RD)
+
+    def test_no_timecard_this_run_leaves_it(self):
+        self._stamp({"adp_timecard_xlsx": None}).assert_not_called()
+
+    def test_dry_run_leaves_it(self):
+        self._stamp({"adp_timecard_xlsx": pathlib.Path("T.xlsx")}, dry_run=True).assert_not_called()
+
+
 class TestPayrollReconcileTick(unittest.TestCase):
     """BHAGA_PAYROLL_RECONCILE=1: hourly check, never beside another run (#579)."""
 

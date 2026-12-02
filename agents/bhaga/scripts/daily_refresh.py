@@ -1086,6 +1086,18 @@ def _stamp_adp_hours_scraped_at(start: datetime.date, end: datetime.date) -> Non
         print(f"[adp-timecard-only] WARN: scraped_at stamp failed: {exc}")
 
 
+def _stamp_after_raw_load(
+    artifacts: dict, refresh_date: datetime.date, *, dry_run: bool
+) -> None:
+    """Stamp scraped_at after a nightly raw load that included the ADP Timecard.
+
+    The load rewrites adp_shifts / adp_punches with scraped_at NULL, and
+    /payroll shows the stamp as "hours read from ADP" (#579).
+    """
+    if artifacts.get("adp_timecard_xlsx") and not dry_run:
+        _stamp_adp_hours_scraped_at(refresh_date - datetime.timedelta(days=13), refresh_date)
+
+
 def apply_force_model_recompute(refresh_date: datetime.date) -> list[str]:
     """Clear _MODEL_RECOMPUTE_STEPS markers when BHAGA_FORCE_MODEL_RECOMPUTE is set.
 
@@ -3950,12 +3962,7 @@ def _run_refresh(run_id: str) -> int:
             # periods only; do not leave adp_reports done or the next nightly
             # skips ADP forever (2026-08-24 / Issue #267).
             clear_adp_reports_if_shifts_missing(refresh_date)
-            # The load rewrites adp_shifts / adp_punches with scraped_at NULL;
-            # /payroll shows this stamp as "hours read from ADP" (#579).
-            if artifacts.get("adp_timecard_xlsx") and not args.dry_run:
-                _stamp_adp_hours_scraped_at(
-                    refresh_date - datetime.timedelta(days=13), refresh_date
-                )
+            _stamp_after_raw_load(artifacts, refresh_date, dry_run=args.dry_run)
             if step_val:
                 failures.append(("load_raw_bigquery", _handle_partial_raw_load(
                     refresh_date, step_val)))

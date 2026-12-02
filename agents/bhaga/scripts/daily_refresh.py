@@ -3950,6 +3950,12 @@ def _run_refresh(run_id: str) -> int:
             # periods only; do not leave adp_reports done or the next nightly
             # skips ADP forever (2026-08-24 / Issue #267).
             clear_adp_reports_if_shifts_missing(refresh_date)
+            # The load rewrites adp_shifts / adp_punches with scraped_at NULL;
+            # /payroll shows this stamp as "hours read from ADP" (#579).
+            if artifacts.get("adp_timecard_xlsx") and not args.dry_run:
+                _stamp_adp_hours_scraped_at(
+                    refresh_date - datetime.timedelta(days=13), refresh_date
+                )
             if step_val:
                 failures.append(("load_raw_bigquery", _handle_partial_raw_load(
                     refresh_date, step_val)))

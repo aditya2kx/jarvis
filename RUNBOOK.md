@@ -322,7 +322,9 @@ premium). After every **Sync ADP** / punch-fix resync and every verified nightly
 checks live on every page load and shows **Safe to run payroll** only when all pass:
 
 - **Punches** — no open `/labor` Punches rows for the period (undecided, waiting to be written, or
-  in ADP but not in hours yet); links to the period's Punches.
+  in ADP but not in hours yet); links to the period's Punches. Shows when hours were last read from
+  ADP (`scraped_at_utc`, stamped by the nightly and by Sync ADP): a punch edited directly in ADP
+  after that time is not in the console yet — press **Sync ADP**.
 - **ADP matches /payroll** — the last Preview's hours and gross within 0.5h / $1 of the page totals,
   with when it was read (`preview_at_utc`). A console change flips this at once; the hourly check
   then re-keys ADP. ADP is only read by a draft run, so an edit made directly in ADP shows after
@@ -330,9 +332,12 @@ checks live on every page load and shows **Safe to run payroll** only when all p
 - **Last ADP run** — reached Preview, is running (`Checking ADP…`), stopped before Preview
   (attempt N of 3), gave up, or — for the period still open — the close date it waits for.
 
-A gross gap with matching hours is a real ADP item the console does not have (or the reverse): the
-job log's `COMPARE <name>: … total_pay our=… preview_gross=…` lines name the person (2026-11-30:
-+$115 Johnson, +$115 Huynh, +$50 Ortiz, −$31.07 Williams tips).
+A gross gap with matching hours means a tip / bonus / reimbursement cell in ADP differs from the
+console. The job log's `COMPARE <name>: … total_pay our=… preview_gross=…` lines name the person;
+`cleared_carried <name> <col> was=…` lists every amount the draft zeroed (ADP pre-fills last
+period's bonuses; the console is the source for these three columns, hours are never touched) and
+`money_fill_missed <name>:<kind>` any cell it could not type or check (2026-12-01: +$115 Johnson,
++$115 Huynh, +$50 Ortiz carried from Nov 2–15, and Williams' tip on grid page 3 — all fixed in #580).
 
 - **ADP's `Regular Hours` column excludes OT**, so it reads lower than the console's `Total hours` by
   the OT figure. On 2026-09-21 that was 2.88h — a real difference, not a fault. Compare against the

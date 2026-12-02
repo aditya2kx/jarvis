@@ -28,6 +28,10 @@ export interface CountItem {
   kind: "text" | "number";
   /** The ClickUp form's section heading (Bases, Granola…). */
   section?: string | null;
+  /** Short unit hint shown under the field (e.g. "tubs + %"). */
+  unit?: string | null;
+  /** Example value (e.g. "38+20%"). */
+  example?: string | null;
 }
 
 export interface Bootstrap {
@@ -402,10 +406,15 @@ export const api = {
   },
   addTask: (token: string, body: { title: string; shift: string; date: string; instructions?: string; assignee_id?: string | null; needs_photo?: boolean }) =>
     call<Task>("POST", "/v1/tasks", { token, body }),
-  count: (token: string, date: string) => call<{ count: Count | null }>("GET", `/v1/counts/${date}`, { token }),
-  submitCount: (token: string, date: string, body: Pick<Count, "items" | "notes" | "tips">) =>
+  count: (token: string, date: string) =>
+    call<{ count: Count | null; yesterday: Record<string, string>; yesterday_date: string }>("GET", `/v1/counts/${date}`, { token }),
+  submitCount: (token: string, date: string, body: Pick<Count, "items" | "notes" | "tips"> & { assignee_id?: string | null }) =>
     call<{ count: Count }>("PUT", `/v1/counts/${date}`, { token, body }),
+  countItems: (token: string) => call<{ items: CountItem[] }>("GET", "/v1/count-items", { token }),
+  saveCountItems: (token: string, items: CountItem[]) =>
+    call<{ items: CountItem[] }>("PUT", "/v1/count-items", { token, body: { items } }),
   templates: (token: string) => call<{ templates: Template[] }>("GET", "/v1/templates", { token }),
+  removeTemplate: (token: string, id: string) => call<{ ok: true }>("DELETE", `/v1/templates/${id}`, { token }),
   sendFeedback: (token: string, body: FeedbackNew, photo?: Blob) => {
     if (!photo) return call<{ id: string }>("POST", "/v1/feedback", { token, body });
     const form = photoForm(photo);

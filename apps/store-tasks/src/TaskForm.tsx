@@ -24,6 +24,8 @@ interface Props {
   once: boolean;
   onClose: () => void;
   onSaved: (saved: SavedTask) => void;
+  /** After a manager deletes a repeating definition. */
+  onDeleted?: () => void;
 }
 
 const repeatOf = (t: TaskDraft): Repeat => ({
@@ -38,7 +40,7 @@ const repeatOf = (t: TaskDraft): Repeat => ({
  * The one place a task is created, copied or changed: for one day, or repeating.
  * Anyone adds a task for the day; a repeating task is a manager's to set up.
  */
-export function TaskForm({ boot, session, date, title, initial, once, onClose, onSaved }: Props) {
+export function TaskForm({ boot, session, date, title, initial, once, onClose, onSaved, onDeleted }: Props) {
   const isManager = session.staff.role === "manager";
   const editing = Boolean(initial.id);
   const [t, setT] = useState<TaskDraft>(initial);
@@ -160,6 +162,28 @@ export function TaskForm({ boot, session, date, title, initial, once, onClose, o
         <Button type="submit" disabled={!t.title?.trim() || busy} className="w-full">
           {busy ? "Saving…" : editing ? "Save" : "Add task"}
         </Button>
+        {isManager && editing && repeat && onDeleted && (
+          <Button
+            type="button"
+            variant="danger"
+            disabled={busy}
+            className="w-full"
+            onClick={async () => {
+              if (!window.confirm("Delete this repeating task from today on? Earlier days stay in history.")) return;
+              setBusy(true);
+              setError("");
+              try {
+                await api.removeTemplate(session.token, initial.id!);
+                onDeleted();
+              } catch (err) {
+                setError(isOffline(err) ? "No connection. Try again when Wi-Fi is back." : (err as Error).message);
+                setBusy(false);
+              }
+            }}
+          >
+            Delete from today on
+          </Button>
+        )}
       </form>
     </Sheet>
   );

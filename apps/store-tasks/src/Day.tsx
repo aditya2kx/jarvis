@@ -52,6 +52,8 @@ interface Picking {
   title: string;
   ids: string[];
   current?: string | null;
+  /** After picking, mark those tasks done (list tick with no assignee). */
+  thenComplete?: boolean;
 }
 
 /** The task form, opened to add, copy or change a task. */
@@ -180,6 +182,11 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
   };
 
   const toggle = (t: Task) => {
+    if (t.status === "open" && !t.assignee_id) {
+      setPicking({ title: "Who is doing this?", ids: [t.id], current: null, thenComplete: !(t.needs_photo && !t.photos?.length) });
+      if (t.needs_photo && !t.photos?.length) setOpen(t.id);
+      return;
+    }
     if (t.status === "open" && t.needs_photo && !t.photos?.length) {
       setOpen(t.id);
       shooting.current = t.id;
@@ -195,11 +202,15 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
     change({ id: t.id, kind: t.status === "open" ? "complete" : "reopen" });
   };
 
-  const assign = (ids: string[], assignee_id: string | null) => {
+  const assign = (ids: string[], assignee_id: string | null, thenComplete = false) => {
     track("action", `assign ${ids.length} task(s) to ${assignee_id ? firstName(names.get(assignee_id)) : "no one"}`);
     change(...ids.map((id) => ({ id, kind: "assign" as const, assignee_id })));
     const who = assignee_id === me ? "you" : firstName(names.get(assignee_id ?? ""));
     setToast(assignee_id ? `${ids.length > 1 ? `${ids.length} tasks` : "Task"} assigned to ${who}` : "No one is on it now");
+    if (thenComplete && assignee_id) {
+      navigator.vibrate?.(12);
+      change(...ids.map((id) => ({ id, kind: "complete" as const })));
+    }
   };
   const replaceTask = (t: Task) => setServer((d) => (d ? { ...d, tasks: d.tasks.map((x) => (x.id === t.id ? t : x)) } : d));
   const pickFor = (t: Task) => setPicking({ title: "Who is doing this?", ids: [t.id], current: t.assignee_id });
@@ -484,30 +495,6 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
             </div>
           )}
 
-          {showCount && (
-            <button
-              onClick={() => setCounting(true)}
-              className="mb-3 flex min-h-14 w-full items-center gap-3 rounded-xl border border-border bg-card px-4 py-2 text-left shadow-card transition hover:border-ring hover:bg-accent active:scale-[0.99]"
-            >
-              <ClipboardList className={cx("size-5 shrink-0", day.count_submitted ? "text-success" : "text-tone-ink")} />
-              <span className="flex-1">
-                <span className="block font-medium">Closing count</span>
-                <span className="block text-sm text-muted-foreground">
-                  {readOnly
-                    ? "Sent in ClickUp. Open to see counts, notes and photos."
-                    : clickupDay
-                      ? day.count_submitted
-                        ? "Sent. Open to view it. A count sent in ClickUp replaces it."
-                        : "Try it out here. Inventory still reads the ClickUp count."
-                      : day.count_submitted
-                        ? "Sent. Open to view or correct it."
-                        : "Not sent yet. Counts, notes and photos."}
-                </span>
-              </span>
-              <ChevronRight className="size-5 text-muted-foreground" />
-            </button>
-          )}
-
           <ul key={listKey} className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card shadow-card">
             {top.filter(shows).map((t, i) => (
               <li key={t.id} className="rise" style={{ "--i": i } as React.CSSProperties}>
@@ -523,7 +510,32 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
                 )}
               </li>
             ))}
-            {top.filter(shows).length === 0 && (
+            {showCount && (
+              <li>
+                <button
+                  onClick={() => setCounting(true)}
+                  className="flex min-h-15 w-full items-center gap-3 px-4 py-2.5 text-left transition hover:bg-muted/70"
+                >
+                  <ClipboardList className={cx("size-5 shrink-0", day.count_submitted ? "text-success" : "text-muted-foreground")} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[16px] font-medium">Closing count</span>
+                    <span className="block text-[13px] text-muted-foreground">
+                      {readOnly
+                        ? "Sent in ClickUp. Open to see it."
+                        : clickupDay
+                          ? day.count_submitted
+                            ? "Sent here — ClickUp still owns inventory."
+                            : "Try it out. Inventory still reads ClickUp."
+                          : day.count_submitted
+                            ? "Sent. Open to view or correct it."
+                            : "Counts, who did it, and photos."}
+                    </span>
+                  </span>
+                  <ChevronRight className="size-5 text-muted-foreground" />
+                </button>
+              </li>
+            )}
+            {top.filter(shows).length === 0 && !showCount && (
               <li className="px-4 py-12 text-center text-muted-foreground">
                 {tasks.length === 0
                   ? "Nothing on this list yet."
@@ -574,7 +586,8 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
           current={picking.current}
           onClose={() => setPicking(null)}
           onPick={(id) => {
-            assign(picking.ids, id);
+            if (picking.thenComplete && !id) return;
+            assign(picking.ids, id, picking.thenComplete);
             setPicking(null);
           }}
         />
@@ -595,6 +608,16 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
             await refresh();
             setOpen(saved.taskId);
           }}
+          onDeleted={
+            form.initial.id
+              ? async () => {
+                  setForm(null);
+                  setOpen(null);
+                  setToast("Deleted from today on");
+                  await refresh();
+                }
+              : undefined
+          }
         />
       )}
       {toast && <Toast key={toast} text={toast} />}

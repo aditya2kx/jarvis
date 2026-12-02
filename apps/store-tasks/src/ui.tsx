@@ -21,7 +21,7 @@ export function Button({ variant = "primary", className, ...rest }: ButtonProps)
   );
 }
 
-export function Field({ label, children }: { label: string; children: ReactNode }) {
+export function Field({ label, children }: { label: ReactNode; children: ReactNode }) {
   return (
     <label className="block">
       <span className="mb-1.5 block text-sm font-medium text-muted-foreground">{label}</span>

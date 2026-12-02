@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
-import { api, isOffline, type Bootstrap, type Count, type CountItem, type Session } from "./api";
+import { api, isOffline, SHOP, type Bootstrap, type Count, type CountItem, type Session } from "./api";
+import { PersonPicker } from "./People";
 import { AddPhotos, PhotoGrid } from "./Photos";
+import { TaskSteps, WhoButton } from "./parts";
 import { Button, cx, dayLabel, Field, firstName, Input, inputClass, Notice, Sheet, time } from "./ui";
 
 type Draft = Pick<Count, "items" | "notes" | "tips">;
@@ -34,8 +36,13 @@ interface Props {
 export function CountForm({ boot, session, date, names, readOnly, tryout, onClose }: Props) {
   const [draft, setDraft] = useState<Draft>(() => (readOnly ? null : JSON.parse(localStorage.getItem(draftKey(boot.store.id, date)) ?? "null")) ?? EMPTY);
   const [saved, setSaved] = useState<Count | null>(null);
+  const [yesterday, setYesterday] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [picking, setPicking] = useState(false);
+  const me = session.staff.id;
+  const shop = me === SHOP;
+  const [assigneeId, setAssigneeId] = useState<string | null>(shop ? null : me);
 
   // What is typed survives a locked screen or a closed tab until it is sent.
   useEffect(() => {
@@ -45,9 +52,11 @@ export function CountForm({ boot, session, date, names, readOnly, tryout, onClos
   useEffect(() => {
     api
       .count(session.token, date)
-      .then(({ count }) => {
+      .then(({ count, yesterday: y }) => {
+        setYesterday(y || {});
         if (!count) return;
         setSaved(count);
+        if (count.submitted_by) setAssigneeId(count.submitted_by);
         if (count.submitted_at && (readOnly || !localStorage.getItem(draftKey(boot.store.id, date)) || Object.keys(draft.items).length === 0)) {
           setDraft({ items: count.items, notes: count.notes, tips: count.tips ?? "" });
         }
@@ -58,12 +67,17 @@ export function CountForm({ boot, session, date, names, readOnly, tryout, onClos
 
   const filled = boot.store.count_items.filter((i) => draft.items[i.id]?.trim()).length;
   const photos = saved?.photos ?? [];
+  const whoName = assigneeId ? names.get(assigneeId) : undefined;
 
   const submit = async () => {
+    if (!assigneeId) {
+      setPicking(true);
+      return;
+    }
     setBusy(true);
     setError("");
     try {
-      await api.submitCount(session.token, date, draft);
+      await api.submitCount(session.token, date, { ...draft, assignee_id: assigneeId });
       localStorage.removeItem(draftKey(boot.store.id, date));
       onClose();
     } catch (e) {
@@ -93,6 +107,16 @@ export function CountForm({ boot, session, date, names, readOnly, tryout, onClos
     </Field>
   );
 
+  const fieldLabel = (i: CountItem) => {
+    const bits = [i.unit, i.example ? `e.g. ${i.example}` : ""].filter(Boolean).join(" · ");
+    return (
+      <span className="block">
+        <span>{i.name}</span>
+        {bits && <span className="mt-0.5 block text-xs font-normal text-muted-foreground">{bits}</span>}
+      </span>
+    );
+  };
+
   return (
     <Sheet title={`Closing count · ${dayLabel(date)}`} onClose={onClose}>
       <div className="space-y-4">
@@ -103,20 +127,39 @@ export function CountForm({ boot, session, date, names, readOnly, tryout, onClos
             {!readOnly && " Sending again replaces it; the earlier one is kept in history."}
           </Notice>
         )}
+        {!readOnly && <TaskSteps who={Boolean(assigneeId)} needsPhoto={false} hasPhoto={false} done={Boolean(saved?.submitted_at)} />}
+        <section className="space-y-2">
+          <h3 className="text-sm font-medium text-muted-foreground">Who is doing the count</h3>
+          <WhoButton
+            people={assigneeId && whoName ? [{ id: assigneeId, name: whoName }] : []}
+            readOnly={readOnly}
+            onClick={() => setPicking(true)}
+          />
+          {!assigneeId && !readOnly && <Notice>Pick who is counting — then fill the numbers and send.</Notice>}
+        </section>
         {sections(boot.store.count_items).map(([section, items]) => (
           <section key={section} className="space-y-2">
             {section && <h3 className="text-sm font-medium text-muted-foreground">{section}</h3>}
-            <div className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
               {items.map((i) => (
-                <Field key={i.id} label={i.name}>
-                  <Input
-                    inputMode={i.kind === "number" ? "decimal" : "text"}
-                    autoComplete="off"
-                    autoCapitalize="off"
-                    disabled={readOnly}
-                    value={draft.items[i.id] ?? ""}
-                    onChange={(e) => setDraft((d) => ({ ...d, items: { ...d.items, [i.id]: e.target.value } }))}
-                  />
+                <Field key={i.id} label={fieldLabel(i)}>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      inputMode={i.kind === "number" ? "decimal" : "text"}
+                      autoComplete="off"
+                      autoCapitalize="off"
+                      disabled={readOnly}
+                      placeholder={i.example || undefined}
+                      value={draft.items[i.id] ?? ""}
+                      onChange={(e) => setDraft((d) => ({ ...d, items: { ...d.items, [i.id]: e.target.value } }))}
+                      className="flex-1"
+                    />
+                    {yesterday[i.id] && (
+                      <span className="shrink-0 text-xs tabular-nums text-muted-foreground" title="Yesterday">
+                        yday {yesterday[i.id]}
+                      </span>
+                    )}
+                  </div>
                 </Field>
               ))}
             </div>
@@ -141,6 +184,20 @@ export function CountForm({ boot, session, date, names, readOnly, tryout, onClos
           </Button>
         )}
       </div>
+      {picking && (
+        <PersonPicker
+          title="Who is doing the count?"
+          staff={boot.staff}
+          me={shop ? "" : me}
+          current={assigneeId}
+          onClose={() => setPicking(false)}
+          onPick={(id) => {
+            if (!id) return;
+            setAssigneeId(id);
+            setPicking(false);
+          }}
+        />
+      )}
     </Sheet>
   );
 }

@@ -1,6 +1,6 @@
-import { ArrowDown, ArrowUp, ChevronLeft, Plus } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronLeft, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { api, type Bootstrap, type Account, type HistoryDay, type Session, type Staff, type Template } from "./api";
+import { api, type Bootstrap, type Account, type CountItem, type HistoryDay, type Session, type Staff, type Template } from "./api";
 import { FeedbackButton, FeedbackList } from "./Feedback";
 import { repeatLabel } from "./Repeat";
 import { ShopCodeCard } from "./ShopCodeCard";
@@ -8,7 +8,7 @@ import { setWhere } from "./steps";
 import { blankDraft, TaskForm, type TaskDraft } from "./TaskForm";
 import { addDays, Button, cx, dayLabel, Field, Input, inputClass, Notice, Sheet } from "./ui";
 
-const TABS = ["Tasks", "People", "Sign-in", "History", "Feedback"] as const;
+const TABS = ["Tasks", "Counts", "People", "Sign-in", "History", "Feedback"] as const;
 type Tab = (typeof TABS)[number];
 const HISTORY_DAYS = 14;
 
@@ -31,14 +31,14 @@ export function Manage({ boot, session, onBack }: Props) {
           </button>
           <FeedbackButton session={session} />
         </div>
-        <div role="tablist" className="grid grid-cols-5 gap-1 rounded-xl bg-muted p-1">
+        <div role="tablist" className="grid grid-cols-3 gap-1 rounded-xl bg-muted p-1 sm:grid-cols-6">
           {TABS.map((t) => (
             <button
               key={t}
               role="tab"
               aria-selected={t === tab}
               onClick={() => setTab(t)}
-              className={cx("min-h-10 rounded-lg text-[14px] font-medium sm:text-[15px]", t === tab ? "bg-card shadow-sm" : "text-muted-foreground")}
+              className={cx("min-h-10 rounded-lg text-[13px] font-medium sm:text-[15px]", t === tab ? "bg-card shadow-sm" : "text-muted-foreground")}
             >
               {t}
             </button>
@@ -47,6 +47,7 @@ export function Manage({ boot, session, onBack }: Props) {
       </header>
       <main className="flex-1 overflow-y-auto px-4 pb-10 pt-4 sm:px-6">
         {tab === "Tasks" && <Templates boot={boot} session={session} />}
+        {tab === "Counts" && <CountFields token={session.token} />}
         {tab === "People" && <People token={session.token} />}
         {tab === "Sign-in" && (
           <div className="space-y-8">
@@ -173,8 +174,94 @@ function Templates({ boot, session }: { boot: Bootstrap; session: Session }) {
             setEditing(null);
             reload();
           }}
+          onDeleted={() => {
+            setEditing(null);
+            reload();
+          }}
         />
       )}
+    </div>
+  );
+}
+
+function CountFields({ token }: { token: string }) {
+  const load = useCallback(() => api.countItems(token).then((r) => r.items), [token]);
+  const [items, error, reload] = useLoad(load);
+  const [draft, setDraft] = useState<CountItem[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState("");
+  const rows = draft ?? items;
+
+  useEffect(() => {
+    if (items && draft === null) setDraft(items.map((i) => ({ ...i })));
+  }, [items, draft]);
+
+  if (error) return <Notice tone="error">{error}</Notice>;
+  if (!rows) return <p className="text-muted-foreground">Loading…</p>;
+
+  const setRow = (i: number, patch: Partial<CountItem>) =>
+    setDraft((d) => (d ? d.map((row, n) => (n === i ? { ...row, ...patch } : row)) : d));
+
+  const save = async () => {
+    setBusy(true);
+    setFailed("");
+    try {
+      const saved = await api.saveCountItems(token, rows);
+      setDraft(saved.items);
+      reload();
+    } catch (e) {
+      setFailed((e as Error).message || "Could not save.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <Notice>
+        Each closing-count field: name, unit (e.g. tubs + %), and an example (e.g. 38+20%). Staff see yesterday’s number beside today’s. Changes apply the next time someone opens the count.
+      </Notice>
+      {failed && <Notice tone="error">{failed}</Notice>}
+      <ul className="space-y-3">
+        {rows.map((row, i) => (
+          <li key={row.id || i} className="space-y-2 rounded-xl border border-border bg-card p-3">
+            <div className="grid grid-cols-2 gap-2">
+              <Field label="Name">
+                <Input value={row.name} onChange={(e) => setRow(i, { name: e.target.value })} />
+              </Field>
+              <Field label="Section">
+                <Input value={row.section ?? ""} onChange={(e) => setRow(i, { section: e.target.value || null })} placeholder="Bases, Granola…" />
+              </Field>
+              <Field label="Unit">
+                <Input value={row.unit ?? ""} onChange={(e) => setRow(i, { unit: e.target.value || null })} placeholder="tubs + %" />
+              </Field>
+              <Field label="Example">
+                <Input value={row.example ?? ""} onChange={(e) => setRow(i, { example: e.target.value || null })} placeholder="38+20%" />
+              </Field>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDraft((d) => (d ? d.filter((_, n) => n !== i) : d))}
+              className="flex items-center gap-1.5 text-sm text-destructive"
+            >
+              <Trash2 className="size-3.5" />
+              Remove field
+            </button>
+          </li>
+        ))}
+      </ul>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="outline"
+          onClick={() => setDraft((d) => [...(d ?? []), { id: "", name: "", kind: "text", unit: "", example: "" }])}
+        >
+          <Plus className="size-4" />
+          Add field
+        </Button>
+        <Button disabled={busy || rows.some((r) => !r.name.trim())} onClick={save}>
+          {busy ? "Saving…" : "Save count fields"}
+        </Button>
+      </div>
     </div>
   );
 }

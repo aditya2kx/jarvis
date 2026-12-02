@@ -228,6 +228,9 @@ class Tracker:
         patch = self._clean(p, {k: data[k] for k in EDITABLE if k in data})
         if data.get("status") in STATUSES and data["status"] != item["status"]:
             status = data["status"]
+            owners = patch.get("owners", item.get("owners") or [])
+            if status in ("in_progress", "done") and not owners:
+                raise svc.Invalid("pick who is doing it first")
             done = status == "done"
             patch.update(status=status, done_by=me if done else None, done_at=stamp if done else None)
             if status == "in_progress" and not item.get("started_by"):

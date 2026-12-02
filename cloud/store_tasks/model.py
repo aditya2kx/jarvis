@@ -53,7 +53,7 @@ class StoreConfig:
     tz: str
     shifts: tuple[ShiftConfig, ...]
     cutover_date: str | None = None  # first date generated here instead of mirrored from ClickUp
-    count_items: tuple[dict, ...] = ()  # closing-count fields: {"id", "name", "kind": "text"|"number"}
+    count_items: tuple[dict, ...] = ()  # closing-count fields: id, name, kind, section?, unit?, example?
     clickup: dict = field(default_factory=dict)
     shifts_dataset: str = ""  # BigQuery dataset holding this store's ADP schedule (shared data)
 

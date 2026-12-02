@@ -163,9 +163,10 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
         cfg = tasks.store(g.store)
         staff = tasks.staff(g.store)
         today = cfg.today(tasks.now())
+        # Seed Houston units from Austin when blank so the form shows how to fill each field.
         return jsonify(
             store={"id": cfg.id, "name": cfg.name, "tz": cfg.tz, "cutover_date": cfg.cutover_date,
-                   "shifts": [s.to_dict() for s in cfg.shifts], "count_items": list(cfg.count_items)},
+                   "shifts": [s.to_dict() for s in cfg.shifts], "count_items": tasks.count_items(g.store)},
             account={"email": g.account["email"], "label": g.account.get("label") or "",
                      "shop": bool(g.account.get("shop"))},
             own=tasks.own_session(g.account),
@@ -290,7 +291,7 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
     @app.get("/v1/counts/<date>")
     @staff_required
     def get_count(date: str):
-        return jsonify(count=tasks.count(g.store, day_arg(date)))
+        return jsonify(tasks.count_with_yesterday(g.store, day_arg(date)))
 
     @app.put("/v1/counts/<date>")
     @staff_required
@@ -301,6 +302,16 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
     @staff_required
     def count_photo(date: str):
         return jsonify(count=tasks.add_count_photo(g.store, day_arg(date), g.staff, *upload()))
+
+    @app.get("/v1/count-items")
+    @manager_required
+    def get_count_items():
+        return jsonify(items=tasks.count_items(g.store))
+
+    @app.put("/v1/count-items")
+    @manager_required
+    def put_count_items():
+        return jsonify(items=tasks.save_count_items(g.store, list(body().get("items") or []), g.staff["sid"]))
 
     # ── manager ─────────────────────────────────────────────────────────────
 
@@ -313,6 +324,12 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
     @manager_required
     def save_template():
         return jsonify(template=tasks.save_template(g.store, body(), g.staff["sid"]).to_dict())
+
+    @app.delete("/v1/templates/<template_id>")
+    @manager_required
+    def delete_template(template_id: str):
+        tasks.delete_template(g.store, template_id, g.staff["sid"])
+        return jsonify(ok=True)
 
     def feedback_body() -> tuple[dict, tuple[bytes, str] | None]:
         if request.files.get("photo") is not None:

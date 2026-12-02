@@ -27,6 +27,12 @@ OWNER = "owner@store.example"
 FIELD = "f-acai"
 
 
+def _give(env, tid, who=None, headers=None):
+    """Assign a person before a tick (API refuses Start/Done without one)."""
+    env.client.post("/v1/assign", json={"task_ids": [tid], "assignee_id": who or env.crew["id"]},
+                    headers=headers or env.crew_h)
+
+
 class Clock:
     def __init__(self):
         self.at = datetime.datetime(2026, 11, 19, 9, 0, tzinfo=TZ)  # a Thursday
@@ -263,6 +269,8 @@ def test_day_is_generated_once_with_only_todays_deep_clean(env):
 def test_tick_records_who_and_is_idempotent_and_undo_is_limited(env):
     tid = "palmetto_2026-11-19_t1"
     env.client.get("/v1/days/2026-11-19", headers=env.crew_h)
+    assert env.client.post(f"/v1/tasks/{tid}/complete", json={}, headers=env.crew_h).status_code == 400
+    _give(env, tid)
     first = env.client.post(f"/v1/tasks/{tid}/complete", json={"note": "ok"}, headers=env.crew_h).get_json()
     env.clock.at += datetime.timedelta(minutes=5)
     second = env.client.post(f"/v1/tasks/{tid}/complete", json={}, headers=env.boss_h).get_json()
@@ -279,6 +287,7 @@ def test_tick_records_who_and_is_idempotent_and_undo_is_limited(env):
 def test_photo_task_needs_a_photo_whoever_ticks_it(env):
     tid = "palmetto_2026-11-19_t3"
     env.client.get("/v1/days/2026-11-19", headers=env.crew_h)
+    _give(env, tid)
     assert env.client.post(f"/v1/tasks/{tid}/complete", json={}, headers=env.crew_h).status_code == 400
     assert env.client.post(f"/v1/tasks/{tid}/complete", json={}, headers=env.boss_h).status_code == 400
     up = env.client.post(f"/v1/tasks/{tid}/photo", headers=env.crew_h,
@@ -317,8 +326,9 @@ def test_clickup_days_can_be_tried_out_and_the_sync_puts_them_back(env):
     assert shown["template_id"] == tid and shown["needs_photo"]  # our photo rule shows on ClickUp's task
     assert c.post("/v1/tasks/cu_d18/complete", json={}, headers=h).status_code == 400  # history stays ClickUp's
     assert _upload(env, f"/v1/tasks/{task}/photo", h).status_code == 200
-    assert c.post(f"/v1/tasks/{task}/complete", json={}, headers=h).get_json()["status"] == "done"
+    assert c.post(f"/v1/tasks/{task}/complete", json={}, headers=h).status_code == 400  # needs who
     assert c.post("/v1/assign", json={"task_ids": [task], "assignee_id": env.crew["id"]}, headers=h).status_code == 200
+    assert c.post(f"/v1/tasks/{task}/complete", json={}, headers=h).get_json()["status"] == "done"
     c.post(f"/v1/tasks/{task}/comments", json={"text": "trying it"}, headers=h)
     assert c.delete(f"/v1/tasks/{task}/photos/{kept['path']}", headers=h).status_code == 400  # ClickUp's photo
 
@@ -343,6 +353,7 @@ def test_a_clickup_change_ends_a_try_out_tick(env):
     raw = {"id": "e1", "name": "Mop", "status": {"type": "open"}, "start_date": None, "due_date": None,
            "date_created": "1795600800000"}
     ci.write_tasks(env.tasks, cfg, [ci.to_task(cfg, "closing", raw, datetime.date(2026, 11, 19))])
+    _give(env, "cu_e1", headers=env.boss_h)
     env.client.post("/v1/tasks/cu_e1/complete", json={}, headers=env.boss_h)
     done_in_clickup = {**raw, "status": {"type": "closed"}, "date_closed": "1795611600000", "assignees": [{"id": 5}]}
     ci.write_tasks(env.tasks, cfg, [ci.to_task(cfg, "closing", done_in_clickup, datetime.date(2026, 11, 19))])
@@ -387,6 +398,7 @@ def test_a_clickup_task_shows_its_definitions_how_to(env):
     assert r.get_json()["instructions"] == "1. Wet floor sign out."
     assert listed()["instructions"] == "1. Wet floor sign out."
     assert c.get("/v1/tasks/cu_m1", headers=h).get_json()["task"]["instructions"] == "1. Wet floor sign out."
+    _give(env, "cu_m1", headers=h)
     assert c.post("/v1/tasks/cu_m1/complete", json={}, headers=h).get_json()["instructions"] == "1. Wet floor sign out."
     assert env.tasks.docs.get(st.TASKS, "cu_m1")["instructions"] == "ClickUp's words"  # ClickUp's copy untouched
 
@@ -665,6 +677,7 @@ def test_tick_runs_hourly_jobs_once_per_hour(env, monkeypatch):
 def test_shift_summary_counts_shoutouts_open_tasks_and_missing_photos(env):
     tasks, day = env.tasks, datetime.date(2026, 11, 19)
     env.client.get("/v1/days/2026-11-19", headers=env.crew_h)
+    _give(env, "palmetto_2026-11-19_t1")
     tasks.complete("palmetto", "palmetto_2026-11-19_t1", {"sid": env.crew["id"], "role": "crew"})
     tasks.docs.set(st.TASKS, "palmetto_2026-11-19_t2", {"status": "done", "completed_by": env.crew["id"]}, merge=True)
     # A task ticked with tonight's step undone is called out (a Friday step on a ClickUp day is not).
@@ -1313,7 +1326,7 @@ def test_a_used_copy_stays_when_the_tick_is_undone(env):
     lee, _ = _project(env)
     c = env.client
     monthly = {"weekdays": [], "every_weeks": 1, "month_days": [1], "start_date": None, "end_date": None}
-    item = c.post("/v1/projects/leads/items", json={"items": [{"title": "Rent", "repeat": monthly}]},
+    item = c.post("/v1/projects/leads/items", json={"items": [{"title": "Rent", "repeat": monthly, "owners": ["cu77"]}]},
                   headers=lee).get_json()["items"][0]
     assert item["due"] == "2026-12-01"
     nxt = c.patch(f"/v1/projects/leads/items/{item['id']}", json={"status": "done"}, headers=lee).get_json()["next_id"]
@@ -1340,6 +1353,8 @@ def test_a_project_task_can_be_in_progress_before_it_is_done(env):
     c = env.client
     item = c.post("/v1/projects/leads/items", json={"items": [{"title": "Hire a closer"}]}, headers=lee).get_json()["items"][0]
     url = f"/v1/projects/leads/items/{item['id']}"
+    assert c.patch(url, json={"status": "in_progress"}, headers=sam).status_code == 400
+    c.patch(url, json={"owners": ["m2"]}, headers=sam)
     item = c.patch(url, json={"status": "in_progress"}, headers=sam).get_json()
     assert (item["status"], item["started_by"]) == ("in_progress", "m2")
     item = c.patch(url, json={"status": "done"}, headers=lee).get_json()
@@ -1387,3 +1402,73 @@ def test_removing_a_persons_home_store_promotes_their_other_store(env):
     assert "dolce@gmail.example" not in {x["email"] for x in c.get("/v1/accounts", headers=env.boss_h).get_json()["accounts"]}
     assert c.get("/v1/bootstrap", headers={"X-Test-Google": "dolce@gmail.example"}).get_json()["own"]["staff"]["id"] == hou_dolce["id"]
     assert env.tasks.remove_account("houston", "dolce@gmail.example") is True
+
+
+def test_manager_deletes_a_recurring_template_from_today_on(env):
+    c = env.client
+    env.client.get("/v1/days/2026-11-19", headers=env.crew_h)
+    assert "Mop" in {t["title"] for t in c.get("/v1/days/2026-11-19", headers=env.crew_h).get_json()["tasks"]}
+    assert c.delete("/v1/templates/t5", headers=env.crew_h).status_code == 403
+    assert c.delete("/v1/templates/t5", headers=env.boss_h).status_code == 200
+    tpl = env.tasks.docs.get(st.TEMPLATES, "t5")
+    assert tpl["active"] is False and tpl["end_date"] == "2026-11-18"
+    assert "Mop" not in {t["title"] for t in c.get("/v1/days/2026-11-19", headers=env.crew_h).get_json()["tasks"]}
+    assert env.tasks.docs.query(st.TEMPLATE_HISTORY, template_id="t5")
+
+
+def test_shop_tick_never_credits_shop_and_needs_an_assignee(env):
+    c = env.client
+    c.put("/v1/shop-code", json={"code": "482913"}, headers=env.boss_h)
+    device = c.post("/v1/shop/enroll", json={"code": "482913"}).get_json()["device"]
+    boot = c.get("/v1/bootstrap", headers={"X-Shop-Device": device}).get_json()
+    h = {"X-Shop-Device": device, "X-Staff-Session": boot["own"]["session"]}
+    c.get("/v1/days/2026-11-19", headers=h)
+    tid = "palmetto_2026-11-19_t1"
+    assert c.post(f"/v1/tasks/{tid}/complete", json={}, headers=h).status_code == 400
+    c.post("/v1/assign", json={"task_ids": [tid], "assignee_id": env.crew["id"]}, headers=h)
+    done = c.post(f"/v1/tasks/{tid}/complete", json={}, headers=h).get_json()
+    assert done["completed_by"] == env.crew["id"] and done["ticked_by"] == auth.SHOP
+
+
+def test_closing_count_shows_yesterday_and_shop_must_name_who(env):
+    c = env.client
+    env.client.put("/v1/counts/2026-11-18", json={"items": {FIELD: "38+20%"}}, headers=env.crew_h)
+    got = c.get("/v1/counts/2026-11-19", headers=env.crew_h).get_json()
+    assert got["yesterday"] == {FIELD: "38+20%"} and got["yesterday_date"] == "2026-11-18"
+    c.put("/v1/shop-code", json={"code": "482913"}, headers=env.boss_h)
+    device = c.post("/v1/shop/enroll", json={"code": "482913"}).get_json()["device"]
+    boot = c.get("/v1/bootstrap", headers={"X-Shop-Device": device}).get_json()
+    shop = {"X-Shop-Device": device, "X-Staff-Session": boot["own"]["session"]}
+    assert c.put("/v1/counts/2026-11-19", json={"items": {FIELD: "40"}}, headers=shop).status_code == 400
+    sent = c.put("/v1/counts/2026-11-19",
+                 json={"items": {FIELD: "40"}, "assignee_id": env.crew["id"]}, headers=shop).get_json()["count"]
+    assert sent["submitted_by"] == env.crew["id"] and sent["ticked_by"] == auth.SHOP
+
+
+def test_manager_edits_count_items_with_units_and_houston_seeds_from_austin(env):
+    c = env.client
+    assert c.get("/v1/count-items", headers=env.crew_h).status_code == 403
+    items = [{"id": FIELD, "name": "Açaí", "kind": "text", "section": "Bases", "unit": "tubs + %", "example": "38+20%"}]
+    assert c.put("/v1/count-items", json={"items": items}, headers=env.boss_h).get_json()["items"][0]["unit"] == "tubs + %"
+    houston = json.loads((pathlib.Path(__file__).parent / "stores" / "houston.json").read_text())
+    houston["count_items"] = [{"id": FIELD, "name": "Açaí", "kind": "text", "section": "Bases"}]
+    env.tasks.put_store(model.StoreConfig.from_dict(houston))
+    env.tasks.save_staff("houston", {"name": "Lee Manager", "role": "manager", "id": "hou-boss"}, "test")
+    env.tasks.set_pin("houston", "hou-boss", "123456")
+    env.tasks.save_account("houston", {"email": "hou-boss@store.example", "staff_id": "hou-boss"}, "test")
+    hou = {"X-Test-Google": "hou-boss@store.example"}
+    session = c.post("/v1/sessions", json={"staff_id": "hou-boss", "pin": "123456"}, headers=hou).get_json()["session"]
+    seeded = c.get("/v1/bootstrap", headers={**hou, "X-Staff-Session": session}).get_json()["store"]["count_items"]
+    assert seeded[0]["unit"] == "tubs + %" and seeded[0]["example"] == "38+20%"
+
+
+def test_count_items_fill_blank_units_from_section_defaults(env):
+    """Staff form never asks them to type 'tubs' — blank units get Austin's section defaults."""
+    cfg = env.tasks.store("palmetto")
+    env.tasks.put_store(dataclasses.replace(cfg, count_items=(
+        {"id": "b1", "name": "Açaí", "kind": "text", "section": "Bases"},
+        {"id": "b2", "name": "Blade", "kind": "text", "section": "Bases"},
+        {"id": "w1", "name": "Small bowls", "kind": "text", "section": "Bowls"},
+    )))
+    got = {i["id"]: i["unit"] for i in env.client.get("/v1/count-items", headers=env.boss_h).get_json()["items"]}
+    assert got == {"b1": "tubs + %", "b2": "tubs", "w1": "boxes + stacks"}

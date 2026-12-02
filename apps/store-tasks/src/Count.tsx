@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
-import { api, isOffline, type Bootstrap, type Count, type CountItem, type Session } from "./api";
+import { api, isOffline, SHOP, type Bootstrap, type Count, type CountItem, type Session } from "./api";
+import { displayEntry, entrySpec, formatEntry, parseEntry, withDefaultUnit } from "./countEntry";
+import { PersonPicker } from "./People";
 import { AddPhotos, PhotoGrid } from "./Photos";
+import { TaskSteps, WhoButton } from "./parts";
 import { Button, cx, dayLabel, Field, firstName, Input, inputClass, Notice, Sheet, time } from "./ui";
 
 type Draft = Pick<Count, "items" | "notes" | "tips">;
@@ -31,11 +34,102 @@ interface Props {
   onClose: () => void;
 }
 
+function Qty({
+  value,
+  disabled,
+  onChange,
+  ariaLabel,
+}: {
+  value: string;
+  disabled: boolean;
+  onChange: (v: string) => void;
+  ariaLabel: string;
+}) {
+  return (
+    <Input
+      inputMode="decimal"
+      autoComplete="off"
+      autoCapitalize="off"
+      disabled={disabled}
+      aria-label={ariaLabel}
+      value={value}
+      onChange={(e) => onChange(e.target.value.replace(/[^\d.]/g, ""))}
+      className="min-w-0 flex-1 tabular-nums"
+    />
+  );
+}
+
+function CountFieldRow({
+  item,
+  value,
+  yesterday,
+  readOnly,
+  onChange,
+}: {
+  item: CountItem;
+  value: string;
+  yesterday?: string;
+  readOnly: boolean;
+  onChange: (next: string) => void;
+}) {
+  const field = withDefaultUnit(item);
+  const spec = entrySpec(field.unit);
+  const parts = parseEntry(value, spec);
+  const setPart = (which: "a" | "b", next: string) => {
+    const a = which === "a" ? next : parts.a;
+    const b = which === "b" ? next : parts.b;
+    onChange(formatEntry(a, b, spec));
+  };
+  const yday = yesterday ? displayEntry(yesterday, spec) || yesterday : "";
+
+  return (
+    <Field label={field.name}>
+      <div className="flex flex-wrap items-center gap-2">
+        {spec.mode === "number" && (
+          <>
+            <Qty value={parts.a} disabled={readOnly} onChange={(v) => setPart("a", v)} ariaLabel={field.name} />
+            {spec.unitA && <span className="shrink-0 text-sm text-muted-foreground">{spec.unitA}</span>}
+          </>
+        )}
+        {spec.mode === "whole_pct" && (
+          <>
+            <Qty value={parts.a} disabled={readOnly} onChange={(v) => setPart("a", v)} ariaLabel={`${field.name} whole`} />
+            <span className="shrink-0 text-sm text-muted-foreground">{spec.unitA}</span>
+            <span className="text-muted-foreground">+</span>
+            <Qty value={parts.b} disabled={readOnly} onChange={(v) => setPart("b", v)} ariaLabel={`${field.name} open percent`} />
+            <span className="shrink-0 text-sm text-muted-foreground">{spec.unitB}</span>
+          </>
+        )}
+        {spec.mode === "pair" && (
+          <>
+            <Qty value={parts.a} disabled={readOnly} onChange={(v) => setPart("a", v)} ariaLabel={`${field.name} ${spec.unitA}`} />
+            <span className="shrink-0 text-sm text-muted-foreground">{spec.unitA}</span>
+            <span className="text-muted-foreground">+</span>
+            <Qty value={parts.b} disabled={readOnly} onChange={(v) => setPart("b", v)} ariaLabel={`${field.name} ${spec.unitB}`} />
+            <span className="shrink-0 text-sm text-muted-foreground">{spec.unitB}</span>
+          </>
+        )}
+        {yday && (
+          <span className="w-full text-xs tabular-nums text-muted-foreground sm:ml-auto sm:w-auto" title="Last count">
+            last {yday}
+          </span>
+        )}
+      </div>
+    </Field>
+  );
+}
+
 export function CountForm({ boot, session, date, names, readOnly, tryout, onClose }: Props) {
   const [draft, setDraft] = useState<Draft>(() => (readOnly ? null : JSON.parse(localStorage.getItem(draftKey(boot.store.id, date)) ?? "null")) ?? EMPTY);
   const [saved, setSaved] = useState<Count | null>(null);
+  const [yesterday, setYesterday] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [picking, setPicking] = useState(false);
+  const me = session.staff.id;
+  const shop = me === SHOP;
+  const [assigneeId, setAssigneeId] = useState<string | null>(shop ? null : me);
+  const fields = boot.store.count_items.map(withDefaultUnit);
 
   // What is typed survives a locked screen or a closed tab until it is sent.
   useEffect(() => {
@@ -45,9 +139,11 @@ export function CountForm({ boot, session, date, names, readOnly, tryout, onClos
   useEffect(() => {
     api
       .count(session.token, date)
-      .then(({ count }) => {
+      .then(({ count, yesterday: y }) => {
+        setYesterday(y || {});
         if (!count) return;
         setSaved(count);
+        if (count.submitted_by) setAssigneeId(count.submitted_by);
         if (count.submitted_at && (readOnly || !localStorage.getItem(draftKey(boot.store.id, date)) || Object.keys(draft.items).length === 0)) {
           setDraft({ items: count.items, notes: count.notes, tips: count.tips ?? "" });
         }
@@ -56,14 +152,19 @@ export function CountForm({ boot, session, date, names, readOnly, tryout, onClos
     // eslint-disable-next-line react-hooks/exhaustive-deps -- load once per day
   }, [session.token, date]);
 
-  const filled = boot.store.count_items.filter((i) => draft.items[i.id]?.trim()).length;
+  const filled = fields.filter((i) => draft.items[i.id]?.trim()).length;
   const photos = saved?.photos ?? [];
+  const whoName = assigneeId ? names.get(assigneeId) : undefined;
 
   const submit = async () => {
+    if (!assigneeId) {
+      setPicking(true);
+      return;
+    }
     setBusy(true);
     setError("");
     try {
-      await api.submitCount(session.token, date, draft);
+      await api.submitCount(session.token, date, { ...draft, assignee_id: assigneeId });
       localStorage.removeItem(draftKey(boot.store.id, date));
       onClose();
     } catch (e) {
@@ -103,21 +204,30 @@ export function CountForm({ boot, session, date, names, readOnly, tryout, onClos
             {!readOnly && " Sending again replaces it; the earlier one is kept in history."}
           </Notice>
         )}
-        {sections(boot.store.count_items).map(([section, items]) => (
+        {!readOnly && <TaskSteps who={Boolean(assigneeId)} needsPhoto={false} hasPhoto={false} done={Boolean(saved?.submitted_at)} />}
+        <section className="space-y-2">
+          <h3 className="text-sm font-medium text-muted-foreground">Who is doing the count</h3>
+          <WhoButton
+            people={assigneeId && whoName ? [{ id: assigneeId, name: whoName }] : []}
+            readOnly={readOnly}
+            onClick={() => setPicking(true)}
+          />
+          {!assigneeId && !readOnly && <Notice>Pick who is counting — then fill the numbers and send.</Notice>}
+        </section>
+        <Notice>Type the numbers only — units stay on the field. “Last” is yesterday’s count so you can see what moved.</Notice>
+        {sections(fields).map(([section, items]) => (
           <section key={section} className="space-y-2">
             {section && <h3 className="text-sm font-medium text-muted-foreground">{section}</h3>}
-            <div className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
               {items.map((i) => (
-                <Field key={i.id} label={i.name}>
-                  <Input
-                    inputMode={i.kind === "number" ? "decimal" : "text"}
-                    autoComplete="off"
-                    autoCapitalize="off"
-                    disabled={readOnly}
-                    value={draft.items[i.id] ?? ""}
-                    onChange={(e) => setDraft((d) => ({ ...d, items: { ...d.items, [i.id]: e.target.value } }))}
-                  />
-                </Field>
+                <CountFieldRow
+                  key={i.id}
+                  item={i}
+                  value={draft.items[i.id] ?? ""}
+                  yesterday={yesterday[i.id]}
+                  readOnly={readOnly}
+                  onChange={(next) => setDraft((d) => ({ ...d, items: { ...d.items, [i.id]: next } }))}
+                />
               ))}
             </div>
           </section>
@@ -137,10 +247,24 @@ export function CountForm({ boot, session, date, names, readOnly, tryout, onClos
         {error && <Notice tone="error">{error}</Notice>}
         {!readOnly && (
           <Button onClick={submit} disabled={busy || filled === 0} className="w-full">
-            {busy ? "Sending…" : `Send count (${filled}/${boot.store.count_items.length} filled)`}
+            {busy ? "Sending…" : `Send count (${filled}/${fields.length} filled)`}
           </Button>
         )}
       </div>
+      {picking && (
+        <PersonPicker
+          title="Who is doing the count?"
+          staff={boot.staff}
+          me={shop ? "" : me}
+          current={assigneeId}
+          onClose={() => setPicking(false)}
+          onPick={(id) => {
+            if (!id) return;
+            setAssigneeId(id);
+            setPicking(false);
+          }}
+        />
+      )}
     </Sheet>
   );
 }

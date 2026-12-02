@@ -217,7 +217,7 @@ export function TaskForm({ boot, session, date, title, initial, once, onClose, o
             Delete from today on
           </Button>
         )}
-        {editingOneOff && onDeleted && (isManager || initial.one_off_id) && (
+        {editingOneOff && onDeleted && (
           <Button
             type="button"
             variant="danger"

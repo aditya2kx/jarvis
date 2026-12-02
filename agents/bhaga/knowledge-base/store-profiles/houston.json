@@ -2,6 +2,8 @@
   "_doc": "Bootstrap pointer for store_id=houston (Houston Heights, opens 2026-11-23). Same Square merchant and ADP login as Austin; its own Square location, ADP company, BQ dataset, Firestore collection and scrape-cache bucket. No Google Sheets (BQ is the system of record). Roster, aliases and exclusions live in bhaga_houston BQ tables, not in git.",
   "store_id": "houston",
   "display_name": "Houston",
+  "payroll_reconcile_minute": 50,
+  "_doc_payroll_reconcile_minute": "Minute past each hour (08-20 CT) for bhaga-payroll-reconcile-houston. Offset from Austin's :35 so the two stores' ADP sign-ins (one shared login and OTP) never start together.",
   "opening_date": "2026-11-23",
   "_doc_opening_date": "Before this date an empty square_transactions is expected (pre-opening payroll only); materialize skips instead of failing.",
   "legal_entity": "",

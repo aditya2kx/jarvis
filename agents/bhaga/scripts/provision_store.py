@@ -53,9 +53,12 @@ def run_request_body(profile: dict, module: str = "agents.bhaga.scripts.daily_re
     }]}}
 
 
-# Hourly ADP-vs-console payroll check (#579). :35 keeps clear of the :05
+# Hourly ADP-vs-console payroll check (#579), at the profile's
+# payroll_reconcile_minute: stores share one ADP login and OTP, so their ticks
+# get different minutes and never sign in together. Clear of the :05
 # unavailability reminder; 08-20 CT keeps clear of the 21:30 / 22:30 nightlies.
-PAYROLL_RECONCILE_CRON = "35 8-20 * * *"
+def payroll_reconcile_cron(profile: dict) -> str:
+    return f"{int(profile.get('payroll_reconcile_minute', 35))} 8-20 * * *"
 
 
 # Austin runs these from the webhook against `bhaga`; a Slack store gets its own
@@ -142,7 +145,7 @@ def main(argv: list[str] | None = None) -> int:
 
     profile = json.loads((PROFILES / f"{args.store}.json").read_text())
     if args.payroll_reconcile:
-        ensure_scheduler(profile, schedule=PAYROLL_RECONCILE_CRON, paused=args.paused,
+        ensure_scheduler(profile, schedule=payroll_reconcile_cron(profile), paused=args.paused,
                          dry_run=args.dry_run, name=f"bhaga-payroll-reconcile-{profile['store_id']}",
                          extra_env={"BHAGA_PAYROLL_RECONCILE": "1"})
         return 0

@@ -303,12 +303,14 @@ premium). After every **Sync ADP** / punch-fix resync and every verified nightly
   A run that fails at sign-in is not retried in the same job — a second sign-in can text another
   OTP; the next Sync ADP retries it. The stuck-Preview screenshot goes to
   `gs://<bucket>/<CT date>/evidence/` (`BREADCRUMB no_preview_evidence`).
-- **Hourly check** `bhaga-payroll-reconcile-<store>` (Cloud Scheduler `35 8-20 * * *` CT, job env
+- **Hourly check** `bhaga-payroll-reconcile-<store>` (Cloud Scheduler hourly 08-20 CT at the store profile's
+  `payroll_reconcile_minute`: Austin :35, Houston :50, so the two stores' ADP sign-ins — one shared
+  login and OTP — never start together; job env
   `BHAGA_PAYROLL_RECONCILE=1`): catches console-side changes no ADP sync makes (rates, bonuses,
   perks, tip exemptions) and retries a hung Preview. It reads the view as `/payroll` does, opens ADP
-  only when the totals differ, never retries a sign-in failure, and skips the tick while any other
-  `bhaga-daily-refresh` execution runs (`reconcile_skipped busy=…`) — both stores share one ADP
-  login. Create it with
+  only when the totals differ, never retries a sign-in failure, and skips the tick while another
+  `bhaga-daily-refresh` execution for the **same store** runs (`reconcile_skipped busy=…`). Stores
+  run independently: a Houston run never holds up Austin's check, or the reverse. Create it with
   `python3 -m agents.bhaga.scripts.provision_store --store <palmetto|houston> --payroll-reconcile`.
   A `running` row older than 2h (the job died) is treated as failed.
 - ADP's "Something you should be aware of" notice (e.g. hours above an employee's standard) is

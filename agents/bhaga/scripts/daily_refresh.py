@@ -572,11 +572,25 @@ def _open_payroll_drafts(store: str) -> list[dict]:
     )
 
 
-def _other_execution_running() -> str | None:
-    """Name of another unfinished ``bhaga-daily-refresh`` execution, else None.
+def _execution_store(execution: dict) -> str:
+    """Store an execution runs for: ``BHAGA_STORE`` env wins over ``--store`` (as in main)."""
+    containers = (execution.get("template") or {}).get("containers") or []
+    for c in containers:
+        for e in c.get("env") or []:
+            if e.get("name") == "BHAGA_STORE" and e.get("value"):
+                return e["value"]
+    for c in containers:
+        args = c.get("args") or []
+        if "--store" in args[:-1]:
+            return args[args.index("--store") + 1]
+    return "palmetto"
 
-    Both stores share one ADP login and one OTP doc, so the reconcile tick
-    never opens ADP beside another run. An unreadable list counts as busy.
+
+def _other_execution_running(store: str) -> str | None:
+    """Name of another unfinished ``bhaga-daily-refresh`` execution for ``store``, else None.
+
+    Stores run independently, so only the same store's runs count (each has
+    its own dataset and draft). An unreadable list counts as busy.
     """
     from agents.bhaga.scripts.adp_schedule_write import fetch_job_executions  # noqa: PLC0415
 
@@ -587,7 +601,7 @@ def _other_execution_running() -> str | None:
         return f"unknown ({exc!r})"
     for e in executions:
         name = (e.get("name") or "").rsplit("/", 1)[-1]
-        if not e.get("completionTime") and name and name != own:
+        if not e.get("completionTime") and name and name != own and _execution_store(e) == store:
             return name
     return None
 
@@ -3290,11 +3304,11 @@ def _run_refresh(run_id: str) -> int:
     if _env_skip("BHAGA_PAYROLL_RECONCILE"):
         args.store = os.environ.get("BHAGA_STORE") or args.store
         os.environ.setdefault("BHAGA_DATASTORE", "bigquery")
-        busy = _other_execution_running()
+        busy = _other_execution_running(args.store)
         if busy:
             print(
                 f"[adp_payroll_draft] BREADCRUMB reconcile_skipped store={args.store} "
-                f"busy={busy} — another run holds ADP; next tick checks again"
+                f"busy={busy} — another {args.store} run is in flight; next tick checks again"
             )
             return 0
         if not args.dry_run:

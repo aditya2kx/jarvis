@@ -32,7 +32,7 @@ def test_payroll_reconcile_scheduler_works_for_austin_too():
             assert ps.main(["--store", store, "--payroll-reconcile", "--dry-run"]) == 0
     assert [(s, kw["name"], kw["schedule"], kw["extra_env"]) for s, kw in calls] == [
         ("palmetto", "bhaga-payroll-reconcile-palmetto", "35 8-20 * * *", {"BHAGA_PAYROLL_RECONCILE": "1"}),
-        ("houston", "bhaga-payroll-reconcile-houston", "35 8-20 * * *", {"BHAGA_PAYROLL_RECONCILE": "1"}),
+        ("houston", "bhaga-payroll-reconcile-houston", "50 8-20 * * *", {"BHAGA_PAYROLL_RECONCILE": "1"}),
     ]
 
 

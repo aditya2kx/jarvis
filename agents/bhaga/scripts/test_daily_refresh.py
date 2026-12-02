@@ -2517,6 +2517,22 @@ class TestPayrollReconcileTick(unittest.TestCase):
         self.assertEqual(rc, 0)
         refresh.assert_not_called()
 
+    def test_other_store_run_does_not_block(self):
+        houston = {"name": "x/executions/h", "template": {"containers": [{
+            "args": ["-m", "agents.bhaga.scripts.daily_refresh", "--store", "palmetto"],
+            "env": [{"name": "BHAGA_STORE", "value": "houston"}],
+        }]}}
+        rc, refresh = self._main([houston])
+        self.assertEqual(rc, 0)
+        refresh.assert_called_once_with("palmetto", materialize_first=False)
+
+    def test_same_store_by_args_blocks(self):
+        austin = {"name": "x/executions/a", "template": {"containers": [{
+            "args": ["-m", "agents.bhaga.scripts.daily_refresh", "--store", "palmetto"],
+        }]}}
+        _rc, refresh = self._main([austin])
+        refresh.assert_not_called()
+
     def test_unreadable_executions_count_as_busy(self):
         rc, refresh = self._main(RuntimeError("403"))
         self.assertEqual(rc, 0)

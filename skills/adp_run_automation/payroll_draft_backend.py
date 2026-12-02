@@ -2699,36 +2699,14 @@ def _grid_headers(page) -> list[str]:
 
 
 def _row_index_for_employee(page, employee: str) -> str | None:
-    """Row index of the employee's first line on this grid page, scrolling to it.
-
-    AG Grid only renders rows near the viewport and redraws after a scroll
-    event, so a row below the fold is absent until the grid has been scrolled
-    and given a frame (2026-12-02: Kiara Williams' row was never found).
-    """
     last = employee.split(",")[0].strip().lower()
     return page.evaluate(
-        """async (last) => {
-          const find = () => {
-            for (const row of document.querySelectorAll(
-              '.ag-pinned-left-cols-container [role="row"]'
-            )) {
-              const txt = (row.innerText || '').replace(/\\s+/g, ' ').toLowerCase();
-              if (txt.includes(last)) return row.getAttribute('row-index');
-            }
-            return null;
-          };
-          let hit = find();
-          if (hit !== null) return hit;
-          const vp = document.querySelector('.ag-body-viewport')
-            || document.querySelector('.ag-body-vertical-scroll-viewport');
-          if (!vp) return null;
-          vp.scrollTop = 0;
-          for (let i = 0; i < 40; i++) {
-            await new Promise((r) => setTimeout(r, 80));
-            hit = find();
-            if (hit !== null) return hit;
-            if (vp.scrollTop + vp.clientHeight >= vp.scrollHeight - 1) break;
-            vp.scrollTop += Math.max(vp.clientHeight * 0.7, 100);
+        """(last) => {
+          for (const row of document.querySelectorAll(
+            '.ag-pinned-left-cols-container [role="row"]'
+          )) {
+            const txt = (row.innerText || '').replace(/\\s+/g, ' ').toLowerCase();
+            if (txt.includes(last)) return row.getAttribute('row-index');
           }
           return null;
         }""",
@@ -2938,7 +2916,9 @@ def _fill_money_lines(page, packet: list[PayrollPacketRow]) -> int:
         )
         if amt > 0 or (row.regular_hours or 0) + (row.ot_hours or 0) > 0
     }
-    for page_i in range(2):
+    # Same page cap as the hours read: rate-2 lines add rows, so 18 people can
+    # span 3 pages of 10 (2026-12-02: Kiara Williams alone on page 3).
+    for page_i in range(6):
         ids = _fill_col_ids(page)
         print(f"[adp_payroll_draft] fill_col_ids {ids}", flush=True)
         bonus_id = ids.get("bonus") or "BONA"
@@ -2988,7 +2968,7 @@ def _fill_money_lines(page, packet: list[PayrollPacketRow]) -> int:
             break
         break
     prev = page.locator("[data-test-id='pagination-chevron-left']").first
-    for _ in range(4):
+    for _ in range(6):
         try:
             if prev.is_visible() and prev.is_enabled():
                 prev.click()

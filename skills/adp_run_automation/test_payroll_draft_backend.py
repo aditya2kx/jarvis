@@ -369,11 +369,20 @@ class TestFillMoneyLines(unittest.TestCase):
 
     B = "skills.adp_run_automation.payroll_draft_backend"
 
-    def _fill(self, packet, shown, on_page=lambda emp: "0", cell_rendered=True):
+    def _fill(self, packet, shown, on_page=lambda emp: "0", cell_rendered=True, grid_pages=1):
         from unittest.mock import MagicMock
 
         page = MagicMock()
-        page.locator.return_value.first.is_visible.return_value = False
+        self.grid_page = 0
+
+        def next_visible():
+            return self.grid_page < grid_pages - 1
+
+        def click(*_a, **_k):
+            self.grid_page += 1
+
+        page.locator.return_value.first.is_visible.side_effect = next_visible
+        page.locator.return_value.first.click.side_effect = click
         page.locator.return_value.count.return_value = 1 if cell_rendered else 0
         typed: list[tuple[str, str, float]] = []
 
@@ -418,6 +427,14 @@ class TestFillMoneyLines(unittest.TestCase):
         self.assertEqual(typed, [])
         self.assertIn("money_fill_missed", log)
         self.assertIn("Williams, Kiara:tip", log)
+
+    def test_employee_on_third_grid_page_is_filled(self):
+        typed, log = self._fill(
+            [self._row(employee="Williams, Kiara", tips_dollars=29.72)], shown={},
+            on_page=lambda emp: "0" if self.grid_page == 2 else None, grid_pages=3,
+        )
+        self.assertIn(("Williams, Kiara", "TIP", 29.72), typed)
+        self.assertNotIn("money_fill_missed", log)
 
     def test_unrendered_zero_cell_is_reported_not_passed(self):
         typed, log = self._fill([self._row(employee="Huynh, Hillary", tips_dollars=0.0)],

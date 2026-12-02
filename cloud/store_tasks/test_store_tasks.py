@@ -1472,3 +1472,20 @@ def test_count_items_fill_blank_units_from_section_defaults(env):
     )))
     got = {i["id"]: i["unit"] for i in env.client.get("/v1/count-items", headers=env.boss_h).get_json()["items"]}
     assert got == {"b1": "tubs + %", "b2": "tubs", "w1": "boxes + stacks"}
+
+
+def test_manager_updates_one_off_from_task_sheet(env):
+    """Edit on the open task: photo required / title; crew cannot change someone else's one-off."""
+    c = env.client
+    added = env.tasks.add_one_off(
+        "palmetto",
+        {"title": "Wipe door", "date": "2026-11-19", "shift": "closing"},
+        env.boss["id"],
+    )
+    tid = added["id"]
+    assert c.patch(f"/v1/tasks/{tid}", json={"needs_photo": True, "title": "Wipe the door"}, headers=env.crew_h).status_code == 403
+    got = c.patch(f"/v1/tasks/{tid}", json={"needs_photo": True, "title": "Wipe the door"}, headers=env.boss_h).get_json()
+    assert got["needs_photo"] is True and got["title"] == "Wipe the door"
+    # Recurring day task cannot be patched as a one-off.
+    c.get("/v1/days/2026-11-19", headers=env.boss_h)
+    assert c.patch("/v1/tasks/palmetto_2026-11-19_t1", json={"needs_photo": True}, headers=env.boss_h).status_code == 400

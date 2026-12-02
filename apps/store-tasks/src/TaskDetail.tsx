@@ -23,8 +23,8 @@ interface Props {
   onOpen: (id: string) => void;
   /** Start a new task from this one. `once` is false when the original repeats and can be copied as such. */
   onDuplicate: (draft: TaskDraft, once: boolean) => void;
-  /** A manager changes when a repeating task comes back, its shift or its place in the list. */
-  onEditDefinition: (definition: Template) => void;
+  /** A manager opens the shared edit form (repeating definition or one-day draft). */
+  onEdit: (draft: TaskDraft, once: boolean) => void;
   /** The task was deleted: close it and reload the list. */
   onRemoved: () => void;
 }
@@ -32,7 +32,7 @@ interface Props {
 const offlineOr = (e: unknown, what: string) => (isOffline(e) ? `No connection. ${what} — try again when Wi-Fi is back.` : (e as Error).message);
 
 /** Everything about one task: how to do it, who is doing it, photos and notes. */
-export function TaskDetail({ task, subtasks, shift, names, session, readOnly, onToggle, onAssign, onAssignMe, onChanged, onOpen, onDuplicate, onEditDefinition, onRemoved }: Props) {
+export function TaskDetail({ task, subtasks, shift, names, session, readOnly, onToggle, onAssign, onAssignMe, onChanged, onOpen, onDuplicate, onEdit, onRemoved }: Props) {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
@@ -112,11 +112,6 @@ export function TaskDetail({ task, subtasks, shift, names, session, readOnly, on
             <span className="fade flex items-center gap-1.5">
               {definition ? <Repeat2 className="size-3.5" /> : <CalendarDays className="size-3.5" />}
               {definition ? repeatLabel(definition) : "This day only"}
-              {definition && isManager && !readOnly && (
-                <button onClick={() => onEditDefinition(definition)} className="rounded font-medium text-primary underline-offset-2 hover:underline">
-                  Change
-                </button>
-              )}
             </span>
           )}
         </div>
@@ -282,6 +277,31 @@ export function TaskDetail({ task, subtasks, shift, names, session, readOnly, on
 
       {!readOnly && (
         <div className="flex flex-wrap gap-2 border-t border-border pt-5">
+          {isManager && task.source !== "clickup" && detail && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                if (definition) {
+                  onEdit(definition, false);
+                  return;
+                }
+                onEdit(
+                  {
+                    one_off_id: task.id,
+                    title: task.title,
+                    instructions: task.instructions,
+                    shift: task.shift,
+                    needs_photo: task.needs_photo,
+                    assignee_id: task.assignee_id,
+                  },
+                  true,
+                );
+              }}
+            >
+              <Pencil className="size-4" />
+              Edit task
+            </Button>
+          )}
           <Button variant="outline" disabled={!detail} onClick={duplicate}>
             <Copy className="size-4" />
             Duplicate

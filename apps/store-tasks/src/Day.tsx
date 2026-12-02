@@ -303,7 +303,13 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
       onChanged={replaceTask}
       onOpen={setOpen}
       onDuplicate={(initial, once) => setForm({ title: "Duplicate task", initial, once })}
-      onEditDefinition={(definition) => setForm({ title: "Edit repeating task", initial: definition, once: false })}
+      onEdit={(draft, once) =>
+        setForm({
+          title: draft.one_off_id ? "Edit task" : "Edit repeating task",
+          initial: draft,
+          once,
+        })
+      }
       onRemoved={() => {
         setOpen(null);
         refresh();
@@ -609,11 +615,11 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
             setOpen(saved.taskId);
           }}
           onDeleted={
-            form.initial.id
+            form.initial.id || form.initial.one_off_id
               ? async () => {
                   setForm(null);
                   setOpen(null);
-                  setToast("Deleted from today on");
+                  setToast(form.initial.one_off_id ? "Deleted" : "Deleted from today on");
                   await refresh();
                 }
               : undefined

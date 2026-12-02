@@ -369,11 +369,12 @@ class TestFillMoneyLines(unittest.TestCase):
 
     B = "skills.adp_run_automation.payroll_draft_backend"
 
-    def _fill(self, packet, shown, on_page=lambda emp: "0"):
+    def _fill(self, packet, shown, on_page=lambda emp: "0", cell_rendered=True):
         from unittest.mock import MagicMock
 
         page = MagicMock()
         page.locator.return_value.first.is_visible.return_value = False
+        page.locator.return_value.count.return_value = 1 if cell_rendered else 0
         typed: list[tuple[str, str, float]] = []
 
         def fill(page_, *, employee, col_id, amount, row_index=None):
@@ -415,7 +416,22 @@ class TestFillMoneyLines(unittest.TestCase):
         typed, log = self._fill([self._row(employee="Williams, Kiara", tips_dollars=31.07)],
                                 shown={}, on_page=lambda emp: None)
         self.assertEqual(typed, [])
-        self.assertIn("money_fill_missed Williams, Kiara:tip", log)
+        self.assertIn("money_fill_missed", log)
+        self.assertIn("Williams, Kiara:tip", log)
+
+    def test_unrendered_zero_cell_is_reported_not_passed(self):
+        typed, log = self._fill([self._row(employee="Huynh, Hillary", tips_dollars=0.0)],
+                                shown={}, cell_rendered=False)
+        self.assertEqual(typed, [])
+        self.assertNotIn("cleared_carried", log)
+        self.assertIn("Huynh, Hillary:bonus", log)
+
+    def test_people_without_hours_are_not_checked(self):
+        _typed, log = self._fill(
+            [self._row(employee="Garcia, Jacob", regular_hours=0.0, tips_dollars=0.0)],
+            shown={}, on_page=lambda emp: None,
+        )
+        self.assertNotIn("money_fill_missed", log)
 
 
 class TestPreviewClick(unittest.TestCase):

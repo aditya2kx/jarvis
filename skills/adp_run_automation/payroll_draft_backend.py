@@ -2699,14 +2699,36 @@ def _grid_headers(page) -> list[str]:
 
 
 def _row_index_for_employee(page, employee: str) -> str | None:
+    """Row index of the employee's first line on this grid page, scrolling to it.
+
+    AG Grid only renders rows near the viewport and redraws after a scroll
+    event, so a row below the fold is absent until the grid has been scrolled
+    and given a frame (2026-12-02: Kiara Williams' row was never found).
+    """
     last = employee.split(",")[0].strip().lower()
     return page.evaluate(
-        """(last) => {
-          for (const row of document.querySelectorAll(
-            '.ag-pinned-left-cols-container [role="row"]'
-          )) {
-            const txt = (row.innerText || '').replace(/\\s+/g, ' ').toLowerCase();
-            if (txt.includes(last)) return row.getAttribute('row-index');
+        """async (last) => {
+          const find = () => {
+            for (const row of document.querySelectorAll(
+              '.ag-pinned-left-cols-container [role="row"]'
+            )) {
+              const txt = (row.innerText || '').replace(/\\s+/g, ' ').toLowerCase();
+              if (txt.includes(last)) return row.getAttribute('row-index');
+            }
+            return null;
+          };
+          let hit = find();
+          if (hit !== null) return hit;
+          const vp = document.querySelector('.ag-body-viewport')
+            || document.querySelector('.ag-body-vertical-scroll-viewport');
+          if (!vp) return null;
+          vp.scrollTop = 0;
+          for (let i = 0; i < 40; i++) {
+            await new Promise((r) => setTimeout(r, 80));
+            hit = find();
+            if (hit !== null) return hit;
+            if (vp.scrollTop + vp.clientHeight >= vp.scrollHeight - 1) break;
+            vp.scrollTop += Math.max(vp.clientHeight * 0.7, 100);
           }
           return null;
         }""",
@@ -2732,9 +2754,14 @@ def _read_grid_cell(page, *, row_index: str, col_id: str) -> str:
 
 
 def _ensure_ag_col_visible(page, col_id: str) -> bool:
-    """Scroll the Enter-payroll AG Grid until col_id is in the DOM. Never Customize/Save."""
+    """Scroll the Enter-payroll AG Grid until col_id is in the DOM. Never Customize/Save.
+
+    Each step waits a frame: the grid renders newly scrolled-in columns
+    asynchronously, so a synchronous loop never sees them (2026-12-02: BONA /
+    ADVNTA reported not-in-grid and two carried bonuses were not cleared).
+    """
     info = page.evaluate(
-        """(colId) => {
+        """async (colId) => {
           const headerIds = () => [...document.querySelectorAll('.ag-header-cell')]
             .map(h => h.getAttribute('col-id') || '');
           const hit = () => document.querySelector('[col-id="' + colId + '"]');
@@ -2747,6 +2774,7 @@ def _ensure_ag_col_visible(page, col_id: str) -> bool:
             || root.__agGridInstance && root.__agGridInstance.api);
           if (api && typeof api.ensureColumnVisible === 'function') {
             try { api.ensureColumnVisible(colId); } catch (e) {}
+            await new Promise((r) => setTimeout(r, 60));
             if (hit()) {
               hit().scrollIntoView({ inline: 'center', block: 'nearest' });
               return { ok: true, how: 'ensureColumnVisible', ids: headerIds() };
@@ -2758,6 +2786,7 @@ def _ensure_ag_col_visible(page, col_id: str) -> bool:
           vp.scrollLeft = 0;
           for (let i = 0; i < 80; i++) {
             vp.scrollLeft += 140;
+            await new Promise((r) => setTimeout(r, 60));
             if (hit()) {
               hit().scrollIntoView({ inline: 'center', block: 'nearest' });
               return { ok: true, how: 'scroll-' + i, ids: headerIds() };
@@ -2856,8 +2885,12 @@ def _shown_amount(shown: str) -> float:
         return 0.0
 
 
-def _clear_carried_amount(page, *, employee: str, col_id: str) -> bool:
-    """Zero a cell the console has nothing for. True when a value was cleared.
+def _clear_carried_amount(page, *, employee: str, col_id: str) -> bool | None:
+    """Zero a cell the console has nothing for.
+
+    True when a value was cleared, False when the cell already reads $0, None
+    when the cell could not be read on this grid page (row on another page, or
+    the column never rendered), so the caller can report it unchecked.
 
     ADP starts a payroll from the previous run's earnings, so last period's
     bonus stays in the grid unless something clears it (2026-11-30: $115 /
@@ -2865,9 +2898,12 @@ def _clear_carried_amount(page, *, employee: str, col_id: str) -> bool:
     """
     idx = _row_index_for_employee(page, employee)
     if idx is None:
-        return False
-    # AG Grid only renders visible columns; an unrendered cell reads blank.
+        return None
+    # An unrendered cell reads blank, which must not pass for $0.
     _ensure_ag_col_visible(page, col_id)
+    cell = f'.ag-center-cols-container [role="row"][row-index="{idx}"] [col-id="{col_id}"]'
+    if page.locator(cell).count() == 0:
+        return None
     shown = _read_grid_cell(page, row_index=idx, col_id=col_id)
     if abs(_shown_amount(shown)) < 0.005:
         return False
@@ -2875,15 +2911,19 @@ def _clear_carried_amount(page, *, employee: str, col_id: str) -> bool:
         f"[adp_payroll_draft] BREADCRUMB cleared_carried {employee!r} {col_id} was={shown!r}",
         flush=True,
     )
-    return _fill_grid_amount(page, employee=employee, col_id=col_id, amount=0.0, row_index=idx)
+    if _fill_grid_amount(page, employee=employee, col_id=col_id, amount=0.0, row_index=idx):
+        return True
+    return None
 
 
 def _fill_money_lines(page, packet: list[PayrollPacketRow]) -> int:
     """Type tips / Bonus / Misc Reimb on the Enter payroll grid. Never hours.
 
     Amounts the console has as zero are cleared when ADP shows one. Anyone
-    whose amount could not be typed on any grid page is breadcrumbed
-    (``money_fill_missed``); Preview gross then differs and /payroll says so.
+    whose amount could not be typed, or whose $0 cell could not be checked, on
+    any grid page is breadcrumbed (``money_fill_missed``); Preview gross then
+    differs and /payroll says so. Only people with hours are checked for
+    carried amounts: anyone without hours has no row in the grid.
     """
     page.keyboard.press("Escape")
     page.wait_for_timeout(300)
@@ -2896,7 +2936,7 @@ def _fill_money_lines(page, packet: list[PayrollPacketRow]) -> int:
             ("bonus", row.bonus_dollars),
             ("misc", row.misc_reimbursement_dollars),
         )
-        if amt > 0
+        if amt > 0 or (row.regular_hours or 0) + (row.ot_hours or 0) > 0
     }
     for page_i in range(2):
         ids = _fill_col_ids(page)
@@ -2917,11 +2957,15 @@ def _fill_money_lines(page, packet: list[PayrollPacketRow]) -> int:
                     continue
                 try:
                     abort_if_forbidden_label(kind)
-                    if amt <= 0:
-                        if _clear_carried_amount(page, employee=row.employee, col_id=col_id):
-                            filled += 1
-                        continue
                     if (row.employee, kind) not in pending:
+                        continue
+                    if amt <= 0:
+                        cleared = _clear_carried_amount(
+                            page, employee=row.employee, col_id=col_id
+                        )
+                        if cleared is not None:
+                            pending.discard((row.employee, kind))
+                            filled += int(cleared)
                         continue
                     if _fill_grid_amount(
                         page, employee=row.employee, col_id=col_id, amount=amt

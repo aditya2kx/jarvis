@@ -3227,6 +3227,13 @@ gcloud logging read 'resource.labels.service_name="store-tasks-api" AND textPayl
 - **Closing counts missing from inventory:** the nightly reads them when the store profile has
   `"closing_source": "store_tasks"` and the job has `STORE_TASKS_API_URL` and
   `STORE_TASKS_INTERNAL_TOKEN`; otherwise it still reads the ClickUp form.
+- **Closing count fields (units / examples):** Manage → Counts. Each field can show a unit
+  (e.g. `tubs + %`) and example (`38+20%`); the form also shows yesterday’s value beside today.
+  Houston with blank units copies Austin’s once on bootstrap. The count is a normal row on the
+  closing list (not pinned); send requires a person (shop must pick who).
+- **Assign before done:** Start / Mark done needs a person first (store days and leadership).
+  A shop tick without an assignee opens Who; completed_by is never `shop`. Managers delete
+  recurring tasks under Manage → Tasks (from today on; history kept).
 - **Rotating the internal token:** add a secret version, redeploy (the workflow re-reads it and
   updates the scheduler job header).
 

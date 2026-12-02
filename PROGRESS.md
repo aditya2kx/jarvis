@@ -1,6 +1,7 @@
 ## 2026-12-02 — Store Tasks: assign-before-done, manager CRUD, count quantities (Issue #581)
 
 Managers delete recurring tasks and edit closing-count fields (unit presets) in Manage. Start/Done requires a person (shop never credits Shop); task sheets show Who → photo → done. Closing count is a normal closing-list row: staff type quantities only (units shown), with yesterday’s count beside each field; blank units get section defaults; Houston seeds from Austin once.
+
 ## 2026-12-01 — /payroll says whether it is safe to run payroll (Issue #579)
 
 `/payroll` (Austin and Houston) opens with **Ready to run payroll?**: open punches for the period, whether the last ADP Preview's hours and gross match the page (with when it was read), and whether the last ADP run reached Preview — **Safe to run payroll** only when all three pass. Found building it: Austin's Dec 1 re-run keyed 390.19h but ADP's Preview hung, nothing saved, and the failed run was never retried (re-runs only picked up ok drafts) while the page kept showing the old reading as current. A run that stops before Preview now retries, resume only, up to 3 times per set of totals (migration 101 `attempt_*` / `fail_count` / `preview_at_utc`); an hourly `bhaga-payroll-reconcile-<store>` catches console-side changes and skips only while another run for the same store is in flight. The same check showed Nov 16–29 gross already $249 apart with matching hours (ADP +$115 Johnson, +$115 Huynh, +$50 Ortiz, Williams' $31.07 tips missing).

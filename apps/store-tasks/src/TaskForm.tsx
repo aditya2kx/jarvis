@@ -3,8 +3,13 @@ import { api, isOffline, type Bootstrap, type Repeat, type Session, type Templat
 import { EVERY_DAY, RepeatFields, repeatLabel } from "./Repeat";
 import { Button, cx, Field, Input, inputClass, Notice, Sheet } from "./ui";
 
-/** What the form starts from: nothing, a task being copied, or a repeating task being edited. */
-export type TaskDraft = Partial<Template> & { copy_from?: string; assignee_id?: string | null };
+/** What the form starts from: nothing, a task being copied, a repeating task, or a one-day task being edited. */
+export type TaskDraft = Partial<Template> & {
+  copy_from?: string;
+  assignee_id?: string | null;
+  /** Editing a one-day task from the open sheet (not a template id). */
+  one_off_id?: string;
+};
 
 export interface SavedTask {
   /** The task on the day being looked at, when the saved task is on that day's list. */
@@ -24,7 +29,7 @@ interface Props {
   once: boolean;
   onClose: () => void;
   onSaved: (saved: SavedTask) => void;
-  /** After a manager deletes a repeating definition. */
+  /** After a manager deletes a repeating definition or a one-day task from the form. */
   onDeleted?: () => void;
 }
 
@@ -42,9 +47,11 @@ const repeatOf = (t: TaskDraft): Repeat => ({
  */
 export function TaskForm({ boot, session, date, title, initial, once, onClose, onSaved, onDeleted }: Props) {
   const isManager = session.staff.role === "manager";
-  const editing = Boolean(initial.id);
+  const editingTemplate = Boolean(initial.id && !initial.one_off_id);
+  const editingOneOff = Boolean(initial.one_off_id);
+  const editing = editingTemplate || editingOneOff;
   const [t, setT] = useState<TaskDraft>(initial);
-  const [repeat, setRepeat] = useState<Repeat | null>(editing || (isManager && !once) ? repeatOf(initial) : null);
+  const [repeat, setRepeat] = useState<Repeat | null>(editingTemplate || (isManager && !once) ? repeatOf(initial) : null);
   const [templates, setTemplates] = useState<Template[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -69,8 +76,33 @@ export function TaskForm({ boot, session, date, title, initial, once, onClose, o
       const label = boot.store.shifts.find((s) => s.id === shift)?.label ?? "";
       if (repeat) {
         const order = t.order ?? (templates.filter((x) => x.shift === shift && !x.parent_id).at(-1)?.order ?? 0) + 1;
-        const { template } = await api.saveTemplate(session.token, { ...t, ...repeat, shift, order, title: t.title?.trim(), instructions: t.instructions?.trim() });
-        onSaved({ taskId: `${boot.store.id}_${date}_${template.id}`, shift, message: `${editing ? "Saved" : `Added to ${label}`} · ${repeatLabel(template, boot.today).toLowerCase()}` });
+        const body = {
+          ...t,
+          ...repeat,
+          shift,
+          order,
+          title: t.title?.trim(),
+          instructions: t.instructions?.trim(),
+          id: editingTemplate ? t.id : undefined,
+        };
+        const { template } = await api.saveTemplate(session.token, body);
+        if (t.one_off_id) {
+          await api.removeTask(session.token, t.one_off_id);
+        }
+        onSaved({
+          taskId: `${boot.store.id}_${date}_${template.id}`,
+          shift,
+          message: `${editing ? "Saved" : `Added to ${label}`} · ${repeatLabel(template, boot.today).toLowerCase()}`,
+        });
+      } else if (t.one_off_id) {
+        const task = await api.updateTask(session.token, t.one_off_id, {
+          title: (t.title ?? "").trim(),
+          instructions: t.instructions?.trim(),
+          needs_photo: Boolean(t.needs_photo),
+          shift,
+          assignee_id: t.assignee_id || null,
+        });
+        onSaved({ taskId: task.id, shift: task.shift, message: "Saved" });
       } else {
         const task = await api.addTask(session.token, {
           title: (t.title ?? "").trim(),
@@ -133,7 +165,7 @@ export function TaskForm({ boot, session, date, title, initial, once, onClose, o
         </div>
 
         {isManager ? (
-          <RepeatFields value={repeat} onChange={setRepeat} date={date} allowOnce={!editing} />
+          <RepeatFields value={repeat} onChange={setRepeat} date={date} allowOnce={!editingTemplate} />
         ) : (
           <p className="text-sm text-muted-foreground">This adds the task to this day's list. A manager can make a task repeat.</p>
         )}
@@ -144,7 +176,7 @@ export function TaskForm({ boot, session, date, title, initial, once, onClose, o
               <input type="checkbox" checked={Boolean(t.needs_photo)} onChange={(e) => set({ needs_photo: e.target.checked })} className="size-5 accent-primary" />
               Needs a photo before it can be marked done
             </label>
-            {editing && (
+            {editingTemplate && (
               <>
                 <label className="flex min-h-11 items-center gap-3">
                   <input type="checkbox" checked={t.active !== false} onChange={(e) => set({ active: e.target.checked })} className="size-5 accent-primary" />
@@ -157,12 +189,13 @@ export function TaskForm({ boot, session, date, title, initial, once, onClose, o
             )}
           </div>
         )}
-        {repeat && editing && <Notice>The change shows from today on tasks not done yet. Earlier versions are kept.</Notice>}
+        {repeat && editingTemplate && <Notice>The change shows from today on tasks not done yet. Earlier versions are kept.</Notice>}
+        {repeat && editingOneOff && <Notice>Saving makes this a repeating task from today on. This one-day copy is removed.</Notice>}
         {error && <Notice tone="error">{error}</Notice>}
         <Button type="submit" disabled={!t.title?.trim() || busy} className="w-full">
           {busy ? "Saving…" : editing ? "Save" : "Add task"}
         </Button>
-        {isManager && editing && repeat && onDeleted && (
+        {isManager && editingTemplate && repeat && onDeleted && (
           <Button
             type="button"
             variant="danger"
@@ -182,6 +215,28 @@ export function TaskForm({ boot, session, date, title, initial, once, onClose, o
             }}
           >
             Delete from today on
+          </Button>
+        )}
+        {editingOneOff && onDeleted && (
+          <Button
+            type="button"
+            variant="danger"
+            disabled={busy}
+            className="w-full"
+            onClick={async () => {
+              if (!window.confirm("Delete this task?")) return;
+              setBusy(true);
+              setError("");
+              try {
+                await api.removeTask(session.token, initial.one_off_id!);
+                onDeleted();
+              } catch (err) {
+                setError(isOffline(err) ? "No connection. Try again when Wi-Fi is back." : (err as Error).message);
+                setBusy(false);
+              }
+            }}
+          >
+            Delete task
           </Button>
         )}
       </form>

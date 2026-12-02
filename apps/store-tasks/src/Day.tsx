@@ -1,4 +1,4 @@
-import { CalendarClock, Camera, Check, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, ClipboardList, CloudOff, FileText, Images, KeyRound, ListChecks, Lock, MessageSquare,  Settings, Users, X } from "lucide-react";
+import { CalendarClock, Camera, Check, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, ClipboardList, CloudOff, FileText, Images, KeyRound, ListChecks, Lock, MessageSquare, Plus, Settings, Users, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, isOffline, SHOP, type Bootstrap, type Day, type Session, type Task } from "./api";
 import { CountForm } from "./Count";
@@ -235,6 +235,9 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
   // Before cutover ClickUp owns the day: ticks here are a try-out the sync undoes, so past days stay as ClickUp left them.
   const clickupDay = !day.generated;
   const readOnly = clickupDay && date < day.today;
+  /** Named people (not the bare shop identity) can add on Store Tasks–owned days. */
+  const canAdd = !shop && !clickupDay && !readOnly;
+  const openAdd = () => activeShift && setForm({ title: "Add a task", initial: blankDraft(activeShift), once: true });
   const childrenOf = (id: string) => tasks.filter((t) => t.parent_id === id);
   const words = searchWords(query);
   const found = (t: Task) => matchesWords(words, t.title);
@@ -303,7 +306,13 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
       onChanged={replaceTask}
       onOpen={setOpen}
       onDuplicate={(initial, once) => setForm({ title: "Duplicate task", initial, once })}
-      onEditDefinition={(definition) => setForm({ title: "Edit repeating task", initial: definition, once: false })}
+      onEdit={(draft, once) =>
+        setForm({
+          title: draft.one_off_id ? "Edit task" : "Edit repeating task",
+          initial: draft,
+          once,
+        })
+      }
       onRemoved={() => {
         setOpen(null);
         refresh();
@@ -357,6 +366,16 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
               </span>
             )}
             <FeedbackButton session={session} />
+            {canAdd && (
+              <button
+                aria-label="Add a task"
+                onClick={openAdd}
+                className="flex min-h-10 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-[15px] font-medium text-primary transition hover:bg-accent active:scale-95"
+              >
+                <Plus className="size-4" />
+                <span className="hidden sm:inline">Add</span>
+              </button>
+            )}
             {isManager && (
               <button aria-label="Manage" onClick={onManage} className="rounded-full p-2 text-muted-foreground hover:bg-muted sm:p-2.5">
                 <Settings className="size-5" />
@@ -536,21 +555,27 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
               </li>
             )}
             {top.filter(shows).length === 0 && !showCount && (
-              <li className="px-4 py-12 text-center text-muted-foreground">
-                {tasks.length === 0
-                  ? "Nothing on this list yet."
-                  : words.length
-                    ? `No ${shiftInfo?.label ?? ""} task matches “${query.trim()}”.`
-                  : filter === "mine"
-                    ? "Nothing here is yours yet. Tap the person icon on a task to take it."
-                    : hideDone && left === 0
-                      ? "All done for this shift."
-                      : "Nothing to show."}
+              <li className="space-y-3 px-4 py-12 text-center text-muted-foreground">
+                <p>
+                  {tasks.length === 0
+                    ? "Nothing on this list yet."
+                    : words.length
+                      ? `No ${shiftInfo?.label ?? ""} task matches “${query.trim()}”.`
+                    : filter === "mine"
+                      ? "Nothing here is yours yet. Tap the person icon on a task to take it."
+                      : hideDone && left === 0
+                        ? "All done for this shift."
+                        : "Nothing to show."}
+                </p>
+                {canAdd && tasks.length === 0 && (
+                  <Button variant="outline" onClick={openAdd} className="mx-auto">
+                    <Plus className="size-4" />
+                    Add a task
+                  </Button>
+                )}
               </li>
             )}
-            {!clickupDay && !shop && (
-              <AddRow onClick={() => activeShift && setForm({ title: "Add a task", initial: blankDraft(activeShift), once: true })} />
-            )}
+            {canAdd && <AddRow onClick={openAdd} />}
           </ul>
           {elsewhere.length > 0 && (
             <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
@@ -609,11 +634,11 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
             setOpen(saved.taskId);
           }}
           onDeleted={
-            form.initial.id
+            form.initial.id || form.initial.one_off_id
               ? async () => {
                   setForm(null);
                   setOpen(null);
-                  setToast("Deleted from today on");
+                  setToast(form.initial.one_off_id ? "Deleted" : "Deleted from today on");
                   await refresh();
                 }
               : undefined

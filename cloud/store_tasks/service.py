@@ -935,6 +935,38 @@ class Tasks:
             raise auth.AuthError("only the person who added it or a manager can delete it", 403)
         self.docs.delete(st.TASKS, task_id)
 
+    def update_one_off(self, store_id: str, task_id: str, data: dict, staff: dict) -> dict:
+        """Patch a one-day task (title, how-to, photo needed, shift, who) from the open task sheet."""
+        t = self._task(task_id, store_id)
+        if t.get("source") == "clickup":
+            raise Invalid("this task is in ClickUp — change it there")
+        if t.get("template_id"):
+            raise Invalid("this task comes back every day — edit it as a repeating task")
+        if staff["role"] != auth.MANAGER and t.get("created_by") != staff["sid"]:
+            raise auth.AuthError("only the person who added it or a manager can change it", 403)
+        cfg = self.store(store_id)
+        patch: dict = {"updated_at": self.now().isoformat()}
+        if "title" in data:
+            title = (data.get("title") or "").strip()
+            if not title:
+                raise Invalid("title is required")
+            patch["title"] = title
+        if "instructions" in data:
+            patch["instructions"] = (data.get("instructions") or "").strip()
+        if "needs_photo" in data:
+            patch["needs_photo"] = bool(data.get("needs_photo"))
+        if data.get("shift"):
+            shift = cfg.shift(data["shift"])
+            patch["shift"] = shift.id
+            patch["due_at"] = model.due_at(cfg, shift.id, datetime.date.fromisoformat(t["date"]))
+        if "assignee_id" in data:
+            aid = data.get("assignee_id") or None
+            if aid:
+                self._assignee(store_id, aid)
+            patch["assignee_id"] = aid
+        self.docs.set(st.TASKS, task_id, patch, merge=True)
+        return self._task(task_id, store_id)
+
     # ── closing count ───────────────────────────────────────────────────────
 
     def _count_person(self, store_id: str, staff: dict, data: dict) -> str:

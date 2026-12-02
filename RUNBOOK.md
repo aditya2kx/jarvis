@@ -3271,7 +3271,10 @@ gcloud logging read 'resource.labels.service_name="store-tasks-api" AND textPayl
   closing list (not pinned); send requires a person (shop must pick who).
 - **Assign before done:** Start / Mark done needs a person first (store days and leadership).
   A shop tick without an assignee opens Who; completed_by is never `shop`. Managers delete
-  recurring tasks under Manage → Tasks (from today on; history kept).
+  recurring tasks under Manage → Tasks (from today on; history kept), or **Edit task** on the
+  open sheet (photo required / recurring / delete). Named people add a task from the day list
+  (**Add** in the header or **Add a task** at the bottom); the bare shop identity cannot.
+  `PATCH /v1/tasks/<id>` updates a one-day task (manager or creator).
 - **Rotating the internal token:** add a secret version, redeploy (the workflow re-reads it and
   updates the scheduler job header).
 

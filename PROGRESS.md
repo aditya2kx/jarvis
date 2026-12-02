@@ -1,3 +1,7 @@
+## 2026-12-02 — Store Tasks: Edit task from the open sheet (Issue #584)
+
+Managers open a task and use **Edit task** for photo required, recurring, delete (same form as Manage). One-day tasks patch via `PATCH /v1/tasks/<id>`; promoting to repeating saves a template and removes the one-off. Named people add from the day list (header **Add** + bottom row); shop identity cannot. Crew edit unchanged; ClickUp days stay read-only.
+
 ## 2026-12-02 — Store Tasks: assign-before-done, manager CRUD, count quantities (Issue #581)
 
 Managers delete recurring tasks and edit closing-count fields (unit presets) in Manage. Start/Done requires a person (shop never credits Shop); task sheets show Who → photo → done. Closing count is a normal closing-list row: staff type quantities only (units shown), with yesterday’s count beside each field; blank units get section defaults; Houston seeds from Austin once.

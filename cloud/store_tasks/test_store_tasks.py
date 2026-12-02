@@ -1472,3 +1472,62 @@ def test_count_items_fill_blank_units_from_section_defaults(env):
     )))
     got = {i["id"]: i["unit"] for i in env.client.get("/v1/count-items", headers=env.boss_h).get_json()["items"]}
     assert got == {"b1": "tubs + %", "b2": "tubs", "w1": "boxes + stacks"}
+
+
+def test_manager_updates_one_off_from_task_sheet(env):
+    """Edit on the open task: photo / title / shift+due / assignee / instructions; guards for crew, recurring, ClickUp."""
+    c = env.client
+    added = env.tasks.add_one_off(
+        "palmetto",
+        {"title": "Wipe door", "date": "2026-11-19", "shift": "closing"},
+        env.boss["id"],
+    )
+    tid = added["id"]
+    assert c.patch(f"/v1/tasks/{tid}", json={"needs_photo": True, "title": "Wipe the door"}, headers=env.crew_h).status_code == 403
+    got = c.patch(
+        f"/v1/tasks/{tid}",
+        json={
+            "needs_photo": True,
+            "title": "Wipe the door",
+            "instructions": "Use the blue cloth",
+            "shift": "opening",
+            "assignee_id": env.crew["id"],
+        },
+        headers=env.boss_h,
+    ).get_json()
+    assert got["needs_photo"] is True and got["title"] == "Wipe the door"
+    assert got["instructions"] == "Use the blue cloth" and got["assignee_id"] == env.crew["id"]
+    assert got["shift"] == "opening"
+    assert got["due_at"] == model.due_at(env.tasks.store("palmetto"), "opening", datetime.date(2026, 11, 19))
+    assert c.patch(f"/v1/tasks/{tid}", json={"assignee_id": "no-such-person"}, headers=env.boss_h).status_code == 404
+    # Recurring day task cannot be patched as a one-off.
+    c.get("/v1/days/2026-11-19", headers=env.boss_h)
+    assert c.patch("/v1/tasks/palmetto_2026-11-19_t1", json={"needs_photo": True}, headers=env.boss_h).status_code == 400
+    # ClickUp-sourced task → 400
+    env.tasks.docs.set(st.TASKS, tid, {"source": "clickup"}, merge=True)
+    assert c.patch(f"/v1/tasks/{tid}", json={"title": "Nope"}, headers=env.boss_h).status_code == 400
+
+
+def test_promote_one_off_to_repeating_removes_the_day_copy(env):
+    """TaskForm promote path: saveTemplate then DELETE one-off — template exists, one-off gone."""
+    c = env.client
+    one = env.tasks.add_one_off(
+        "palmetto",
+        {"title": "Restock lids", "date": "2026-11-19", "shift": "closing", "needs_photo": True},
+        env.boss["id"],
+    )
+    saved = c.post(
+        "/v1/templates",
+        json={
+            "title": "Restock lids",
+            "shift": "closing",
+            "needs_photo": True,
+            "weekdays": [0, 1, 2, 3, 4, 5, 6],
+            "every_weeks": 1,
+        },
+        headers=env.boss_h,
+    ).get_json()["template"]
+    assert saved["title"] == "Restock lids" and saved["needs_photo"] is True
+    assert c.delete(f"/v1/tasks/{one['id']}", headers=env.boss_h).status_code == 200
+    assert env.tasks.docs.get(st.TASKS, one["id"]) is None
+    assert env.tasks.docs.get(st.TEMPLATES, saved["id"]) is not None

@@ -17,6 +17,7 @@ consume its events. See cloud/store_tasks/README.md.
     POST /v1/feedback                a problem or idea, with what was on screen and the last steps
     POST /v1/projects/<id>/feedback  the same from a project; it goes to the store of whoever runs it
     POST /v1/projects/<id>/items/<item>/photo, DELETE …/photos/<path>, GET /v1/projects/<id>/photos/<path>
+    PATCH /v1/tasks/<id>             update one-day task (manager or creator)
     GET|POST /v1/templates (+ /order), /v1/staff, /v1/accounts, GET /v1/history, GET /v1/feedback   (manager)
     GET /v1/shop-codes, PUT /v1/shop-code and /v1/shop-codes/<store>  manager shop codes (plaintext; omit code to issue)
     /v1/projects[/<id> (+ /parse, /items, /items/<id>/notes, /members)]   private projects, by Google account (members)
@@ -233,6 +234,11 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
     def remove_task(task_id: str):
         tasks.remove_one_off(g.store, task_id, g.staff)
         return jsonify(ok=True)
+
+    @app.patch("/v1/tasks/<task_id>")
+    @staff_required
+    def update_task(task_id: str):
+        return jsonify(tasks.update_one_off(g.store, task_id, body(), g.staff))
 
     @app.post("/v1/assign")
     @staff_required

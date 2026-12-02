@@ -374,6 +374,11 @@ export const api = {
     call<Task>("POST", `/v1/tasks/${id}/complete`, { token, body: { at, note } }),
   reopen: (token: string, id: string) => call<Task>("POST", `/v1/tasks/${id}/reopen`, { token, body: {} }),
   removeTask: (token: string, id: string) => call<{ ok: true }>("DELETE", `/v1/tasks/${id}`, { token }),
+  updateTask: (
+    token: string,
+    id: string,
+    body: { title?: string; instructions?: string; needs_photo?: boolean; shift?: string; assignee_id?: string | null },
+  ) => call<Task>("PATCH", `/v1/tasks/${id}`, { token, body }),
   task: (token: string, id: string) => call<TaskDetail>("GET", `/v1/tasks/${id}`, { token }),
   assign: (token: string, task_ids: string[], assignee_id: string | null) =>
     call<{ tasks: Task[] }>("POST", "/v1/assign", { token, body: { task_ids, assignee_id } }),

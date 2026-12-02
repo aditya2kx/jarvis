@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, ApiError, device, isOffline, PRIORITIES, type Priority, type Project, type TrackerDraft, type TrackerItem } from "./api";
 import { GoogleSignIn } from "./App";
 import { FeedbackButton } from "./Feedback";
-import { AddRow, DetailPane, DoneBar, FilterBar, FilterSelect, matchesWords, Notes, SearchBox, searchWords, Section, TaskRow, WhoButton } from "./parts";
+import { AddRow, DetailPane, DoneBar, FilterBar, FilterSelect, matchesWords, Notes, SearchBox, searchWords, Section, TaskRow, TaskSteps, WhoButton } from "./parts";
 import { PersonPicker } from "./People";
 import { AddPhotos, PhotoGrid } from "./Photos";
 import { ProjectSwitch, usePlaces } from "./Projects";
@@ -104,6 +104,11 @@ export function ProjectScreen({ id, signInError }: { id: string; signInError: st
   };
 
   const setStatus = async (item: TrackerItem, status: TrackerItem["status"]) => {
+    if ((status === "done" || status === "in_progress") && !item.owners.length) {
+      setPicking(item);
+      setError("Pick who is doing it first — then start or mark done.");
+      return;
+    }
     track("action", `${status === "done" ? "tick" : status === "in_progress" ? "start" : "undo"} project task ${item.title}`);
     setError("");
     if (status === "done") navigator.vibrate?.(12);
@@ -469,14 +474,17 @@ function ProjectDetail({ project, item, names, onSave, onChanged, onToggle, onSt
           Added by {firstName(names.get(item.created_by)) || "someone"} on {when(item.created_at)}
         </p>
         {error && <Notice tone="error">{error}</Notice>}
+        <TaskSteps who={item.owners.length > 0} needsPhoto={false} hasPhoto={false} done={done} />
         <DoneBar
           done={done}
           readOnly={false}
+          blocked={!done && item.owners.length === 0}
           onToggle={onToggle}
           onStart={onStart}
           started={item.status === "in_progress" ? `In progress${item.started_by ? ` · ${firstName(names.get(item.started_by)) || "someone"}` : ""}${item.started_at ? ` since ${when(item.started_at)}` : ""}` : null}
           said={`Done${item.done_by ? ` by ${firstName(names.get(item.done_by)) || "someone"}` : ""}${item.done_at ? ` on ${when(item.done_at)}` : ""}`}
         />
+        {!done && item.owners.length === 0 && <Notice>Pick who is doing it first — then start or mark done.</Notice>}
       </div>
 
       <Section title="Who is doing it">

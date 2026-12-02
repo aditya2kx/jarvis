@@ -61,7 +61,16 @@ nightly inventory (BHAGA) ──GET /internal/stores/<s>/closing-counts──▶
   A ClickUp nickname is linked to its ADP name through the person's `adp_name`. Nothing is assigned
   automatically. The ADP schedule (copied hourly from BigQuery into `shared_shifts`, so the
   tablet never waits on the warehouse; BigQuery stays the source) only puts the people
-  scheduled today at the top of the picker.
+  scheduled today at the top of the picker. **Start / Mark done needs a person first** (store
+  days and leadership projects): the task sheet shows Who → photo (if needed) → done; a list
+  tick on an unassigned task opens the Who picker. The shop device never credits "Shop" —
+  it always counts for the assignee. Shop is never in the assignee list.
+- **Manage → Tasks / Counts.** A manager adds, edits, reorders and **deletes** repeating tasks
+  (delete stops them from today on; history stays). Manage → Counts edits closing-count fields
+  (name, section, unit, example); staff type quantities only (units shown beside the inputs);
+  blank units get section defaults; Houston with blank units copies Austin's once. The closing
+  count sits as a normal row on the closing list (not pinned), shows yesterday beside each
+  field, and requires who did it before send.
 - **One task.** Opening a task shows how to do it, example photos or short videos (up to 30 MB)
   of how it should look, photos from earlier days, today's photos (any task takes photos, from a phone camera or a
   computer's files), its steps and the team's notes. A manager edits the how-to and example

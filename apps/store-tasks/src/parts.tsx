@@ -136,6 +136,43 @@ export function Section({ title, action, children }: { title: string; action?: R
   );
 }
 
+/** Short staff checklist: who → photo (if needed) → done. The current step is highlighted. */
+export function TaskSteps({
+  who,
+  needsPhoto,
+  hasPhoto,
+  done,
+}: {
+  who: boolean;
+  needsPhoto: boolean;
+  hasPhoto: boolean;
+  done: boolean;
+}) {
+  const steps = [
+    { id: "who", label: "Who is doing it", ok: who },
+    ...(needsPhoto ? [{ id: "photo", label: "Add a photo", ok: hasPhoto }] : []),
+    { id: "done", label: "Mark done", ok: done },
+  ];
+  const next = steps.find((s) => !s.ok)?.id;
+  return (
+    <ol className="flex flex-wrap gap-2">
+      {steps.map((s, i) => (
+        <li
+          key={s.id}
+          className={cx(
+            "flex min-h-9 items-center gap-2 rounded-full border px-3 text-sm",
+            s.ok ? "border-success/40 bg-success/10 text-success" : s.id === next ? "border-primary bg-accent text-foreground" : "border-border text-muted-foreground",
+          )}
+        >
+          <span className="tabular-nums text-xs opacity-70">{i + 1}</span>
+          {s.label}
+          {s.ok && <Check className="size-3.5" strokeWidth={3} />}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 /** Done (by whom, when, and undo) or the big Mark done button. */
 /** Mark done, and Undo. With `onStart`, a task can also be in progress first; `started` says by whom, while it is. */
 export function DoneBar({ done, said, readOnly, blocked, onToggle, started, onStart }: {

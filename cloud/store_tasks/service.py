@@ -7,6 +7,7 @@ import datetime
 import io
 import json
 import os
+import re
 import secrets
 import threading
 import uuid
@@ -504,6 +505,27 @@ class Tasks:
             self._follow_edit(cfg, t, today, stamp)
         return t
 
+    def delete_template(self, store_id: str, template_id: str, by: str) -> None:
+        """Stop a recurring task from today on. History and finished days are kept."""
+        cfg = self.store(store_id)
+        today = cfg.today(self.now())
+        cur = self.docs.get(st.TEMPLATES, template_id)
+        if cur is None or cur.get("store") != store_id:
+            raise NotFound("template")
+        stamp = self.now().isoformat()
+        self.docs.set(st.TEMPLATE_HISTORY, f"{template_id}_{stamp}", {
+            **cur, "template_id": template_id, "superseded_at": stamp, "superseded_by": by,
+            "deleted": True})
+        end = (today - datetime.timedelta(days=1)).isoformat()
+        kids = [c for c in self.templates(store_id) if c.parent_id == template_id]
+        for tpl in [model.Template.from_dict(cur), *kids]:
+            self.docs.set(st.TEMPLATES, tpl.id, {
+                "active": False, "end_date": end, "updated_at": stamp, "updated_by": by}, merge=True)
+            for task in self.docs.query(st.TASKS, store=store_id, template_id=tpl.id):
+                if task["date"] >= today.isoformat() and task["status"] == model.OPEN and task.get("source") != "clickup":
+                    if not (task.get("photos") or task.get("comments") or task.get("assignee_id")):
+                        self.docs.delete(st.TASKS, task["id"])
+
     def reorder_templates(self, store_id: str, shift: str, ids: list[str], by: str) -> int:
         """A shift's top-level tasks in the order they are done; ids not given keep their place after.
         Earlier orders are kept in history, and lists from today on follow (ClickUp days show it too)."""
@@ -688,11 +710,13 @@ class Tasks:
         t = self._task(task_id, store_id)
         if t["status"] == model.DONE:
             return t
+        if not t.get("assignee_id"):
+            raise Invalid("pick who is doing it first")
         if self._needs_photo(t) and not t.get("photos"):
             raise Invalid("add a photo first")
         stamp = self.now().isoformat()
-        # The shop device is not a person: the tick counts for whoever the task is assigned to.
-        done_by = (t.get("assignee_id") or auth.SHOP) if staff["sid"] == auth.SHOP else staff["sid"]
+        # The shop device is not a person: the tick always counts for the assignee.
+        done_by = t["assignee_id"] if staff["sid"] == auth.SHOP else staff["sid"]
         patch = {**self._trial(t), "status": model.DONE, "completed_by": done_by, "ticked_by": staff["sid"],
                  "completed_at": at or stamp, "note": (note or t.get("note") or "").strip()[:1000], "updated_at": stamp}
         self.docs.set(st.TASKS, task_id, patch, merge=True)
@@ -906,12 +930,22 @@ class Tasks:
         if t.get("source") == "clickup":
             raise Invalid("this task is in ClickUp — delete it there")
         if t.get("template_id"):
-            raise Invalid("this task comes back every day — a manager changes it under Manage → Tasks")
+            raise Invalid("this task comes back every day — delete it under Manage → Tasks")
         if staff["role"] != auth.MANAGER and t.get("created_by") != staff["sid"]:
             raise auth.AuthError("only the person who added it or a manager can delete it", 403)
         self.docs.delete(st.TASKS, task_id)
 
     # ── closing count ───────────────────────────────────────────────────────
+
+    def _count_person(self, store_id: str, staff: dict, data: dict) -> str:
+        """Who did the count: a real person. Shop must name them; a person session is themselves."""
+        if staff["sid"] != auth.SHOP:
+            return staff["sid"]
+        who = data.get("assignee_id") or None
+        if not who:
+            raise Invalid("pick who is doing the count")
+        self._assignee(store_id, who)
+        return who
 
     def submit_count(self, store_id: str, day: datetime.date, data: dict, staff: dict) -> dict:
         cfg = self.store(store_id)
@@ -920,6 +954,7 @@ class Tasks:
                  if k in known and str(v).strip()}
         if not items:
             raise Invalid("enter at least one count")
+        by = self._count_person(store_id, staff, data)
         stamp = self.now()
         doc_id = f"{store_id}_{day.isoformat()}"
         prev = self.docs.get(st.COUNTS, doc_id)
@@ -930,14 +965,14 @@ class Tasks:
         doc = {"id": doc_id, "store": store_id, "date": day.isoformat(), "items": items,
                "notes": {k: (data.get("notes") or {}).get(k, "").strip()
                          for k in ("shift", "low", "out")},
-               "tips": data.get("tips"), "submitted_by": staff["sid"],
+               "tips": data.get("tips"), "submitted_by": by, "ticked_by": staff["sid"],
                "submitted_at": stamp.isoformat(), "source": source, "photos": photos,
                "revisions": (prev or {}).get("revisions", []) + ([{
                    k: prev[k] for k in ("items", "notes", "tips", "submitted_by", "submitted_at")
                }] if prev else [])}
         self.docs.set(st.COUNTS, doc_id, doc)
         self.events.publish(ev.COUNT_SUBMITTED, store_id, {
-            "date": doc["date"], "by": staff["sid"], "items": len(items), "notes": doc["notes"],
+            "date": doc["date"], "by": by, "items": len(items), "notes": doc["notes"],
             "tips": doc["tips"]})
         return doc
 
@@ -959,6 +994,107 @@ class Tasks:
 
     def count(self, store_id: str, day: datetime.date) -> dict | None:
         return self.docs.get(st.COUNTS, f"{store_id}_{day.isoformat()}")
+
+    def count_with_yesterday(self, store_id: str, day: datetime.date) -> dict:
+        """Today's count (or null) plus yesterday's submitted items for the fill-in form."""
+        yesterday = self.count(store_id, day - datetime.timedelta(days=1))
+        return {
+            "count": self.count(store_id, day),
+            "yesterday": (yesterday or {}).get("items") or {},
+            "yesterday_date": (day - datetime.timedelta(days=1)).isoformat(),
+        }
+
+    @staticmethod
+    def default_count_unit(section: str | None, name: str) -> str:
+        """When a field has no unit yet, match Austin's closing-form practice (qty only in the UI)."""
+        sec = (section or "").strip().lower()
+        n = (name or "").strip().lower()
+        if sec == "bases":
+            return "tubs" if ("blade" in n or "partial" in n) else "tubs + %"
+        if sec == "granola":
+            return "tubs + %"
+        if sec == "butters":
+            return "tubs"
+        if sec == "bowls":
+            return "stacks" if "lid" in n else "boxes + stacks"
+        if sec == "smoothies":
+            return "boxes" if "spoon" in n else "boxes + stacks"
+        if sec == "gloves":
+            return "pairs"
+        if sec == "milks":
+            return "cartons"
+        if sec == "fruit":
+            return "bunches" if "banana" in n else "each"
+        return "each"
+
+    @staticmethod
+    def _clean_count_item(raw: dict, *, require_id: bool = False) -> dict:
+        name = (raw.get("name") or "").strip()
+        if not name:
+            raise Invalid("each count field needs a name")
+        kind = raw.get("kind") or "text"
+        if kind not in ("text", "number"):
+            raise Invalid("kind is text or number")
+        iid = (raw.get("id") or "").strip()
+        if require_id and not iid:
+            raise Invalid("each count field needs an id")
+        if not iid:
+            base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "field"
+            iid = f"{base}-{uuid.uuid4().hex[:6]}"
+        out = {"id": iid, "name": name, "kind": kind}
+        if raw.get("section"):
+            out["section"] = str(raw["section"]).strip()
+        if raw.get("unit"):
+            out["unit"] = str(raw["unit"]).strip()[:40]
+        if raw.get("example"):
+            out["example"] = str(raw["example"]).strip()[:40]
+        return out
+
+    def count_items(self, store_id: str) -> list[dict]:
+        """Fields for the closing count. Blank units get section defaults; Houston may copy Austin once."""
+        cfg = self.store(store_id)
+        items = [dict(i) for i in cfg.count_items]
+        if store_id == "houston" and items and not any(i.get("unit") or i.get("example") for i in items):
+            try:
+                src = {i["id"]: i for i in self.store("palmetto").count_items}
+            except NotFound:
+                src = {}
+            seeded = False
+            for i in items:
+                ref = src.get(i["id"]) or next((s for s in src.values() if s.get("name") == i.get("name")), None)
+                if not ref:
+                    continue
+                if ref.get("unit") and not i.get("unit"):
+                    i["unit"] = ref["unit"]
+                    seeded = True
+                if ref.get("example") and not i.get("example"):
+                    i["example"] = ref["example"]
+                    seeded = True
+            if seeded:
+                self.save_count_items(store_id, items, "seed:palmetto")
+        for i in items:
+            if not i.get("unit"):
+                i["unit"] = self.default_count_unit(i.get("section"), i.get("name") or "")
+        return items
+
+    def save_count_items(self, store_id: str, items: list[dict], by: str) -> list[dict]:
+        """Manager replaces the store's closing-count fields. Prior list is kept on the store doc."""
+        if self.docs.get(st.STORES, store_id) is None:
+            raise NotFound("store")
+        if not items or len(items) > 80:
+            raise Invalid("add between 1 and 80 count fields")
+        cleaned = [self._clean_count_item(i, require_id=False) for i in items]
+        if len({c["id"] for c in cleaned}) != len(cleaned):
+            raise Invalid("count field ids must be unique")
+        cur = self.docs.get(st.STORES, store_id) or {}
+        stamp = self.now().isoformat()
+        hist = list(cur.get("count_items_history") or [])
+        if cur.get("count_items") is not None:
+            hist = (hist + [{"at": stamp, "by": by, "items": list(cur["count_items"])}])[-20:]
+        self.docs.set(st.STORES, store_id, {
+            "count_items": cleaned, "count_items_history": hist,
+            "updated_at": stamp, "updated_by": by}, merge=True)
+        return cleaned
 
     def counts_as_clickup(self, store_id: str, since: str | None = None) -> list[dict]:
         """Submissions in the ClickUp closing-form task shape ``ingest_inventory`` already reads."""

@@ -4,7 +4,7 @@ import { api, isOffline, type Photo, type TaskFile, type Session, type Shift, ty
 import { AddPhotos, PhotoGrid } from "./Photos";
 import { repeatLabel } from "./Repeat";
 import type { TaskDraft } from "./TaskForm";
-import { DoneBar, Notes, Section, WhoButton } from "./parts";
+import { DoneBar, Notes, Section, TaskSteps, WhoButton } from "./parts";
 import { Button, cx, firstName, inputClass, Notice, Tick, time } from "./ui";
 
 const URL_PATTERN = /(https?:\/\/[^\s)]+)/g;
@@ -68,7 +68,8 @@ export function TaskDetail({ task, subtasks, shift, names, session, readOnly, on
   const comments = task.comments ?? [];
   const files = task.files ?? [];
   const checklists = task.checklists ?? [];
-  const blocked = !done && task.needs_photo && !photos.length;
+  const needsWho = !done && !task.assignee_id;
+  const blocked = !done && ((task.needs_photo && !photos.length) || needsWho);
   const assignee = task.assignee_id ? names.get(task.assignee_id) : undefined;
   const reference = detail?.reference_photos ?? [];
   const earlier = detail?.recent_photos ?? [];
@@ -119,14 +120,18 @@ export function TaskDetail({ task, subtasks, shift, names, session, readOnly, on
             </span>
           )}
         </div>
+        {!readOnly && (
+          <TaskSteps who={Boolean(task.assignee_id)} needsPhoto={task.needs_photo} hasPhoto={photos.length > 0} done={done} />
+        )}
         <DoneBar
           done={done}
           readOnly={readOnly}
           blocked={blocked}
-          onToggle={() => onToggle(task)}
+          onToggle={() => (needsWho ? onAssign(task) : onToggle(task))}
           said={`Done${task.completed_by ? ` by ${firstName(names.get(task.completed_by)) || "someone"}` : ""}${task.completed_at ? ` at ${time(task.completed_at)}` : ""}${task.pending ? " (not sent yet)" : ""}`}
         />
-        {blocked && !readOnly && <Notice>Add a photo below first — this one needs a photo to be marked done.</Notice>}
+        {needsWho && !readOnly && <Notice>Pick who is doing it first — then you can mark it done.</Notice>}
+        {!needsWho && blocked && !readOnly && <Notice>Add a photo below first — this one needs a photo to be marked done.</Notice>}
         {error && <Notice tone="error">{error}</Notice>}
       </div>
 

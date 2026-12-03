@@ -726,8 +726,12 @@ class Tasks:
         if t.get("source") == "clickup" and t.get("template_id"):
             tpl = self.docs.get(st.TEMPLATES, t["template_id"])
             _show_how_to(t, tpl)
-            if tpl and t["date"] >= self.store(store_id).today(self.now()).isoformat():
+            cfg = self.store(store_id)
+            if tpl and t["date"] >= cfg.today(self.now()).isoformat() and tpl.get("active", True):
                 t["title"] = tpl.get("title") or t["title"]
+                if tpl.get("shift") and t["shift"] != tpl["shift"]:
+                    t["shift"] = tpl["shift"]
+                    t["due_at"] = model.due_at(cfg, tpl["shift"], datetime.date.fromisoformat(t["date"]))
         return t
 
     def _trial(self, t: dict) -> dict:

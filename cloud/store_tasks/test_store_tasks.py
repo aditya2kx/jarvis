@@ -404,6 +404,22 @@ def test_one_day_tasks_on_a_clickup_day_stay_here_and_out_of_summaries(env):
     assert env.tasks.docs.get(st.TASKS, oid) is None
 
 
+def test_cutover_keeps_one_day_tasks_on_clickup_days(env):
+    """Moving cutover later removes generated recurring copies, but not tasks someone added here."""
+    env.tasks.put_store(dataclasses.replace(env.tasks.store("palmetto"), cutover_date=None))
+    day = "2026-11-18"
+    one_off = {"id": "palmetto_o1", "store": "palmetto", "date": day, "shift": "closing",
+               "title": "Fix the sign", "template_id": None, "source": "oneoff", "status": "open"}
+    generated = {"id": "palmetto_2026-11-18_t5", "store": "palmetto", "date": day, "shift": "closing",
+                 "title": "Mop", "template_id": "t5", "source": "app", "status": "open"}
+    env.tasks.docs.set(st.TASKS, one_off["id"], one_off)
+    env.tasks.docs.set(st.TASKS, generated["id"], generated)
+    assert admin.set_cutover(env.tasks, "palmetto", "2026-12-01") == 1
+    assert env.tasks.store("palmetto").cutover_date == "2026-12-01"
+    assert env.tasks.docs.get(st.TASKS, one_off["id"])["title"] == "Fix the sign"
+    assert env.tasks.docs.get(st.TASKS, generated["id"]) is None
+
+
 def test_a_clickup_day_shows_the_definition_and_drops_stopped_ones(env):
     cfg = dataclasses.replace(env.tasks.store("palmetto"), cutover_date=None)
     env.tasks.put_store(cfg)

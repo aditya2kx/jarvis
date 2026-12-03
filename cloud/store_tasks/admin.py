@@ -34,6 +34,17 @@ SIGNIN_SERVICE = "store-tasks-app"
 STORES_DIR = pathlib.Path(__file__).parent / "stores"
 
 
+def set_cutover(tasks: svc.Tasks, store_id: str, day: str | None) -> int:
+    """Set the first day generated here. Days before it belong to ClickUp, so generated lists for
+    those days are removed when the date moves later. One-day tasks added in the app stay."""
+    tasks.put_store(dataclasses.replace(tasks.store(store_id), cutover_date=day))
+    stale = [t for t in tasks.docs.query(st.TASKS, store=store_id)
+             if t.get("source") != "clickup" and t.get("template_id") and (day is None or t["date"] < day)]
+    for t in stale:
+        tasks.docs.delete(st.TASKS, t["id"])
+    return len(stale)
+
+
 def seed(tasks: svc.Tasks, store_id: str) -> model.StoreConfig:
     """Write the store's config from git. Runtime-owned fields (cutover, count items) are kept."""
     want = json.loads((STORES_DIR / f"{store_id}.json").read_text())
@@ -133,14 +144,9 @@ def main(argv: list[str] | None = None) -> int:
         print(acct["email"], "Google sign-in:", access.Access(SIGNIN_SERVICE).set(acct["email"], True))
     elif args.cmd == "cutover":
         day = None if args.date == "none" else datetime.date.fromisoformat(args.date).isoformat()
-        tasks.put_store(dataclasses.replace(tasks.store(args.store), cutover_date=day))
-        # Days before cutover belong to ClickUp. Lists built here during a trial would sit beside
-        # the mirrored ones, so they are removed when the date moves later. One-day tasks stay.
-        stale = [t for t in tasks.docs.query(st.TASKS, store=args.store)
-                 if t.get("source") != "clickup" and t.get("template_id") and (day is None or t["date"] < day)]
-        for t in stale:
-            tasks.docs.delete(st.TASKS, t["id"])
-        print(f"store {args.store}: cutover {day}; removed {len(stale)} trial tasks from ClickUp-owned days")
+        removed = set_cutover(tasks, args.store, day)
+        print(f"store {args.store}: cutover {day}; removed {removed} generated tasks from ClickUp-owned days"
+              f" (one-day tasks kept)")
     elif args.cmd == "count-sections":
         cfg = tasks.store(args.store)
         since = int((tasks.now() - datetime.timedelta(days=3)).timestamp() * 1000)

@@ -305,7 +305,7 @@ def _upload(env, url, headers):
     return env.client.post(url, headers=headers, data={"photo": (io.BytesIO(JPEG), "a.jpg", "image/jpeg")})
 
 
-def test_clickup_days_can_be_tried_out_and_the_sync_puts_them_back(env):
+def test_clickup_days_can_be_used_and_an_empty_clickup_never_undoes_them(env):
     cfg = dataclasses.replace(env.tasks.store("palmetto"), cutover_date=None)
     env.tasks.put_store(cfg)
     tid = ci.template_id("closing", None, "Wipe the door")
@@ -339,15 +339,20 @@ def test_clickup_days_can_be_tried_out_and_the_sync_puts_them_back(env):
     assert "0 of" in summaries.shift_summary(env.tasks, "palmetto", datetime.date(2026, 11, 19), "closing")
     assert env.tasks.docs.get(st.TEMPLATES, tid).get("recent_photos") is None  # a try-out photo is not history
 
-    assert env.tasks.reset_trials("palmetto") == 0  # today: still trying it out
+    # The sync sees ClickUp still open and unassigned: the app's tick, assignee, photo and note stay.
+    raw = {"id": "d19", "name": "Wipe the door", "status": {"type": "open"}, "start_date": None,
+           "due_date": None, "date_created": "1795600800000"}
+    docs = [ci.to_task(cfg, "closing", raw, datetime.date(2026, 11, 19))]
+    ci._reparent(docs)
+    ci.write_tasks(env.tasks, cfg, docs)
     env.clock.at += datetime.timedelta(days=1)
-    assert env.tasks.reset_trials("palmetto") == 1
-    back = env.tasks.docs.get(st.TASKS, task)
-    assert back["status"] == "open" and back["assignee_id"] is None and back["photos"] == [kept]
-    assert "trial" not in back and "clickup_state" not in back and len(back["comments"]) == 1
+    kept_here = env.tasks.docs.get(st.TASKS, task)
+    assert kept_here["status"] == "done" and kept_here["assignee_id"] == env.crew["id"]
+    assert len(kept_here["photos"]) == 2 and len(kept_here["comments"]) == 2
+    assert svc.clickup_view(kept_here)["status"] == "open"  # summaries still read ClickUp's state
 
 
-def test_a_clickup_change_ends_a_try_out_tick(env):
+def test_clickup_tick_and_assignee_win_when_clickup_has_them(env):
     cfg = dataclasses.replace(env.tasks.store("palmetto"), cutover_date=None)
     env.tasks.put_store(cfg)
     raw = {"id": "e1", "name": "Mop", "status": {"type": "open"}, "start_date": None, "due_date": None,
@@ -357,13 +362,72 @@ def test_a_clickup_change_ends_a_try_out_tick(env):
     env.client.post("/v1/tasks/cu_e1/complete", json={}, headers=env.boss_h)
     done_in_clickup = {**raw, "status": {"type": "closed"}, "date_closed": "1795611600000", "assignees": [{"id": 5}]}
     ci.write_tasks(env.tasks, cfg, [ci.to_task(cfg, "closing", done_in_clickup, datetime.date(2026, 11, 19))])
-    seen = svc.clickup_view(env.tasks.docs.get(st.TASKS, "cu_e1"))
-    assert seen["status"] == "done" and seen["completed_by"] == "cu5"
-    # A later try-out keeps ClickUp's new state to go back to.
+    stored = env.tasks.docs.get(st.TASKS, "cu_e1")
+    assert stored["status"] == "done" and stored["completed_by"] == "cu5" and stored["assignee_id"] == "cu5"
+    assert svc.clickup_view(stored)["completed_by"] == "cu5"
+    # Reopened here, then ClickUp still says done: ClickUp has a tick, so it wins.
     env.client.post("/v1/tasks/cu_e1/reopen", headers=env.boss_h)
-    env.clock.at += datetime.timedelta(days=1)
-    env.tasks.reset_trials("palmetto")
-    assert env.tasks.docs.get(st.TASKS, "cu_e1")["completed_by"] == "cu5"
+    ci.write_tasks(env.tasks, cfg, [ci.to_task(cfg, "closing", done_in_clickup, datetime.date(2026, 11, 19))])
+    assert env.tasks.docs.get(st.TASKS, "cu_e1")["status"] == "done"
+    # ClickUp open but assigned: its assignee wins, the app's tick stays.
+    raw2 = {**raw, "id": "e2", "name": "Sweep"}
+    ci.write_tasks(env.tasks, cfg, [ci.to_task(cfg, "closing", raw2, datetime.date(2026, 11, 19))])
+    _give(env, "cu_e2", headers=env.boss_h)
+    env.client.post("/v1/tasks/cu_e2/complete", json={}, headers=env.boss_h)
+    ci.write_tasks(env.tasks, cfg, [ci.to_task(cfg, "closing", {**raw2, "assignees": [{"id": 6}]},
+                                                datetime.date(2026, 11, 19))])
+    e2 = env.tasks.docs.get(st.TASKS, "cu_e2")
+    assert e2["assignee_id"] == "cu6" and e2["status"] == "done"
+
+
+def test_one_day_tasks_on_a_clickup_day_stay_here_and_out_of_summaries(env):
+    cfg = dataclasses.replace(env.tasks.store("palmetto"), cutover_date=None)
+    env.tasks.put_store(cfg)
+    raw = {"id": "f1", "name": "Mop", "status": {"type": "open"}, "start_date": None, "due_date": None,
+           "date_created": "1795600800000"}
+    ci.write_tasks(env.tasks, cfg, [ci.to_task(cfg, "closing", raw, datetime.date(2026, 11, 19))])
+    c, h = env.client, env.boss_h
+    made = c.post("/v1/tasks", json={"title": "Fix the sign", "shift": "closing", "date": "2026-11-19"}, headers=h)
+    assert made.status_code == 200
+    oid = made.get_json()["id"]
+    listed = {t["id"] for t in c.get("/v1/days/2026-11-19", headers=h).get_json()["tasks"]}
+    assert {"cu_f1", oid} <= listed
+    assert c.patch(f"/v1/tasks/{oid}", json={"needs_photo": True}, headers=h).get_json()["needs_photo"]
+    # Summaries and alerts read ClickUp's tasks only.
+    day = datetime.date(2026, 11, 19)
+    assert oid not in {t["id"] for t in svc.clickup_only(cfg, day, env.tasks.ensure_day(cfg, day))}
+    assert "Fix the sign" not in summaries.shift_summary(env.tasks, "palmetto", day, "closing")
+    # Nothing is sent to ClickUp, and a later sync leaves it alone.
+    ci.write_tasks(env.tasks, cfg, [ci.to_task(cfg, "closing", raw, day)])
+    assert env.tasks.docs.get(st.TASKS, oid)["title"] == "Fix the sign"
+    assert c.delete(f"/v1/tasks/{oid}", headers=h).status_code in (200, 204)
+    assert env.tasks.docs.get(st.TASKS, oid) is None
+
+
+def test_a_clickup_day_shows_the_definition_and_drops_stopped_ones(env):
+    cfg = dataclasses.replace(env.tasks.store("palmetto"), cutover_date=None)
+    env.tasks.put_store(cfg)
+    day = datetime.date(2026, 11, 19)
+    mop, sweep = ci.template_id("closing", None, "Mop"), ci.template_id("closing", None, "Sweep")
+    for tid, title in ((mop, "Mop"), (sweep, "Sweep")):
+        env.tasks.save_template("palmetto", {"id": tid, "shift": "closing", "title": title}, "test")
+    docs = [ci.to_task(cfg, "closing", {"id": i, "name": n, "status": {"type": "open"}, "start_date": None,
+                                        "due_date": None, "date_created": "1795600800000"}, day)
+            for i, n in (("g1", "Mop"), ("g2", "Sweep"))]
+    ci._reparent(docs)
+    ci.write_tasks(env.tasks, cfg, docs)
+    c, h = env.client, env.boss_h
+    shift = next(s.id for s in cfg.shifts if s.id != "closing")
+    env.tasks.save_template("palmetto", {"id": mop, "shift": shift, "title": "Mop the floor", "needs_photo": True}, "test")
+    env.tasks.delete_template("palmetto", sweep, "test")
+    shown = {t["id"]: t for t in c.get("/v1/days/2026-11-19", headers=h).get_json()["tasks"]}
+    assert shown["cu_g1"]["title"] == "Mop the floor" and shown["cu_g1"]["shift"] == shift
+    assert shown["cu_g1"]["needs_photo"]
+    assert "cu_g2" not in shown  # stopped here from today on
+    assert c.get("/v1/tasks/cu_g1", headers=h).get_json()["task"]["title"] == "Mop the floor"
+    # ClickUp's copy and the summary are unchanged.
+    assert env.tasks.docs.get(st.TASKS, "cu_g1")["title"] == "Mop"
+    assert "Sweep" in summaries.shift_summary(env.tasks, "palmetto", day, "closing")
 
 
 def test_editing_a_definition_never_touches_clickup_copies(env):

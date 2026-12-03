@@ -177,11 +177,19 @@ session names the store). The shop device and shared accounts have only their ow
 ClickUp; from it on, days are built here and ClickUp is ignored.
 
 Every mirrored task is linked to its recurring definition (`template_id`), so it shows that
-definition's how-to, example media, photo rule and photos from earlier days. Today and later
-ClickUp days can be **tried out** in the app: the first tick, assignment, photo or note keeps
-ClickUp's state on the task (`trial`, `clickup_state`). Summaries and alerts read ClickUp's state
-(`svc.clickup_view`), a ClickUp change to the task wins, and the tick's `reset_trials` puts every
-tried-out task back as ClickUp has it once its day is over. Earlier days stay read-only.
+definition's how-to, example media, photo rule and photos from earlier days. Definitions are
+edited here, not in ClickUp: from today on a ClickUp day shows each task's title and shift from
+its definition and drops tasks whose definition was stopped (unless someone already worked on
+them); the task sheet's **Edit task** edits the definition (`svc._as_defined`).
+
+Today and later ClickUp days are **used** in the app. The first tick, assignment, photo or note
+marks the task (`trial`); every mirror keeps ClickUp's own state on it (`clickup_state`) and
+merges rather than overwrites (`svc.merge_clickup`): ClickUp's tick or assignee wins when ClickUp
+has one, and an open or unassigned ClickUp task never undoes what was done in the app. Nothing is
+put back afterwards. Managers and named staff can add one-day tasks on ClickUp days; they stay here
+and never go to ClickUp. Shift summaries and missed-task alerts read ClickUp's tasks only, as
+ClickUp has them (`svc.clickup_only`), and the closing count to inventory stays ClickUp's.
+Earlier days stay read-only.
 
 ClickUp adds a recurring task's next copy only once the current one is due, so days ahead hold
 few ClickUp tasks. The day list fills them from the definitions as **planned** tasks
@@ -242,7 +250,8 @@ inferred from what ClickUp scheduled in the last 21 days; ClickUp lists every we
 deep-clean item every day, here a "Tues: …" item shows on Tuesdays only.
 
 Moving `cutover_date` later (for example after a trial) removes the lists built here for the
-days handed back to ClickUp; run `clickup_import --all` again afterwards to mirror those days.
+days handed back to ClickUp (one-day tasks added here stay); run `clickup_import --all` again
+afterwards to mirror those days.
 
 A new store: add `stores/<id>.json`, run `seed`, add people, add its iPad's Google account.
 

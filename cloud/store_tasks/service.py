@@ -109,13 +109,31 @@ CLICKUP_STATE = ("status", "assignee_id", "completed_by", "completed_at", "ticke
 
 
 def clickup_view(t: dict) -> dict:
-    """A task as ClickUp has it, without any try-out made here (see ``Tasks._trial``)."""
+    """A task as ClickUp has it, without anything done to it here (see ``Tasks._trial``)."""
     if not t.get("trial"):
         return t
     out = {k: v for k, v in t.items() if k not in ("trial", "clickup_state")}
     out.update(t.get("clickup_state") or {})
     out["photos"] = [p for p in t.get("photos") or [] if p.get("clickup_attachment_id")]
     out["comments"] = [c for c in t.get("comments") or [] if str(c.get("id", "")).startswith("cu")]
+    return out
+
+
+def clickup_only(cfg: model.StoreConfig, day: datetime.date, tasks: list[dict]) -> list[dict]:
+    """What summaries and alerts read: before cutover only ClickUp's tasks, as ClickUp has them."""
+    return [clickup_view(t) for t in tasks if cfg.generated(day) or t.get("source") == "clickup"]
+
+
+def merge_clickup(cur: dict, mirrored: dict) -> dict:
+    """ClickUp's copy of a task someone used here. ClickUp's tick and assignee win when ClickUp has
+    one; an open or unassigned ClickUp task never undoes what was done in the app."""
+    out = dict(mirrored)
+    if mirrored["status"] != model.DONE:
+        out.update({k: cur.get(k) for k in ("status", "completed_by", "completed_at")})
+    elif not mirrored.get("completed_by"):
+        out["completed_by"] = cur.get("completed_by") or cur.get("assignee_id")
+    if not mirrored.get("assignee_id"):
+        out["assignee_id"] = cur.get("assignee_id")
     return out
 
 
@@ -585,12 +603,14 @@ class Tasks:
         return teams
 
     def _stored(self, cfg: model.StoreConfig, day: datetime.date, rows: list[dict] | None = None) -> list[dict]:
-        """One owner per day: ClickUp's copy before cutover, the lists built here from then on."""
+        """One owner per day: ClickUp's copy before cutover, the lists built here from then on.
+        Tasks added here for one day show either way; they never go to ClickUp."""
         if rows is None:
             rows = self.docs.query(st.TASKS, store=cfg.id, date=day.isoformat())
         mirrored = not cfg.generated(day)
         # A ClickUp step whose parent is on no list that day is not on ClickUp's list either.
-        return [t for t in rows if (t.get("source") == "clickup") == mirrored and not t.get("stale_parent")]
+        return [t for t in rows if not t.get("stale_parent") and (
+            (t.get("source") == "clickup") == mirrored or (mirrored and not t.get("template_id")))]
 
     def ensure_day(self, cfg: model.StoreConfig, day: datetime.date, rows: list[dict] | None = None,
                    templates: list[model.Template] | None = None) -> list[dict]:
@@ -618,6 +638,30 @@ class Tasks:
                 tasks += [{**t, "updated_at": stamp} for t in created]
         return sorted(tasks, key=lambda t: (t["shift"], *model.sort_key(t)))
 
+    def _as_defined(self, cfg: model.StoreConfig, day: datetime.date, tasks: list[dict],
+                    templates: list[model.Template]) -> list[dict]:
+        """Recurring tasks are defined here, not in ClickUp: from today on a ClickUp day shows each
+        task's title and shift from its definition, and drops tasks whose definition was stopped
+        unless someone already worked on them. Summaries read ClickUp's copy (``clickup_only``)."""
+        if cfg.generated(day) or day < cfg.today(self.now()):
+            return tasks
+        by_id = {t.id: t for t in templates}
+        iso = day.isoformat()
+        stopped = set()
+        for t in tasks:
+            tpl = by_id.get(t.get("template_id") or "")
+            if not tpl or t.get("source") != "clickup":
+                continue
+            if not tpl.active or (tpl.end_date and iso > tpl.end_date):
+                if not (t.get("trial") or t["status"] == model.DONE or t.get("photos") or t.get("comments")):
+                    stopped.add(t["id"])
+                continue
+            t["title"] = tpl.title
+            if t["shift"] != tpl.shift:
+                t["shift"], t["due_at"] = tpl.shift, model.due_at(cfg, tpl.shift, day)
+        kept = [t for t in tasks if t["id"] not in stopped and t.get("parent_id") not in stopped]
+        return sorted(kept, key=lambda t: (t["shift"], *model.sort_key(t)))
+
     def day(self, store_id: str, day: datetime.date) -> dict:
         key = f"{store_id}_{day.isoformat()}"
         # Independent reads, fetched together: the list is the most-loaded screen (p99 target 500 ms).
@@ -634,7 +678,7 @@ class Tasks:
         cfg, staff, count = got["cfg"], got["staff"], got["count"]
         templates = sorted((model.Template.from_dict(d) for d in got["templates"]),
                            key=lambda t: (t.shift, t.order, t.title))
-        tasks = self.ensure_day(cfg, day, got["rows"], templates)
+        tasks = self._as_defined(cfg, day, self.ensure_day(cfg, day, got["rows"], templates), templates)
         if not cfg.generated(day) and day > cfg.today(self.now()):
             tasks = sorted(tasks + planned(cfg, day, tasks, templates), key=lambda t: (t["shift"], *model.sort_key(t)))
         examples = {d["id"]: d["reference_photos"] for d in got["templates"] if d.get("reference_photos")}
@@ -680,20 +724,24 @@ class Tasks:
         if t is None or t["store"] != store_id:
             raise NotFound("task")
         if t.get("source") == "clickup" and t.get("template_id"):
-            _show_how_to(t, self.docs.get(st.TEMPLATES, t["template_id"]))
+            tpl = self.docs.get(st.TEMPLATES, t["template_id"])
+            _show_how_to(t, tpl)
+            if tpl and t["date"] >= self.store(store_id).today(self.now()).isoformat():
+                t["title"] = tpl.get("title") or t["title"]
         return t
 
     def _trial(self, t: dict) -> dict:
-        """ClickUp still owns this task: an edit here is a try-out. Keep ClickUp's state, once, so the
-        sync can put it back (``reset_trials``); a ClickUp change to the task ends the try-out too.
+        """A ClickUp task used here: marked, so the sync merges instead of overwriting
+        (``merge_clickup``) and summaries still read ClickUp's state (``clickup_view``).
         Days before today are history: they stay as ClickUp left them."""
         if t.get("source") != "clickup":
             return {}
         if t["date"] < self.store(t["store"]).today(self.now()).isoformat():
             raise Invalid("this day was done in ClickUp — it is read-only here")
-        if t.get("clickup_state"):
+        if t.get("trial"):
             return {}
-        return {"trial": True, "clickup_state": {k: t.get(k) for k in CLICKUP_STATE}}
+        state = t.get("clickup_state") or {k: t.get(k) for k in CLICKUP_STATE}
+        return {"trial": True, "clickup_state": state}
 
     def _needs_photo(self, t: dict) -> bool:
         if t.get("needs_photo") or t.get("source") != "clickup" or not t.get("template_id"):
@@ -738,18 +786,6 @@ class Tasks:
         t.update(patch)
         self._publish(t, ev.TASK_REOPENED, store_id, {"task_id": task_id, "by": staff["sid"]})
         return t
-
-    def reset_trials(self, store_id: str, everything: bool = False) -> int:
-        """Put ClickUp-owned tasks tried out here back as ClickUp has them: its tick and assignee, and
-        only ClickUp's photos and notes. Days before today, or every day with ``everything``."""
-        today = self.store(store_id).today(self.now()).isoformat()
-        n = 0
-        for t in self.docs.query(st.TASKS, store=store_id, trial=True):
-            if t["date"] >= today and not everything:
-                continue
-            self.docs.set(st.TASKS, t["id"], clickup_view(t))
-            n += 1
-        return n
 
     @staticmethod
     def _photo(store_id: str, folder: str, data: bytes, content_type: str) -> str:
@@ -1222,7 +1258,7 @@ class Tasks:
         cfg = self.store(store_id)
         now = self.now()
         day = cfg.today(now)
-        tasks = [clickup_view(t) for t in self._stored(cfg, day)]
+        tasks = clickup_only(cfg, day, self._stored(cfg, day))
         sent = []
         for s in cfg.shifts:
             due = datetime.datetime.fromisoformat(model.due_at(cfg, s.id, day))

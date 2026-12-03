@@ -232,11 +232,11 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
     );
   }
 
-  // Before cutover ClickUp owns the day: ticks here are a try-out the sync undoes, so past days stay as ClickUp left them.
+  // Before cutover ClickUp runs the day; past days stay as ClickUp left them.
   const clickupDay = !day.generated;
   const readOnly = clickupDay && date < day.today;
-  /** Named people (not the bare shop identity) can add on Store Tasks–owned days. */
-  const canAdd = !shop && !clickupDay && !readOnly;
+  /** Named people (not the bare shop identity) can add; on a ClickUp day the task stays here only. */
+  const canAdd = !shop && !readOnly;
   const openAdd = () => activeShift && setForm({ title: "Add a task", initial: blankDraft(activeShift), once: true });
   const childrenOf = (id: string) => tasks.filter((t) => t.parent_id === id);
   const words = searchWords(query);
@@ -370,10 +370,10 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
               <button
                 aria-label="Add a task"
                 onClick={openAdd}
-                className="flex min-h-10 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-[15px] font-medium text-primary transition hover:bg-accent active:scale-95"
+                className="hidden min-h-10 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-[15px] font-medium text-primary transition hover:bg-accent active:scale-95 sm:flex"
               >
                 <Plus className="size-4" />
-                <span className="hidden sm:inline">Add</span>
+                Add
               </button>
             )}
             {isManager && (
@@ -455,7 +455,7 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
       </header>
 
       <div className="flex min-h-0 flex-1">
-        <main className="min-w-0 flex-1 overflow-y-auto px-4 pb-10 pt-3 sm:px-6">
+        <main className={cx("min-w-0 flex-1 overflow-y-auto px-4 pt-3 sm:px-6 sm:pb-10", canAdd ? "pb-24" : "pb-10")}>
           <SearchBox query={query} onChange={setQuery} onDone={() => query.trim() && track("action", `search "${query.trim()}"`)} />
           <FilterBar
             options={FILTERS.filter((f) => !(shop && f === "mine")).map((f) => ({ id: f, label: labels[f], n: counts[f] }))}
@@ -498,7 +498,7 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
               <Notice>
                 {readOnly
                   ? "This day was done in ClickUp. It is shown here for reference."
-                  : "ClickUp still runs this day. Try things out here: ticks, people, photos and notes are put back as ClickUp has them tomorrow, or as soon as the task changes in ClickUp."}
+                  : "ClickUp still runs this day. Work done here stays; a tick or person set in ClickUp takes over. Tasks added here stay here, and shift summaries still read ClickUp."}
                 {hasPlanned && " Tasks marked Planned are on the schedule, but ClickUp adds each one only once its previous copy is due. They can be ticked from then on."}
               </Notice>
             </div>
@@ -644,6 +644,15 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
               : undefined
           }
         />
+      )}
+      {canAdd && !openTask && !form && !picking && !counting && (
+        <button
+          onClick={openAdd}
+          className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-4 z-30 flex min-h-12 items-center gap-2 rounded-full bg-primary px-5 text-[15px] font-semibold text-primary-foreground shadow-float transition active:scale-95 sm:hidden"
+        >
+          <Plus className="size-5" />
+          Add task
+        </button>
       )}
       {toast && <Toast key={toast} text={toast} />}
       <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={(e) => tookPhoto(e.target.files?.[0])} />

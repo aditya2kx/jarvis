@@ -135,9 +135,9 @@ def main(argv: list[str] | None = None) -> int:
         day = None if args.date == "none" else datetime.date.fromisoformat(args.date).isoformat()
         tasks.put_store(dataclasses.replace(tasks.store(args.store), cutover_date=day))
         # Days before cutover belong to ClickUp. Lists built here during a trial would sit beside
-        # the mirrored ones, so they are removed when the date moves later.
+        # the mirrored ones, so they are removed when the date moves later. One-day tasks stay.
         stale = [t for t in tasks.docs.query(st.TASKS, store=args.store)
-                 if t.get("source") != "clickup" and (day is None or t["date"] < day)]
+                 if t.get("source") != "clickup" and t.get("template_id") and (day is None or t["date"] < day)]
         for t in stale:
             tasks.docs.delete(st.TASKS, t["id"])
         print(f"store {args.store}: cutover {day}; removed {len(stale)} trial tasks from ClickUp-owned days")

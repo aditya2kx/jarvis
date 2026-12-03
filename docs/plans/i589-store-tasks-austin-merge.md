@@ -53,3 +53,17 @@ README § Moving off ClickUp, RUNBOOK § Store Tasks, PROGRESS. `python3 scripts
 Push as `jarvis-agent-bot328`, `gh pr create --base main`, babysit, never self-merge, `Closes #589`.
 
 Model routing: M1 Composer · M2 Composer · M3 Composer (+ Opus PR review).
+
+## Live Firestore evidence (2026-12-03, prod `storetasks`, branch code via ADC)
+
+Austin `cu_1dg3gr5a8k1` (Marking Doordash…), cutover=None. App tick as manager → `write_tasks` empty ClickUp → ClickUp done+assigned → restore.
+
+```
+after app tick: status=done trial=true clickup_state.status=open
+write_tasks empty ClickUp: 1
+firestore trial query today: 1 contains pick: True
+AFTER EMPTY MIRROR: status=done assignee=cu101179576 trial=true clickup_state.status=open
+AFTER CLICKUP DONE+ASSIGNED: status=done assignee=cu_evidence clickup_state.status=done
+RESTORED: status=open assignee=null trial=null
+EVIDENCE_OK
+```

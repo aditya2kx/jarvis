@@ -277,7 +277,7 @@ export function TaskDetail({ task, subtasks, shift, names, session, readOnly, on
 
       {!readOnly && (
         <div className="flex flex-wrap gap-2 border-t border-border pt-5">
-          {isManager && task.source !== "clickup" && detail && (
+          {isManager && detail && (task.source !== "clickup" || definition) && (
             <Button
               variant="outline"
               onClick={() => {
@@ -306,7 +306,7 @@ export function TaskDetail({ task, subtasks, shift, names, session, readOnly, on
             <Copy className="size-4" />
             Duplicate
           </Button>
-          {!task.template_id && (isManager || task.created_by === me) && (
+          {!task.template_id && task.source !== "clickup" && (isManager || task.created_by === me) && (
             <Button
               variant="danger"
               onClick={() =>

@@ -158,7 +158,7 @@ def to_task(cfg: model.StoreConfig, shift_id: str, task: dict, day: datetime.dat
         order = float(order) if order not in (None, "") else 900 + float(task.get("orderindex") or 0) / 1e9
     except ValueError:
         order = 999.0
-    return {
+    doc = {
         "id": f"cu_{task['id']}", "store": cfg.id, "date": day.isoformat(), "shift": shift_id,
         "title": (task.get("name") or "").strip(), "instructions": (task.get("text_content") or "").strip(),
         "order": order, "template_id": None,
@@ -170,10 +170,11 @@ def to_task(cfg: model.StoreConfig, shift_id: str, task: dict, day: datetime.dat
         "completed_at": _local(closed, tz).isoformat() if (done and closed) else None,
         "source": "clickup", "clickup_id": task["id"],
         "clickup_url": task.get("url"),
-        "clickup_state": None,  # ClickUp changed it: a try-out's tick and assignee give way (svc.clickup_view)
         "created_at": _local(task.get("date_created"), tz).isoformat(),
         "updated_at": _local(task.get("date_updated") or task.get("date_created"), tz).isoformat(),
     }
+    doc["clickup_state"] = {k: doc.get(k) for k in svc.CLICKUP_STATE}  # what summaries read (svc.clickup_view)
+    return doc
 
 
 def to_count(cfg: model.StoreConfig, task: dict) -> dict:
@@ -361,9 +362,13 @@ def link_templates(tasks: svc.Tasks, cfg: model.StoreConfig) -> int:
 
 
 def write_tasks(tasks: svc.Tasks, cfg: model.StoreConfig, docs: list[dict]) -> int:
-    """Upsert mirrored tasks. Days this service generates are never overwritten by ClickUp."""
+    """Upsert mirrored tasks. Days this service generates are never overwritten by ClickUp, and a
+    task someone used here is merged, not overwritten (``svc.merge_clickup``)."""
     keep = [d for d in docs if not cfg.generated(datetime.date.fromisoformat(d["date"]))]
-    return tasks.docs.set_many(st.TASKS, keep, merge=True)
+    used = {t["id"]: t for day in {d["date"] for d in keep}
+            for t in tasks.docs.query(st.TASKS, store=cfg.id, date=day, trial=True)}
+    return tasks.docs.set_many(st.TASKS, [svc.merge_clickup(used[d["id"]], d) if d["id"] in used else d
+                                          for d in keep], merge=True)
 
 
 def import_photos(tasks: svc.Tasks, cfg: model.StoreConfig, raw: dict[str, list[dict]],

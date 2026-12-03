@@ -3273,8 +3273,13 @@ gcloud logging read 'resource.labels.service_name="store-tasks-api" AND textPayl
   A shop tick without an assignee opens Who; completed_by is never `shop`. Managers delete
   recurring tasks under Manage → Tasks (from today on; history kept), or **Edit task** on the
   open sheet (photo required / recurring / delete). Named people add a task from the day list
-  (**Add** in the header or **Add a task** at the bottom); the bare shop identity cannot.
-  `PATCH /v1/tasks/<id>` updates a one-day task (manager or creator).
+  (**Add** in the header, **Add task** bottom-right on a phone, or **Add a task** at the end of the
+  list); the bare shop identity cannot. `PATCH /v1/tasks/<id>` updates a one-day task (manager or creator).
+- **Austin (still on ClickUp):** the same Add / Edit work on today and later. A tick or person
+  set in the app stays unless ClickUp sets one (ClickUp's wins); nothing is reset at day end.
+  Tasks added in the app never go to ClickUp. **Edit task** on a ClickUp task edits its
+  definition here (title, shift, photo rule, delete from today on); ClickUp's own copy is untouched.
+  Shift summaries, missed-task alerts and the inventory count still read ClickUp only.
 - **Rotating the internal token:** add a secret version, redeploy (the workflow re-reads it and
   updates the scheduler job header).
 

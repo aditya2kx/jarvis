@@ -11,7 +11,7 @@ import { applyPending, flush, loadQueue, push, type Pending } from "./queue";
 import { setWhere, track } from "./steps";
 import { TaskDetail } from "./TaskDetail";
 import { blankDraft, TaskForm, type TaskDraft } from "./TaskForm";
-import { addDays, Avatar, Button, chicagoDate, cx, dayLabel, firstName, Notice, shiftTone, time, Toast, updatedLabel, useWide } from "./ui";
+import { addDays, Avatar, Button, cx, dayLabel, firstName, Notice, shiftTone, time, Toast, updatedLabel, updatedWithinOk, useWide } from "./ui";
 
 const REFRESH_MS = 60 * 1000;
 const TOAST_MS = 2800;
@@ -242,33 +242,24 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
       return next;
     });
 
-  const updatedOk = (t: Task) => {
-    if (updatedWithin === "any") return true;
-    if (!t.updated_at) return false;
-    if (updatedWithin === "custom") {
-      const day = chicagoDate(t.updated_at);
-      if (customFrom && day < customFrom) return false;
-      if (customTo && day > customTo) return false;
-      return true;
-    }
-    return new Date(t.updated_at).getTime() >= Date.now() - Number(updatedWithin) * 86_400_000;
-  };
+  const updatedOk = (t: Task) => updatedWithinOk(t.updated_at, updatedWithin, customFrom, customTo);
 
   const bulkDone = () => {
     const chosen = tasks.filter((t) => picked.has(t.id) && t.status === "open" && !isPlanned(t));
     const needWho = chosen.filter((t) => !t.assignee_id);
     const ready = chosen.filter((t) => t.assignee_id && !(t.needs_photo && !t.photos?.length));
     const needPhoto = chosen.length - needWho.length - ready.length;
+    if (needPhoto > 0) setToast(`${needPhoto} need a photo first — open each one`);
+    if (ready.length) {
+      navigator.vibrate?.(12);
+      change(...ready.map((t) => ({ id: t.id, kind: "complete" as const })));
+      setToast(ready.length === 1 ? "Marked done" : `${ready.length} marked done`);
+    }
     if (needWho.length) {
       setPicking({ title: "Who is doing these?", ids: needWho.map((t) => t.id), current: null, thenComplete: true });
       return;
     }
-    if (needPhoto > 0) setToast(`${needPhoto} need a photo first — open each one`);
-    if (!ready.length) return;
-    navigator.vibrate?.(12);
-    change(...ready.map((t) => ({ id: t.id, kind: "complete" as const })));
-    setPicked(new Set());
-    setToast(ready.length === 1 ? "Marked done" : `${ready.length} marked done`);
+    if (ready.length) setPicked(new Set());
   };
 
   const bulkReopen = () => {

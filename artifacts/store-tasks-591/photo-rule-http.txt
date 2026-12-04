@@ -1,0 +1,19 @@
+manager Aditya Parikh day 2026-12-04
+ids ['cu_1dg3gr5aanf', 'cu_1dg3gr5aacq']
+--- manager sets needs_photo true ---
+POST /v1/tasks/photo-rule → 200
+{"tasks":[{"assignee_id":null,"checklists":[],"clickup":{"creator":"Lindsay Krause","custom_fields":{"Order #":"2","Summary":"- Check Chia stock to make sure there is 1 full tub ready for the morning crew.\n- Status is to do. No work has started yet.\n- Due by 04/10/2026 11:00 PM.\n- No comments or subtasks."},"markdown_description":"","priority":null,"start_date":"1796425200000","status":"to do","tags":[],"time_estimate":null},"clickup_full_at":"2026-12-03T23:10:42.860614+00:00","clickup_id":"1dg3gr5aanf","clickup_state":{"assigned_by":null,"assignee_id":null,"completed_at":null,"completed_by":null,"note":null,"status":"open","ticked_by":null},"clickup_url":"https://app.clickup.com/t/1dg3gr5aanf","comments":[],"completed_at":null,"completed_by":null,"created_at":"2026-12-03T17:03:44.46700
+--- manager clears needs_photo ---
+POST /v1/tasks/photo-rule → 200
+{"tasks":[{"assignee_id":null,"checklists":[],"clickup":{"creator":"Lindsay Krause","custom_fields":{"Order #":"2","Summary":"- Check Chia stock to make sure there is 1 full tub ready for the morning crew.\n- Status is to do. No work has started yet.\n- Due by 04/10/2026 11:00 PM.\n- No comments or subtasks."},"markdown_description":"","priority":null,"start_date":"1796425200000","status":"to do","tags":[],"time_estimate":null},"clickup_full_at":"2026-12-03T23:10:42.860614+00:00","clickup_id":"1dg3gr5aanf","clickup_state":{"assigned_by":null,"assignee_id":null,"completed_at":null,"completed_by":null,"note":null,"status":"open","ticked_by":null},"clickup_url":"https://app.clickup.com/t/1dg3gr5aanf","comments":[],"completed_at":null,"completed_by":null,"created_at":"2026-12-03T17:03:44.46700
+
+--- compact proof ---
+{
+  "tasks": [
+    {
+      "id": "palmetto_2026-12-04_oa3d47208bb",
+      "title": "PR592 photo-rule proof",
+      "needs_photo": true
+    }
+  ]
+}

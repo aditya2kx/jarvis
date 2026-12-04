@@ -189,6 +189,25 @@ export const updatedLabel = (iso: string | null | undefined, today: string) => {
   return day === today ? `Updated ${time(iso)}` : `Updated ${dayLabel(day)} · ${time(iso)}`;
 };
 
+/** Day-list Updated filter: rolling last N days, or a Chicago calendar From/To (inclusive). */
+export function updatedWithinOk(
+  updatedAt: string | null | undefined,
+  window: "any" | "1" | "3" | "7" | "custom",
+  customFrom: string,
+  customTo: string,
+  nowMs = Date.now(),
+): boolean {
+  if (window === "any") return true;
+  if (!updatedAt) return false;
+  if (window === "custom") {
+    const day = chicagoDate(updatedAt);
+    if (customFrom && day < customFrom) return false;
+    if (customTo && day > customTo) return false;
+    return true;
+  }
+  return new Date(updatedAt).getTime() >= nowMs - Number(window) * 86_400_000;
+}
+
 export const dayLabel = (date: string) =>
   new Date(`${date}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
 

@@ -18,6 +18,7 @@ consume its events. See cloud/store_tasks/README.md.
     POST /v1/projects/<id>/feedback  the same from a project; it goes to the store of whoever runs it
     POST /v1/projects/<id>/items/<item>/photo, DELETE …/photos/<path>, GET /v1/projects/<id>/photos/<path>
     PATCH /v1/tasks/<id>             update one-day task (manager or creator)
+    POST /v1/tasks/photo-rule        manager: needs_photo on/off for several tasks
     GET|POST /v1/templates (+ /order), /v1/staff, /v1/accounts, GET /v1/history, GET /v1/feedback   (manager)
     GET /v1/shop-codes, PUT /v1/shop-code and /v1/shop-codes/<store>  manager shop codes (plaintext; omit code to issue)
     /v1/projects[/<id> (+ /parse, /items, /items/<id>/notes, /members)]   private projects, by Google account (members)
@@ -223,6 +224,13 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
         if f is None:
             raise svc.Invalid("no photo")
         return f.read(), f.mimetype or ""
+
+    @app.post("/v1/tasks/photo-rule")
+    @manager_required
+    def photo_rule():
+        b = body()
+        return jsonify(tasks=tasks.set_photo_rule(
+            g.store, b.get("task_ids") or [], bool(b.get("needs_photo")), g.staff))
 
     @app.get("/v1/tasks/<task_id>")
     @staff_required

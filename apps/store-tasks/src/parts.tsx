@@ -24,6 +24,8 @@ interface RowProps {
   pending?: boolean;
   sub?: boolean;
   selected: boolean;
+  /** Selected for a bulk action (store day list). When set with onPick, the left control selects. */
+  picked?: boolean;
   readOnly?: boolean;
   /** The small grey line under the title (who did it, steps, photos, notes…). */
   meta: ReactNode;
@@ -31,26 +33,41 @@ interface RowProps {
   people: Person[];
   /** The show/hide steps button, for a task with steps. */
   expander?: ReactNode;
-  onToggle: () => void;
+  /** Projects: left control still marks done. Store day list uses onPick instead. */
+  onToggle?: () => void;
+  onPick?: () => void;
   onOpen: () => void;
   onAssign: () => void;
 }
 
-/** One task in a list: the tick, the title and its details, and who is doing it. */
-export function TaskRow({ title, done, pending, sub, selected, readOnly, meta, people, expander, onToggle, onOpen, onAssign }: RowProps) {
+/** One task in a list: the tick or select box, the title and its details, and who is doing it. */
+export function TaskRow({ title, done, pending, sub, selected, picked, readOnly, meta, people, expander, onToggle, onPick, onOpen, onAssign }: RowProps) {
   const who = people.map((p) => firstName(p.name)).join(" + ");
+  const selecting = Boolean(onPick);
   return (
-    <div className={cx("flex items-stretch transition-colors", sub && "pl-6 sm:pl-8", selected && "bg-tone-soft shadow-[inset_3px_0_0_var(--tone)]")}>
+    <div className={cx("flex items-stretch transition-colors", sub && "pl-6 sm:pl-8", (selected || picked) && "bg-tone-soft shadow-[inset_3px_0_0_var(--tone)]")}>
       <button
-        aria-label={done ? `Undo ${title}` : `Done: ${title}`}
-        aria-pressed={done}
-        disabled={readOnly}
-        onClick={onToggle}
+        aria-label={selecting ? (picked ? `Unselect ${title}` : `Select ${title}`) : done ? `Undo ${title}` : `Done: ${title}`}
+        aria-pressed={selecting ? Boolean(picked) : done}
+        disabled={readOnly && !selecting}
+        onClick={selecting ? onPick : onToggle}
         className="flex w-14 shrink-0 items-center justify-center disabled:opacity-60 sm:w-16"
       >
-        <Tick done={done} dim={pending} />
+        {selecting ? (
+          <span
+            className={cx(
+              "flex size-7 items-center justify-center rounded-md border-2 transition",
+              picked ? "border-primary bg-primary text-primary-foreground" : "border-ring bg-card",
+              done && !picked && "opacity-70",
+            )}
+          >
+            {picked ? <Check className="size-4" strokeWidth={3} /> : done ? <Tick done small /> : null}
+          </span>
+        ) : (
+          <Tick done={done} dim={pending} />
+        )}
       </button>
-      <button onClick={onOpen} className={cx("flex min-h-15 min-w-0 flex-1 flex-col justify-center gap-0.5 py-2.5 pr-2 text-left", !selected && "hover:bg-muted/70")}>
+      <button onClick={onOpen} className={cx("flex min-h-15 min-w-0 flex-1 flex-col justify-center gap-0.5 py-2.5 pr-2 text-left", !selected && !picked && "hover:bg-muted/70")}>
         <span className="text-[16px] leading-snug">
           <span className="strike" data-done={done}>
             {title}

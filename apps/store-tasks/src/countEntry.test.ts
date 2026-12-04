@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { defaultUnit, displayEntry, entrySpec, formatEntry, parseEntry, withDefaultUnit } from "./countEntry";
+import {
+  defaultUnit,
+  displayEntry,
+  entryComplete,
+  entrySpec,
+  formatEntry,
+  parseEntry,
+  sanitizeQty,
+  withDefaultUnit,
+} from "./countEntry";
 
 describe("countEntry", () => {
   it("maps unit presets to entry modes", () => {
@@ -26,6 +35,17 @@ describe("countEntry", () => {
     expect(formatEntry("6", "8", boxes)).toBe("6box+8stack");
     expect(parseEntry("6box+8stack", boxes)).toEqual({ a: "6", b: "8" });
     expect(parseEntry("7box+10stack", boxes)).toEqual({ a: "7", b: "10" });
+  });
+
+  it("keeps a trailing decimal while typing so 1.5 can be entered", () => {
+    expect(sanitizeQty("1.")).toBe("1.");
+    expect(sanitizeQty("1.5.2")).toBe("1.52");
+    const tubs = entrySpec("tubs + %");
+    expect(parseEntry(formatEntry("1.", "", tubs), tubs)).toEqual({ a: "1.", b: "" });
+    expect(entryComplete("1.", tubs)).toBe(false);
+    expect(entryComplete("31+95%", tubs)).toBe(true);
+    expect(entryComplete("31", tubs)).toBe(false);
+    expect(entryComplete("7", entrySpec("tubs"))).toBe(true);
   });
 
   it("fills blank unit from defaults without wiping a manager override", () => {

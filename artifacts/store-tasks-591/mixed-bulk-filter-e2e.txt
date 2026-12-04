@@ -1,0 +1,9 @@
+day 2026-12-04 me=cu198109189 assignee=cu101396391
+photo-rule seed 200 needs_photo=True
+ids assigned=palmetto_2026-12-04_oaf84569fe6 unassigned=palmetto_2026-12-04_o41ce2c8163 photo=palmetto_2026-12-04_o16392a231d
+aged old+fresh
+after Mark done (pre-pick) assigned status=done unassigned status=open assignee=None
+mixed final assigned=done unassigned=done unassigned_assignee=cu101396391
+photo path after who: status=open assignee=cu101396391 needs_photo=True
+filter 3d: old_visible=False fresh_visible=True
+MIXED+FILTER E2E OK

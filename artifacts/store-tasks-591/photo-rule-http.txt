@@ -1,0 +1,7 @@
+manager day 2026-12-04 (staff ids only)
+--- manager sets needs_photo true on one-off ---
+POST /v1/tasks/photo-rule → 200
+{"tasks":[{"id":"palmetto_2026-12-04_oa3d47208bb","title":"PR592 photo-rule proof","needs_photo":true}]}
+--- manager clears needs_photo ---
+POST /v1/tasks/photo-rule → 200
+{"tasks":[{"id":"palmetto_2026-12-04_oa3d47208bb","title":"PR592 photo-rule proof","needs_photo":false}]}

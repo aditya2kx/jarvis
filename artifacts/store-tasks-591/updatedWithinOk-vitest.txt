@@ -1,0 +1,15 @@
+
+> store-tasks@0.1.0 test
+> vitest run --run src/ui.updatedLabel.test.ts
+
+ DEPRECATED  "environmentMatchGlobs" is deprecated. Use `test.projects` to define different configurations instead.
+
+ RUN  v3.2.7 /Users/adiniekkajj/Documents/build-workspace/jarvis-wt-fix-as-i-am-opening-houston-store/apps/store-tasks
+
+ ✓ src/ui.updatedLabel.test.ts (6 tests) 8ms
+
+ Test Files  1 passed (1)
+      Tests  6 passed (6)
+   Start at  10:59:10
+   Duration  403ms (transform 21ms, setup 0ms, collect 65ms, tests 8ms, environment 198ms, prepare 34ms)
+

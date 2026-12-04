@@ -1,0 +1,18 @@
+assignee staff:cu101396391
+tasks [('cu_1dg3gr5aanf', 'Check that Chia/Oat stock is up to PAR for mo'), ('cu_1dg3gr5aacy', 'BOH wipe down tables, sweep & mop')]
+assign 200 {'cu_1dg3gr5aanf': 'cu101396391', 'cu_1dg3gr5aacy': 'cu101396391'}
+complete:
+  200 cu_1dg3gr5aanf done by staff:manager
+  200 cu_1dg3gr5aacy done by staff:manager
+reopen:
+  200 cu_1dg3gr5aanf open
+  200 cu_1dg3gr5aacy open
+--- one-off + photo-rule ---
+add 200 palmetto_2026-12-04_o2ec7314d56
+photo-rule 200 [{'id': 'palmetto_2026-12-04_o2ec7314d56', 'needs_photo': True, 'title': 'E2E photo rule one-off'}]
+E2E OK
+
+--- UI Playwright (localhost:5175) ---
+created one-offs Bulk demo alpha/beta, assigned, selected both, Mark done
+server {'palmetto_2026-12-04_o2d8b885cbd': 'done', 'palmetto_2026-12-04_o309e2f5f8d': 'done'}
+UI E2E OK

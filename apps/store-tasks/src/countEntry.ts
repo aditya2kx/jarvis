@@ -57,24 +57,43 @@ export function withDefaultUnit<T extends { name: string; section?: string | nul
   return { ...item, unit };
 }
 
+/** Digits with at most one decimal point — keeps a trailing "." so staff can type 1.5. */
+export function sanitizeQty(raw: string): string {
+  let s = raw.replace(/[^\d.]/g, "");
+  const dot = s.indexOf(".");
+  if (dot !== -1) s = s.slice(0, dot + 1) + s.slice(dot + 1).replace(/\./g, "");
+  return s;
+}
+
+/** Incomplete decimals while typing ("1.") still round-trip through parse/format. */
+const QTY = String.raw`(\d+\.?\d*|\.\d*)`;
+
 /** Pull quantities out of a stored free-text value (Austin legacy or new). */
 export function parseEntry(raw: string | undefined, spec: CountEntrySpec): { a: string; b: string } {
   const s = (raw || "").trim();
   if (!s) return { a: "", b: "" };
   if (spec.mode === "whole_pct") {
-    const m = s.match(/^(\d+(?:\.\d+)?)\s*\+\s*(\d+(?:\.\d+)?)\s*%?$/);
+    const m = s.match(new RegExp(`^${QTY}\\s*\\+\\s*${QTY}\\s*%?$`));
     if (m) return { a: m[1], b: m[2] };
-    const only = s.match(/^(\d+(?:\.\d+)?)/);
+    const only = s.match(new RegExp(`^${QTY}`));
     return { a: only?.[1] ?? "", b: "" };
   }
   if (spec.mode === "pair") {
-    const m = s.match(/^(\d+(?:\.\d+)?)\s*(?:box|boxes)?\s*\+\s*(\d+(?:\.\d+)?)\s*(?:stack|stacks)?$/i);
+    const m = s.match(new RegExp(`^${QTY}\\s*(?:box|boxes)?\\s*\\+\\s*${QTY}\\s*(?:stack|stacks)?$`, "i"));
     if (m) return { a: m[1], b: m[2] };
-    const only = s.match(/^(\d+(?:\.\d+)?)/);
+    const only = s.match(new RegExp(`^${QTY}`));
     return { a: only?.[1] ?? "", b: "" };
   }
-  const m = s.match(/^(\d+(?:\.\d+)?)/);
+  const m = s.match(new RegExp(`^${QTY}`));
   return { a: m?.[1] ?? s, b: "" };
+}
+
+/** True when every quantity the field needs is a finished number (no blank, no trailing "."). */
+export function entryComplete(raw: string | undefined, spec: CountEntrySpec): boolean {
+  const { a, b } = parseEntry(raw, spec);
+  const done = (q: string) => Boolean(q) && !q.endsWith(".") && !Number.isNaN(Number(q));
+  if (spec.mode === "number") return done(a);
+  return done(a) && done(b);
 }
 
 /** Build the stored string inventory / Slack already understand. */

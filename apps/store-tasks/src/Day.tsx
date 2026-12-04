@@ -5,13 +5,13 @@ import { CountForm } from "./Count";
 import { FeedbackButton } from "./Feedback";
 import { ProjectSwitch, storeKey, usePlaces } from "./Projects";
 import { shrink } from "./Photos";
-import { AddRow, DetailPane, FilterBar, matchesWords, SearchBox, searchWords, TaskRow } from "./parts";
+import { AddRow, DetailPane, FilterBar, FilterSelect, matchesWords, SearchBox, searchWords, TaskRow } from "./parts";
 import { PersonPicker } from "./People";
 import { applyPending, flush, loadQueue, push, type Pending } from "./queue";
 import { setWhere, track } from "./steps";
 import { TaskDetail } from "./TaskDetail";
 import { blankDraft, TaskForm, type TaskDraft } from "./TaskForm";
-import { addDays, Avatar, Button, cx, dayLabel, firstName, Notice, shiftTone, time, Toast, useWide } from "./ui";
+import { addDays, Avatar, Button, cx, dayLabel, firstName, Notice, shiftTone, time, Toast, updatedLabel, updatedWithinOk, useWide } from "./ui";
 
 const REFRESH_MS = 60 * 1000;
 const TOAST_MS = 2800;
@@ -29,6 +29,16 @@ function cheer(key: string) {
 
 const FILTERS = ["all", "mine", "unassigned"] as const;
 type Filter = (typeof FILTERS)[number];
+/** How far back `updated_at` may be to stay on the list. */
+const UPDATED = ["any", "1", "3", "7", "custom"] as const;
+type UpdatedWindow = (typeof UPDATED)[number];
+const UPDATED_LABEL: Record<UpdatedWindow, string> = {
+  any: "Updated · any time",
+  "1": "Updated · last day",
+  "3": "Updated · last 3 days",
+  "7": "Updated · last 7 days",
+  custom: "Updated · custom…",
+};
 
 const cacheKey = (date: string) => `st.day.${date}`;
 const readCache = (date: string): Day | null => JSON.parse(localStorage.getItem(cacheKey(date)) ?? "null");
@@ -70,6 +80,10 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
   const [shift, setShift] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [hideDone, setHideDone] = useState(false);
+  const [updatedWithin, setUpdatedWithin] = useState<UpdatedWindow>("any");
+  const [customFrom, setCustomFrom] = useState("");
+  const [customTo, setCustomTo] = useState("");
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
   const [query, setQuery] = useState("");
   const [unfolded, setUnfolded] = useState<Set<string>>(() => new Set());
   const [open, setOpen] = useState<string | null>(null);
@@ -107,6 +121,7 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
 
   useEffect(() => {
     setServer(readCache(date));
+    setPicked(new Set());
     refresh();
     const timer = window.setInterval(refresh, REFRESH_MS);
     const wake = () => document.visibilityState === "visible" && refresh();
@@ -121,6 +136,10 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
 
   const day = useMemo(() => (server && server.date === date ? applyPending(server, queue) : null), [server, queue, date]);
   const activeShift = shift ?? (day ? currentShift(day) : null);
+
+  useEffect(() => {
+    setPicked(new Set());
+  }, [activeShift, filter, updatedWithin, hideDone]);
   const tasks = useMemo(() => (day ? day.tasks.filter((t) => t.shift === activeShift) : []), [day, activeShift]);
   const scheduled = useMemo(() => new Set(Object.values(day?.teams ?? {}).flatMap((team) => team.map((m) => m.id ?? ""))), [day]);
   const openTask = day?.tasks.find((t) => t.id === open) ?? null;
@@ -211,9 +230,67 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
       navigator.vibrate?.(12);
       change(...ids.map((id) => ({ id, kind: "complete" as const })));
     }
+    setPicked(new Set());
   };
   const replaceTask = (t: Task) => setServer((d) => (d ? { ...d, tasks: d.tasks.map((x) => (x.id === t.id ? t : x)) } : d));
   const pickFor = (t: Task) => setPicking({ title: "Who is doing this?", ids: [t.id], current: t.assignee_id });
+  const flipPick = (id: string) =>
+    setPicked((s) => {
+      const next = new Set(s);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  const updatedOk = (t: Task) => updatedWithinOk(t.updated_at, updatedWithin, customFrom, customTo);
+
+  const bulkDone = () => {
+    const chosen = tasks.filter((t) => picked.has(t.id) && t.status === "open" && !isPlanned(t));
+    const needWho = chosen.filter((t) => !t.assignee_id);
+    const ready = chosen.filter((t) => t.assignee_id && !(t.needs_photo && !t.photos?.length));
+    const needPhoto = chosen.length - needWho.length - ready.length;
+    if (ready.length) {
+      navigator.vibrate?.(12);
+      change(...ready.map((t) => ({ id: t.id, kind: "complete" as const })));
+    }
+    const bits: string[] = [];
+    if (ready.length) bits.push(ready.length === 1 ? "Marked done" : `${ready.length} marked done`);
+    if (needPhoto > 0) bits.push(`${needPhoto} need a photo first — open each one`);
+    if (bits.length) setToast(bits.join(" · "));
+    if (needWho.length) {
+      // Mirror single-task toggle: do not auto-complete after assign when a photo is still required.
+      const thenComplete = needWho.every((t) => !(t.needs_photo && !t.photos?.length));
+      setPicking({ title: "Who is doing these?", ids: needWho.map((t) => t.id), current: null, thenComplete });
+      return;
+    }
+    if (ready.length) setPicked(new Set());
+  };
+
+  const bulkReopen = () => {
+    const chosen = tasks.filter((t) => picked.has(t.id) && t.status === "done" && !isPlanned(t));
+    const allowed = chosen.filter((t) => isManager || t.completed_by === me || t.ticked_by === me);
+    if (!allowed.length) {
+      setError(chosen.length ? "Only the person who ticked it or a manager can undo it." : "Nothing selected to reopen.");
+      return;
+    }
+    change(...allowed.map((t) => ({ id: t.id, kind: "reopen" as const })));
+    setPicked(new Set());
+    setToast(allowed.length === 1 ? "Reopened" : `${allowed.length} reopened`);
+  };
+
+  const bulkPhoto = async (needs_photo: boolean) => {
+    const ids = [...picked];
+    if (!ids.length) return;
+    try {
+      setError("");
+      await api.setPhotoRule(session.token, ids, needs_photo);
+      setToast(needs_photo ? "Photo required" : "Photo optional");
+      setPicked(new Set());
+      await refresh();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
 
   if (!day) {
     if (offline) return <div className="flex min-h-full items-center justify-center p-6 text-muted-foreground">No connection, and this day is not saved on the device yet.</div>;
@@ -242,7 +319,10 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
   const words = searchWords(query);
   const found = (t: Task) => matchesWords(words, t.title);
   const matches = (t: Task) =>
-    found(t) && (filter === "all" || (filter === "mine" ? t.assignee_id === me : !t.assignee_id)) && (!hideDone || t.status === "open");
+    found(t) &&
+    (filter === "all" || (filter === "mine" ? t.assignee_id === me : !t.assignee_id)) &&
+    (!hideDone || t.status === "open") &&
+    updatedOk(t);
   const shows = (t: Task) => matches(t) || childrenOf(t.id).some(matches);
   // Groups start folded; one opens by itself when only its steps match the search or filter.
   const isOpen = (t: Task) => unfolded.has(t.id) || ((words.length > 0 || !matches(t)) && childrenOf(t.id).some(matches));
@@ -284,9 +364,11 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
       expanded={sub ? undefined : isOpen(t)}
       onExpand={() => fold(t)}
       names={names}
+      today={day!.today}
       selected={t.id === open}
+      picked={picked.has(t.id)}
       readOnly={readOnly || isPlanned(t)}
-      onToggle={toggle}
+      onPick={readOnly || isPlanned(t) ? undefined : () => flipPick(t.id)}
       onOpen={setOpen}
       onAssign={pickFor}
     />
@@ -464,6 +546,24 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
             hideDone={hideDone}
             onHideDone={setHideDone}
           >
+            <FilterSelect
+              label="Updated"
+              value={updatedWithin}
+              options={UPDATED.map((id) => ({ id, label: UPDATED_LABEL[id] }))}
+              onChange={setUpdatedWithin}
+            />
+            {updatedWithin === "custom" && (
+              <span className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                <label className="flex items-center gap-1">
+                  From
+                  <input type="date" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} className="min-h-9 rounded-lg border border-border bg-card px-2" />
+                </label>
+                <label className="flex items-center gap-1">
+                  To
+                  <input type="date" value={customTo} onChange={(e) => setCustomTo(e.target.value)} className="min-h-9 rounded-lg border border-border bg-card px-2" />
+                </label>
+              </span>
+            )}
             {!readOnly && unassigned.length > 0 && (
               <Button
                 variant="outline"
@@ -645,7 +745,43 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
           }
         />
       )}
-      {canAdd && !openTask && !form && !picking && !counting && (
+      {picked.size > 0 && !openTask && !form && !picking && !counting && !readOnly && (
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 shadow-float">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-2">
+            <span className="mr-auto text-sm font-medium tabular-nums">{picked.size} selected</span>
+            <Button
+              variant="outline"
+              className="min-h-10"
+              onClick={() => setPicking({ title: "Who is doing these?", ids: [...picked], current: null })}
+            >
+              <Users className="size-4" />
+              Assign
+            </Button>
+            <Button variant="outline" className="min-h-10" onClick={bulkDone}>
+              <Check className="size-4" />
+              Mark done
+            </Button>
+            <Button variant="outline" className="min-h-10" onClick={bulkReopen}>
+              Reopen
+            </Button>
+            {isManager && (
+              <>
+                <Button variant="outline" className="min-h-10" onClick={() => bulkPhoto(true)}>
+                  <Camera className="size-4" />
+                  Need photo
+                </Button>
+                <Button variant="outline" className="min-h-10" onClick={() => bulkPhoto(false)}>
+                  Photo optional
+                </Button>
+              </>
+            )}
+            <button aria-label="Clear selection" onClick={() => setPicked(new Set())} className="rounded-full p-2 text-muted-foreground hover:bg-muted">
+              <X className="size-5" />
+            </button>
+          </div>
+        </div>
+      )}
+      {canAdd && !openTask && !form && !picking && !counting && picked.size === 0 && (
         <button
           onClick={openAdd}
           className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-4 z-30 flex min-h-12 items-center gap-2 rounded-full bg-primary px-5 text-[15px] font-semibold text-primary-foreground shadow-float transition active:scale-95 sm:hidden"
@@ -681,21 +817,24 @@ interface RowProps {
   expanded?: boolean;
   onExpand: () => void;
   names: Map<string, string>;
+  today: string;
   selected: boolean;
+  picked: boolean;
   readOnly: boolean;
-  onToggle: (t: Task) => void;
+  onPick?: () => void;
   onOpen: (id: string) => void;
   onAssign: (t: Task) => void;
 }
 
 const isPlanned = (t: Task) => t.source === "planned";
 
-function StoreRow({ task, sub, steps, expanded, onExpand, names, selected, readOnly, onToggle, onOpen, onAssign }: RowProps) {
+function StoreRow({ task, sub, steps, expanded, onExpand, names, today, selected, picked, readOnly, onPick, onOpen, onAssign }: RowProps) {
   const done = task.status === "done";
   const assignee = task.assignee_id ? names.get(task.assignee_id) : undefined;
   const photos = task.photos?.length ?? 0;
   const notes = task.comments?.length ?? 0;
   const meta = "flex items-center gap-1";
+  const updated = updatedLabel(task.updated_at, today);
   return (
     <TaskRow
       title={task.title}
@@ -703,9 +842,10 @@ function StoreRow({ task, sub, steps, expanded, onExpand, names, selected, readO
       pending={task.pending}
       sub={sub}
       selected={selected}
+      picked={picked}
       readOnly={readOnly}
       people={task.assignee_id && assignee ? [{ id: task.assignee_id, name: assignee }] : []}
-      onToggle={() => onToggle(task)}
+      onPick={onPick}
       onOpen={() => onOpen(task.id)}
       onAssign={() => onAssign(task)}
       expander={
@@ -733,6 +873,11 @@ function StoreRow({ task, sub, steps, expanded, onExpand, names, selected, readO
             <span className={cx(meta, "text-success")}>
               {[firstName(names.get(task.completed_by ?? "")), time(task.completed_at)].filter(Boolean).join(" · ")}
               {task.pending && " · not sent yet"}
+            </span>
+          )}
+          {updated && (
+            <span className={meta}>
+              {updated}
             </span>
           )}
           {steps.length > 0 && (

@@ -1007,6 +1007,34 @@ class Tasks:
         self.docs.set(st.TASKS, task_id, patch, merge=True)
         return self._task(task_id, store_id)
 
+    def set_photo_rule(self, store_id: str, task_ids: list[str], needs_photo: bool, staff: dict) -> list[dict]:
+        """Managers: turn photo-required on or off for several tasks. Recurring tasks change their
+        definition (from today on); one-day tasks change only themselves."""
+        if staff["role"] != auth.MANAGER:
+            raise auth.AuthError("only a manager can change the photo rule", 403)
+        if not task_ids or len(task_ids) > MAX_ASSIGN:
+            raise Invalid(f"pick between 1 and {MAX_ASSIGN} tasks")
+        out = []
+        seen_templates: set[str] = set()
+        for tid in dict.fromkeys(task_ids):
+            t = self._task(tid, store_id)
+            if t.get("template_id"):
+                if t["template_id"] in seen_templates:
+                    out.append(self._task(tid, store_id))
+                    continue
+                seen_templates.add(t["template_id"])
+                tpl = self.docs.get(st.TEMPLATES, t["template_id"])
+                if tpl is None or tpl.get("store") != store_id:
+                    raise NotFound("template")
+                self.save_template(store_id, {**tpl, "needs_photo": bool(needs_photo)}, staff["sid"])
+            elif t.get("source") == "clickup":
+                raise Invalid("this task's photo rule is on its repeating definition — open Edit task")
+            else:
+                self.docs.set(st.TASKS, tid, {
+                    "needs_photo": bool(needs_photo), "updated_at": self.now().isoformat()}, merge=True)
+            out.append(self._task(tid, store_id))
+        return out
+
     # ── closing count ───────────────────────────────────────────────────────
 
     def _count_person(self, store_id: str, staff: dict, data: dict) -> str:
@@ -1019,13 +1047,32 @@ class Tasks:
         self._assignee(store_id, who)
         return who
 
+    @staticmethod
+    def _count_value_complete(raw: str, unit: str | None) -> bool:
+        """A stock field is done when every quantity it asks for is a finished number."""
+        s = (raw or "").strip()
+        if not s:
+            return False
+        u = (unit or "").strip()
+        if re.search(r"tubs\s*\+\s*%|%\s*open", u, re.I):
+            return bool(re.fullmatch(r"\d+(?:\.\d+)?\+\d+(?:\.\d+)?%?", s))
+        if re.search(r"boxes?\s*\+\s*stacks?", u, re.I):
+            return bool(re.fullmatch(r"\d+(?:\.\d+)?(?:box|boxes)?\+\d+(?:\.\d+)?(?:stack|stacks)?", s, re.I))
+        return bool(re.match(r"^\d+(?:\.\d+)?", s))
+
     def submit_count(self, store_id: str, day: datetime.date, data: dict, staff: dict) -> dict:
         cfg = self.store(store_id)
-        known = {i["id"] for i in cfg.count_items}
+        catalog = list(self.count_items(store_id))
+        known = {i["id"]: i for i in catalog}
         items = {k: str(v).strip() for k, v in (data.get("items") or {}).items()
                  if k in known and str(v).strip()}
-        if not items:
-            raise Invalid("enter at least one count")
+        missing = [i["name"] for i in catalog
+                   if not self._count_value_complete(items.get(i["id"], ""), i.get("unit"))]
+        if missing:
+            raise Invalid(
+                f"fill every field ({len(catalog) - len(missing)}/{len(catalog)} done) — "
+                f"still need: {', '.join(missing[:6])}"
+                + ("…" if len(missing) > 6 else ""))
         by = self._count_person(store_id, staff, data)
         stamp = self.now()
         doc_id = f"{store_id}_{day.isoformat()}"

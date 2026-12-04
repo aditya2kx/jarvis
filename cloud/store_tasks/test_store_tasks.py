@@ -808,7 +808,8 @@ def test_closing_update_follows_the_form_sections_and_posts_again_when_resent(en
     assert [(i["id"], i.get("section")) for i in placed] == [
         (FIELD, "Bases"), ("b-mango", "Bases"), ("f-mango", "Fruit"), ("new", None)]
     tasks.put_store(dataclasses.replace(tasks.store("palmetto"), count_items=placed))
-    env.client.put("/v1/counts/2026-11-19", json={"items": count["items"], "notes": {"shift": "Steady", "low": "oat milk"}},
+    full = {**count["items"], "new": "2"}
+    env.client.put("/v1/counts/2026-11-19", json={"items": full, "notes": {"shift": "Steady", "low": "oat milk"}},
                    headers=env.crew_h)
     sent = []
     send = lambda c, t: sent.append(t)
@@ -817,8 +818,22 @@ def test_closing_update_follows_the_form_sections_and_posts_again_when_resent(en
     assert "Running low: oat milk · Out of: None" in sent[0] and "**FRUIT**\n*   Mango: 8 palettes" in sent[0]
     assert summaries.post_due(tasks, "palmetto", send) == []
     env.clock.at += datetime.timedelta(minutes=5)
-    env.client.put("/v1/counts/2026-11-19", json={"items": {FIELD: "24"}}, headers=env.crew_h)
+    env.client.put("/v1/counts/2026-11-19", json={"items": {**full, FIELD: "24+10%"}}, headers=env.crew_h)
     assert len(summaries.post_due(tasks, "palmetto", send)) == 1
+
+
+def test_closing_count_requires_every_stock_field(env):
+    """Staff must fill every field; tubs+% needs both numbers. Partial → 400."""
+    c = env.client
+    cfg = env.tasks.store("palmetto")
+    env.tasks.put_store(dataclasses.replace(cfg, count_items=(
+        {"id": FIELD, "name": "Açaí", "kind": "text", "section": "Bases", "unit": "tubs + %"},
+        {"id": "blade", "name": "Blade", "kind": "text", "section": "Bases", "unit": "tubs"},
+    )))
+    assert c.put("/v1/counts/2026-11-19", json={"items": {FIELD: "30+50%"}}, headers=env.crew_h).status_code == 400
+    assert c.put("/v1/counts/2026-11-19", json={"items": {FIELD: "30", "blade": "1"}}, headers=env.crew_h).status_code == 400
+    ok = c.put("/v1/counts/2026-11-19", json={"items": {FIELD: "30+50%", "blade": "1"}}, headers=env.crew_h)
+    assert ok.status_code == 200 and ok.get_json()["count"]["items"]["blade"] == "1"
 
 
 def test_internal_one_off_is_idempotent_by_key(env):
@@ -1586,6 +1601,25 @@ def test_manager_updates_one_off_from_task_sheet(env):
     # ClickUp-sourced task → 400
     env.tasks.docs.set(st.TASKS, tid, {"source": "clickup"}, merge=True)
     assert c.patch(f"/v1/tasks/{tid}", json={"title": "Nope"}, headers=env.boss_h).status_code == 400
+
+
+def test_manager_sets_photo_rule_on_several_tasks(env):
+    """Bulk select → Needs photo: one-offs and recurring definitions; crew → 403."""
+    c = env.client
+    one = env.tasks.add_one_off(
+        "palmetto", {"title": "Fix sign", "date": "2026-11-19", "shift": "closing"}, env.boss["id"])
+    c.get("/v1/days/2026-11-19", headers=env.boss_h)
+    tid = "palmetto_2026-11-19_t5"  # recurring Mop
+    assert c.post("/v1/tasks/photo-rule", json={"task_ids": [one["id"], tid], "needs_photo": True},
+                  headers=env.crew_h).status_code == 403
+    got = c.post("/v1/tasks/photo-rule", json={"task_ids": [one["id"], tid], "needs_photo": True},
+                 headers=env.boss_h).get_json()["tasks"]
+    by_id = {t["id"]: t for t in got}
+    assert by_id[one["id"]]["needs_photo"] is True
+    assert by_id[tid]["needs_photo"] is True
+    assert env.tasks.docs.get(st.TEMPLATES, "t5")["needs_photo"] is True
+    c.post("/v1/tasks/photo-rule", json={"task_ids": [one["id"]], "needs_photo": False}, headers=env.boss_h)
+    assert env.tasks.docs.get(st.TASKS, one["id"])["needs_photo"] is False
 
 
 def test_promote_one_off_to_repeating_removes_the_day_copy(env):

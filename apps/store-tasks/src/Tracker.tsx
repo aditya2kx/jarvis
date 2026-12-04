@@ -612,20 +612,35 @@ function ProjectDetail({ project, item, names, onSave, onChanged, onToggle, onSt
 
 interface AddSheetProps {
   project: Project;
-  /** Starts at the check step with these (a duplicate); empty starts with the text box. */
+  /** Duplicate fills the one-task form; several drafts open the review step. Empty starts a blank form. */
   initial: TrackerDraft[];
   onAdded: () => void;
   onClose: () => void;
 }
 
-/** Type or paste, check how it was split up, then add. */
+const blankDraft = (me: string): TrackerDraft => ({
+  title: "",
+  detail: "",
+  owners: [me],
+  tags: [],
+  due: null,
+  priority: null,
+  repeat: null,
+});
+
+/** One full form by default. Paste-several is opt-in for meeting notes. */
 function AddSheet({ project, initial, onAdded, onClose }: AddSheetProps) {
-  const { members } = project;
+  const { members, tags, me } = project;
+  const [mode, setMode] = useState<"form" | "paste" | "review">(initial.length > 1 ? "review" : "form");
+  const [draft, setDraft] = useState<TrackerDraft>(() =>
+    initial.length === 1 ? { ...blankDraft(me), ...initial[0], owners: initial[0].owners.length ? initial[0].owners : [me] } : blankDraft(me),
+  );
   const [text, setText] = useState("");
-  const [drafts, setDrafts] = useState<TrackerDraft[] | null>(initial.length ? initial : null);
+  const [drafts, setDrafts] = useState<TrackerDraft[] | null>(initial.length > 1 ? initial : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const example = members.length > 1 ? `${firstName(members[0].name)} + ${firstName(members[1].name)}` : "a name";
+  const patch = (p: Partial<TrackerDraft>) => setDraft((d) => ({ ...d, ...p }));
 
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -638,79 +653,182 @@ function AddSheet({ project, initial, onAdded, onClose }: AddSheetProps) {
       setBusy(false);
     }
   };
-  const check = () =>
+  const reviewPaste = () =>
     run(async () => {
       const { items } = await api.projectParse(project.id, text);
-      if (!items.length) throw new Error("No tasks found. Put each task on its own line.");
+      if (!items.length) throw new Error("No tasks found. Put each task on its own line, or indent lines under a title for points.");
       setDrafts(items);
+      setMode("review");
     });
-  const add = () =>
+  const addOne = () =>
+    run(async () => {
+      await api.projectAdd(project.id, [draft]);
+      track("action", "add 1 project task");
+      onAdded();
+    });
+  const addMany = () =>
     run(async () => {
       await api.projectAdd(project.id, drafts ?? []);
       track("action", `add ${drafts?.length} project tasks`);
       onAdded();
     });
-  const edit = (n: number, patch: Partial<TrackerDraft>) => setDrafts((d) => d && d.map((x, i) => (i === n ? { ...x, ...patch } : x)));
+  const editMany = (n: number, p: Partial<TrackerDraft>) => setDrafts((d) => d && d.map((x, i) => (i === n ? { ...x, ...p } : x)));
 
-  if (!drafts) {
+  if (mode === "paste") {
     return (
-      <Sheet title="Add tasks" onClose={onClose}>
+      <Sheet title="Add several from notes" onClose={onClose}>
         <div className="space-y-4">
+          <Notice>
+            Each numbered or plain line becomes its own task. Indent a line (or put it under a title) to make it a point of the task above — not a new task.
+          </Notice>
           <textarea
             rows={9}
             autoFocus
             value={text}
             onChange={(e) => setText(e.target.value)}
-            aria-label="Tasks, one per line, or pasted meeting notes"
-            placeholder={`One task per line, or paste your meeting notes.\n\n${example}\n1. First task\n2. Second task`}
+            aria-label="Meeting notes to split into tasks"
+            placeholder={`${example}\n1. First task\n   - a point of the first\n2. Second task`}
             className={cx(inputClass, "py-2.5 leading-relaxed")}
           />
-          <p className="text-sm text-muted-foreground">A line with only names ({example}) sets who is doing the tasks under it. Without one, they are yours. Indented lines become points of the task above.</p>
+          <p className="text-sm text-muted-foreground">
+            A line with only names ({example}) sets who owns the tasks under it. Without one, they are yours.
+          </p>
           {error && <Notice tone="error">{error}</Notice>}
-          <Button className="min-h-12 w-full text-base" disabled={busy || !text.trim()} onClick={check}>
-            {busy ? "Checking…" : "Check the tasks"}
-          </Button>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Button variant="outline" className="sm:flex-1" onClick={() => { setMode("form"); setError(""); }}>
+              Back to one task
+            </Button>
+            <Button className="min-h-12 flex-1 text-base" disabled={busy || !text.trim()} onClick={reviewPaste}>
+              {busy ? "Reading…" : "Review tasks"}
+            </Button>
+          </div>
         </div>
       </Sheet>
     );
   }
-  return (
-    <Sheet title={`Add ${drafts.length} ${drafts.length === 1 ? "task" : "tasks"}`} onClose={onClose}>
-      <div className="space-y-4">
-        <ul className="space-y-3">
-          {drafts.map((d, n) => (
-            <li key={n} className="space-y-2 rounded-xl border border-border p-3">
-              <div className="flex items-start gap-2">
-                <textarea rows={rowsFor(d.title, 6)} aria-label="Task" value={d.title} onChange={(e) => edit(n, { title: e.target.value })} className={cx(inputClass, "flex-1 py-2 leading-snug")} />
-                <button aria-label="Leave this one out" onClick={() => setDrafts(drafts.filter((_, i) => i !== n))} className="rounded-full p-2.5 text-muted-foreground hover:bg-muted">
-                  <X className="size-4" />
-                </button>
-              </div>
-              {d.detail && <p className="whitespace-pre-wrap pl-1 text-sm text-muted-foreground">{d.detail}</p>}
-              <div className="flex flex-wrap gap-2">
-                {members.map((m) => (
-                  <Chip key={m.id} on={d.owners.includes(m.id)} onClick={() => edit(n, { owners: flip(d.owners, m.id) })}>
-                    {firstName(m.name)}
-                  </Chip>
-                ))}
-                {d.tags.map((t) => (
-                  <span key={t} className="flex min-h-10 items-center rounded-full bg-muted px-3 text-sm font-medium text-muted-foreground">
-                    {t}
-                  </span>
-                ))}
-              </div>
-            </li>
-          ))}
-        </ul>
-        {error && <Notice tone="error">{error}</Notice>}
-        <div className="flex gap-2">
-          <Button variant="outline" onClick={() => setDrafts(null)}>
-            Back
-          </Button>
-          <Button className="min-h-12 flex-1 text-base" disabled={busy || drafts.length === 0 || drafts.some((d) => !d.title.trim())} onClick={add}>
-            {busy ? "Adding…" : `Add ${drafts.length} ${drafts.length === 1 ? "task" : "tasks"}`}
-          </Button>
+
+  if (mode === "review" && drafts) {
+    return (
+      <Sheet title={`Review ${drafts.length} ${drafts.length === 1 ? "task" : "tasks"}`} onClose={onClose}>
+        <div className="space-y-4">
+          <ul className="space-y-3">
+            {drafts.map((d, n) => (
+              <li key={n} className="space-y-2 rounded-xl border border-border p-3">
+                <div className="flex items-start gap-2">
+                  <textarea rows={rowsFor(d.title, 6)} aria-label="Task" value={d.title} onChange={(e) => editMany(n, { title: e.target.value })} className={cx(inputClass, "flex-1 py-2 leading-snug")} />
+                  <button aria-label="Leave this one out" onClick={() => setDrafts(drafts.filter((_, i) => i !== n))} className="rounded-full p-2.5 text-muted-foreground hover:bg-muted">
+                    <X className="size-4" />
+                  </button>
+                </div>
+                {d.detail && <p className="whitespace-pre-wrap pl-1 text-sm text-muted-foreground">{d.detail}</p>}
+                <div className="flex flex-wrap gap-2">
+                  {members.map((m) => (
+                    <Chip key={m.id} on={d.owners.includes(m.id)} onClick={() => editMany(n, { owners: flip(d.owners, m.id) })}>
+                      {firstName(m.name)}
+                    </Chip>
+                  ))}
+                  {d.tags.map((t) => (
+                    <span key={t} className="flex min-h-10 items-center rounded-full bg-muted px-3 text-sm font-medium text-muted-foreground">
+                      {t}
+                    </span>
+                  ))}
+                </div>
+              </li>
+            ))}
+          </ul>
+          {error && <Notice tone="error">{error}</Notice>}
+          <div className="flex gap-2">
+            <Button
+              variant="outline"
+              onClick={() => {
+                setDrafts(null);
+                setMode(text.trim() ? "paste" : "form");
+              }}
+            >
+              Back
+            </Button>
+            <Button className="min-h-12 flex-1 text-base" disabled={busy || drafts.length === 0 || drafts.some((d) => !d.title.trim())} onClick={addMany}>
+              {busy ? "Adding…" : `Add ${drafts.length} ${drafts.length === 1 ? "task" : "tasks"}`}
+            </Button>
+          </div>
         </div>
+      </Sheet>
+    );
+  }
+
+  return (
+    <Sheet wide title="Add a task" onClose={onClose}>
+      <div className="space-y-4">
+        <Field label="What needs doing">
+          <textarea
+            rows={rowsFor(draft.title, 4)}
+            autoFocus
+            value={draft.title}
+            onChange={(e) => patch({ title: e.target.value })}
+            placeholder="Short title"
+            className={cx(inputClass, "py-2 leading-snug")}
+          />
+        </Field>
+        <Field label="Points (optional)">
+          <textarea
+            rows={rowsFor(draft.detail, 10)}
+            value={draft.detail}
+            onChange={(e) => patch({ detail: e.target.value })}
+            placeholder={"One point per line\n- Improve guidance\n- Decide which tasks need a photo"}
+            className={cx(inputClass, "py-2 leading-relaxed")}
+          />
+        </Field>
+        <Section title="Who is doing it">
+          <div className="flex flex-wrap gap-2">
+            {members.map((m) => (
+              <Chip key={m.id} on={draft.owners.includes(m.id)} onClick={() => patch({ owners: flip(draft.owners, m.id) })}>
+                {firstName(m.name)}
+              </Chip>
+            ))}
+          </div>
+        </Section>
+        <Section title="Priority">
+          <div className="flex flex-wrap gap-2">
+            {PRIORITIES.map((p) => (
+              <Chip key={p} on={draft.priority === p} onClick={() => patch({ priority: draft.priority === p ? null : p })}>
+                <Flag className={cx("size-4 fill-current", PRIORITY[p].tone)} />
+                {PRIORITY[p].label}
+              </Chip>
+            ))}
+          </div>
+        </Section>
+        <Section title={tags.length ? "Store, due date and repeat" : "Due date and repeat"}>
+          <div className="flex flex-wrap items-center gap-2">
+            {tags.map((t) => (
+              <Chip key={t} on={draft.tags.includes(t)} onClick={() => patch({ tags: flip(draft.tags, t) })}>
+                {t}
+              </Chip>
+            ))}
+            <Input type="date" aria-label="Due date" value={draft.due ?? ""} onChange={(e) => patch({ due: e.target.value || null })} className="w-44" />
+          </div>
+          <div className="mt-4">
+            <RepeatFields
+              value={draft.repeat ?? null}
+              onChange={(repeat) => patch({ repeat })}
+              date={draft.due ?? today()}
+              allowOnce
+              onceLabel="Once"
+              onceHint="Open until it is done."
+              repeatHint="When it is ticked, a fresh copy is added for the next time."
+            />
+          </div>
+        </Section>
+        {error && <Notice tone="error">{error}</Notice>}
+        <Button className="min-h-12 w-full text-base" disabled={busy || !draft.title.trim()} onClick={addOne}>
+          {busy ? "Adding…" : "Add task"}
+        </Button>
+        <button
+          type="button"
+          onClick={() => { setMode("paste"); setError(""); }}
+          className="w-full text-center text-sm font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+        >
+          Or add several from meeting notes…
+        </button>
       </div>
     </Sheet>
   );

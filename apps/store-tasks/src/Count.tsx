@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, isOffline, SHOP, type Bootstrap, type Count, type CountItem, type Session } from "./api";
-import { displayEntry, entrySpec, formatEntry, parseEntry, withDefaultUnit } from "./countEntry";
+import { displayEntry, entryComplete, entrySpec, formatEntry, parseEntry, sanitizeQty, withDefaultUnit } from "./countEntry";
 import { PersonPicker } from "./People";
 import { AddPhotos, PhotoGrid } from "./Photos";
 import { TaskSteps, WhoButton } from "./parts";
@@ -39,22 +39,32 @@ function Qty({
   disabled,
   onChange,
   ariaLabel,
+  narrow,
 }: {
   value: string;
   disabled: boolean;
   onChange: (v: string) => void;
   ariaLabel: string;
+  /** Second quantity (% / stacks) — still tappable, not crushed. */
+  narrow?: boolean;
 }) {
   return (
-    <Input
+    <input
+      type="text"
       inputMode="decimal"
+      enterKeyHint="next"
       autoComplete="off"
       autoCapitalize="off"
+      autoCorrect="off"
+      spellCheck={false}
       disabled={disabled}
       aria-label={ariaLabel}
       value={value}
-      onChange={(e) => onChange(e.target.value.replace(/[^\d.]/g, ""))}
-      className="min-w-0 flex-1 tabular-nums"
+      onChange={(e) => onChange(sanitizeQty(e.target.value))}
+      className={cx(
+        "min-h-11 shrink-0 rounded-lg border border-border bg-card px-3 text-base tabular-nums transition-colors hover:border-ring disabled:opacity-60",
+        narrow ? "w-16 sm:w-20" : "w-24 sm:w-28",
+      )}
     />
   );
 }
@@ -64,12 +74,14 @@ function CountFieldRow({
   value,
   yesterday,
   readOnly,
+  missing,
   onChange,
 }: {
   item: CountItem;
   value: string;
   yesterday?: string;
   readOnly: boolean;
+  missing: boolean;
   onChange: (next: string) => void;
 }) {
   const field = withDefaultUnit(item);
@@ -84,7 +96,12 @@ function CountFieldRow({
 
   return (
     <Field label={field.name}>
-      <div className="flex flex-wrap items-center gap-2">
+      <div
+        className={cx(
+          "flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-lg",
+          missing && !readOnly && "ring-1 ring-destructive/40 ring-offset-2 ring-offset-card",
+        )}
+      >
         {spec.mode === "number" && (
           <>
             <Qty value={parts.a} disabled={readOnly} onChange={(v) => setPart("a", v)} ariaLabel={field.name} />
@@ -96,7 +113,7 @@ function CountFieldRow({
             <Qty value={parts.a} disabled={readOnly} onChange={(v) => setPart("a", v)} ariaLabel={`${field.name} whole`} />
             <span className="shrink-0 text-sm text-muted-foreground">{spec.unitA}</span>
             <span className="text-muted-foreground">+</span>
-            <Qty value={parts.b} disabled={readOnly} onChange={(v) => setPart("b", v)} ariaLabel={`${field.name} open percent`} />
+            <Qty narrow value={parts.b} disabled={readOnly} onChange={(v) => setPart("b", v)} ariaLabel={`${field.name} open percent`} />
             <span className="shrink-0 text-sm text-muted-foreground">{spec.unitB}</span>
           </>
         )}
@@ -105,12 +122,12 @@ function CountFieldRow({
             <Qty value={parts.a} disabled={readOnly} onChange={(v) => setPart("a", v)} ariaLabel={`${field.name} ${spec.unitA}`} />
             <span className="shrink-0 text-sm text-muted-foreground">{spec.unitA}</span>
             <span className="text-muted-foreground">+</span>
-            <Qty value={parts.b} disabled={readOnly} onChange={(v) => setPart("b", v)} ariaLabel={`${field.name} ${spec.unitB}`} />
+            <Qty narrow value={parts.b} disabled={readOnly} onChange={(v) => setPart("b", v)} ariaLabel={`${field.name} ${spec.unitB}`} />
             <span className="shrink-0 text-sm text-muted-foreground">{spec.unitB}</span>
           </>
         )}
         {yday && (
-          <span className="w-full text-xs tabular-nums text-muted-foreground sm:ml-auto sm:w-auto" title="Last count">
+          <span className="basis-full text-xs tabular-nums text-muted-foreground sm:ml-auto sm:basis-auto" title="Last count">
             last {yday}
           </span>
         )}
@@ -125,6 +142,7 @@ export function CountForm({ boot, session, date, names, readOnly, tryout, onClos
   const [yesterday, setYesterday] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [tried, setTried] = useState(false);
   const [picking, setPicking] = useState(false);
   const me = session.staff.id;
   const shop = me === SHOP;
@@ -152,13 +170,20 @@ export function CountForm({ boot, session, date, names, readOnly, tryout, onClos
     // eslint-disable-next-line react-hooks/exhaustive-deps -- load once per day
   }, [session.token, date]);
 
-  const filled = fields.filter((i) => draft.items[i.id]?.trim()).length;
+  const complete = fields.filter((i) => entryComplete(draft.items[i.id], entrySpec(i.unit)));
+  const missing = fields.filter((i) => !entryComplete(draft.items[i.id], entrySpec(i.unit)));
+  const allFilled = missing.length === 0;
   const photos = saved?.photos ?? [];
   const whoName = assigneeId ? names.get(assigneeId) : undefined;
 
   const submit = async () => {
     if (!assigneeId) {
       setPicking(true);
+      return;
+    }
+    if (!allFilled) {
+      setTried(true);
+      setError(`Fill every field (${complete.length}/${fields.length} done). Tubs + % and boxes + stacks need both numbers.`);
       return;
     }
     setBusy(true);
@@ -195,7 +220,7 @@ export function CountForm({ boot, session, date, names, readOnly, tryout, onClos
   );
 
   return (
-    <Sheet title={`Closing count · ${dayLabel(date)}`} onClose={onClose}>
+    <Sheet wide title={`Closing count · ${dayLabel(date)}`} onClose={onClose}>
       <div className="space-y-4">
         {tryout && !readOnly && <Notice>Try it out here. Inventory still reads the count sent in ClickUp, and that count replaces this one.</Notice>}
         {saved?.submitted_at && (
@@ -212,13 +237,13 @@ export function CountForm({ boot, session, date, names, readOnly, tryout, onClos
             readOnly={readOnly}
             onClick={() => setPicking(true)}
           />
-          {!assigneeId && !readOnly && <Notice>Pick who is counting — then fill the numbers and send.</Notice>}
+          {!assigneeId && !readOnly && <Notice>Pick who is counting — then fill every field and send.</Notice>}
         </section>
-        <Notice>Type the numbers only — units stay on the field. “Last” is yesterday’s count so you can see what moved.</Notice>
+        <Notice>Every stock field is required. Type numbers only — units stay on the field. “Last” is yesterday’s count.</Notice>
         {sections(fields).map(([section, items]) => (
-          <section key={section} className="space-y-2">
+          <section key={section} className="space-y-3">
             {section && <h3 className="text-sm font-medium text-muted-foreground">{section}</h3>}
-            <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-y-3 md:grid-cols-2 md:gap-x-8">
               {items.map((i) => (
                 <CountFieldRow
                   key={i.id}
@@ -226,6 +251,7 @@ export function CountForm({ boot, session, date, names, readOnly, tryout, onClos
                   value={draft.items[i.id] ?? ""}
                   yesterday={yesterday[i.id]}
                   readOnly={readOnly}
+                  missing={tried && missing.some((m) => m.id === i.id)}
                   onChange={(next) => setDraft((d) => ({ ...d, items: { ...d.items, [i.id]: next } }))}
                 />
               ))}
@@ -233,7 +259,14 @@ export function CountForm({ boot, session, date, names, readOnly, tryout, onClos
           </section>
         ))}
         <Field label="Tips ($)">
-          <Input inputMode="decimal" disabled={readOnly} value={draft.tips ?? ""} onChange={(e) => setDraft((d) => ({ ...d, tips: e.target.value }))} />
+          <Input
+            type="text"
+            inputMode="decimal"
+            disabled={readOnly}
+            value={draft.tips ?? ""}
+            onChange={(e) => setDraft((d) => ({ ...d, tips: sanitizeQty(e.target.value) }))}
+            className="w-28 tabular-nums"
+          />
         </Field>
         {note("low", "Running low")}
         {note("out", "Out of")}
@@ -246,8 +279,12 @@ export function CountForm({ boot, session, date, names, readOnly, tryout, onClos
         </section>
         {error && <Notice tone="error">{error}</Notice>}
         {!readOnly && (
-          <Button onClick={submit} disabled={busy || filled === 0} className="w-full">
-            {busy ? "Sending…" : `Send count (${filled}/${fields.length} filled)`}
+          <Button onClick={submit} disabled={busy || !allFilled || !assigneeId} className="w-full">
+            {busy
+              ? "Sending…"
+              : allFilled
+                ? "Send count"
+                : `Send count (${complete.length}/${fields.length} filled)`}
           </Button>
         )}
       </div>

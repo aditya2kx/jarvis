@@ -3218,6 +3218,7 @@ curl -sS -X POST "$URL/telemetry" -H "X-Garage-Token: $GARAGE_ADMIN_TOKEN" \
 ## Store Tasks (shift checklists, replaces ClickUp tasks)
 
 Design, access rules, ClickUp cutover and Slack setup: [`cloud/store_tasks/README.md`](cloud/store_tasks/README.md).
+Day-list select/bulk and last-updated filter (incl. manager `POST /v1/tasks/photo-rule`) are documented there.
 
 | What | Where |
 |---|---|

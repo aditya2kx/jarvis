@@ -62,9 +62,13 @@ nightly inventory (BHAGA) ──GET /internal/stores/<s>/closing-counts──▶
   automatically. The ADP schedule (copied hourly from BigQuery into `shared_shifts`, so the
   tablet never waits on the warehouse; BigQuery stays the source) only puts the people
   scheduled today at the top of the picker. **Start / Mark done needs a person first** (store
-  days and leadership projects): the task sheet shows Who → photo (if needed) → done; a list
-  tick on an unassigned task opens the Who picker. The shop device never credits "Shop" —
-  it always counts for the assignee. Shop is never in the assignee list.
+  days and leadership projects): the task sheet shows Who → photo (if needed) → done. On the
+  store day list the left control **selects** tasks (not one-tap done); Mark done is from the
+  open sheet or the bulk bar (Assign / Mark done / Reopen; managers also Need photo). Each row
+  shows when it was last updated; **Updated** filters last 1 / 3 / 7 days or a custom range
+  (works with Hide done off to find recent done work). `POST /v1/tasks/photo-rule` is the
+  manager bulk photo-required path. The shop device never credits "Shop" — it always counts
+  for the assignee. Shop is never in the assignee list.
 - **Manage → Tasks / Counts.** A manager adds, edits, reorders and **deletes** repeating tasks
   (delete stops them from today on; history stays). Opening any Store Tasks–owned task also
   shows **Edit task** for managers (same form: photo required, recurring, delete). Named people
@@ -73,7 +77,9 @@ nightly inventory (BHAGA) ──GET /internal/stores/<s>/closing-counts──▶
   edits closing-count fields (name, section, unit, example); staff type quantities only (units
   shown beside the inputs); blank units get section defaults; Houston with blank units copies
   Austin's once. The closing count sits as a normal row on the closing list (not pinned), shows
-  yesterday beside each field, and requires who did it before send.
+  yesterday beside each field, requires who did it, and requires every stock field (tubs + % /
+  boxes + stacks need both numbers). The form is a wider sheet with fixed-size quantity boxes
+  so iPad and desktop stay tappable.
 - **One task.** Opening a task shows how to do it, example photos or short videos (up to 30 MB)
   of how it should look, photos from earlier days, today's photos (any task takes photos, from a phone camera or a
   computer's files), its steps and the team's notes. A manager edits the how-to and example
@@ -122,10 +128,11 @@ nightly inventory (BHAGA) ──GET /internal/stores/<s>/closing-counts──▶
   date and today, and undoing the tick takes that copy back unless someone has noted, changed or
   photographed it. Its photos are kept under `_projects/<id>/` and
   served only to members (`GET /v1/projects/<id>/photos/<path>`), never by a store's photo route; Hide done
-  starts on, as a project never starts over like a day. "Add a task" takes one task per line or pasted
-  meeting notes (`tracker.parse`): a line of only names starts a group those people do, numbered or
-  bulleted lines are tasks, indented lines are points; the person checks the split before anything
-  is added. Report a problem works there too (`POST /v1/projects/<id>/feedback`): it lands in
+  starts on, as a project never starts over like a day. **Add a task** opens one form (title, points,
+  who, priority, store, due, repeat) and saves in one step. **Or add several from meeting notes…**
+  still uses `tracker.parse` (a line of only names starts a group, numbered/plain lines are tasks,
+  indented lines are points) and a **Review tasks** step before anything is added. Report a problem
+  works there too (`POST /v1/projects/<id>/feedback`): it lands in
   Manage → Feedback and the Slack DM of the store whose manager runs the project (`Tracker.home`). Each change to an item keeps
   what it said before (`log`), and each change to who is on it is added to the project's `history`.
   No reminders.

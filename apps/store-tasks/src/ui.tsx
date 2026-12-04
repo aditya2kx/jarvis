@@ -53,7 +53,18 @@ export function useEscape(onClose: () => void) {
 }
 
 /** A bottom sheet on a phone, a centred dialog on anything wider. */
-export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Sheet({
+  title,
+  onClose,
+  children,
+  /** Closing count needs more width so tubs+% inputs stay tappable on iPad. */
+  wide = false,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  wide?: boolean;
+}) {
   useEscape(onClose);
 
   return (
@@ -62,7 +73,10 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="sheet flex max-h-[94dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl bg-card shadow-float sm:max-h-[88dvh] sm:rounded-2xl"
+        className={cx(
+          "sheet flex max-h-[94dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-card shadow-float sm:max-h-[88dvh] sm:rounded-2xl",
+          wide ? "max-w-3xl" : "max-w-xl",
+        )}
         onClick={(e) => e.stopPropagation()}
       >
         <span aria-hidden className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-border sm:hidden" />
@@ -163,6 +177,17 @@ export function useWide(query = "(min-width: 1024px)") {
 
 export const time = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/Chicago" }) : "";
+
+/** Calendar day (YYYY-MM-DD) in America/Chicago for an instant. */
+export const chicagoDate = (iso: string) =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
+
+/** "Updated 2:00 PM" when it was today; "Updated Wed, Dec 3 · 2:00 PM" otherwise. */
+export const updatedLabel = (iso: string | null | undefined, today: string) => {
+  if (!iso) return "";
+  const day = chicagoDate(iso);
+  return day === today ? `Updated ${time(iso)}` : `Updated ${dayLabel(day)} · ${time(iso)}`;
+};
 
 export const dayLabel = (date: string) =>
   new Date(`${date}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });

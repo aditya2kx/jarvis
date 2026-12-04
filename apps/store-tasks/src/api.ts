@@ -94,6 +94,8 @@ export interface Task {
   /** Who pressed the tick: differs from `completed_by` when the shop device ticks for the assignee. */
   ticked_by?: string | null;
   completed_at: string | null;
+  /** Last change (tick, assign, photo, note, edit). Used for the Updated filter. */
+  updated_at?: string | null;
   note?: string;
   photos?: Photo[];
   /** How many "how it should look" photos and videos the task has (sent with the day's list). */
@@ -379,6 +381,8 @@ export const api = {
     id: string,
     body: { title?: string; instructions?: string; needs_photo?: boolean; shift?: string; assignee_id?: string | null },
   ) => call<Task>("PATCH", `/v1/tasks/${id}`, { token, body }),
+  setPhotoRule: (token: string, task_ids: string[], needs_photo: boolean) =>
+    call<{ tasks: Task[] }>("POST", "/v1/tasks/photo-rule", { token, body: { task_ids, needs_photo } }),
   task: (token: string, id: string) => call<TaskDetail>("GET", `/v1/tasks/${id}`, { token }),
   assign: (token: string, task_ids: string[], assignee_id: string | null) =>
     call<{ tasks: Task[] }>("POST", "/v1/assign", { token, body: { task_ids, assignee_id } }),

@@ -249,14 +249,18 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
     const needWho = chosen.filter((t) => !t.assignee_id);
     const ready = chosen.filter((t) => t.assignee_id && !(t.needs_photo && !t.photos?.length));
     const needPhoto = chosen.length - needWho.length - ready.length;
-    if (needPhoto > 0) setToast(`${needPhoto} need a photo first — open each one`);
     if (ready.length) {
       navigator.vibrate?.(12);
       change(...ready.map((t) => ({ id: t.id, kind: "complete" as const })));
-      setToast(ready.length === 1 ? "Marked done" : `${ready.length} marked done`);
     }
+    const bits: string[] = [];
+    if (ready.length) bits.push(ready.length === 1 ? "Marked done" : `${ready.length} marked done`);
+    if (needPhoto > 0) bits.push(`${needPhoto} need a photo first — open each one`);
+    if (bits.length) setToast(bits.join(" · "));
     if (needWho.length) {
-      setPicking({ title: "Who is doing these?", ids: needWho.map((t) => t.id), current: null, thenComplete: true });
+      // Mirror single-task toggle: do not auto-complete after assign when a photo is still required.
+      const thenComplete = needWho.every((t) => !(t.needs_photo && !t.photos?.length));
+      setPicking({ title: "Who is doing these?", ids: needWho.map((t) => t.id), current: null, thenComplete });
       return;
     }
     if (ready.length) setPicked(new Set());

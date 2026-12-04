@@ -1,9 +1,9 @@
-assignee Abril Cruz cu101396391
+assignee staff:cu101396391
 tasks [('cu_1dg3gr5aanf', 'Check that Chia/Oat stock is up to PAR for mo'), ('cu_1dg3gr5aacy', 'BOH wipe down tables, sweep & mop')]
 assign 200 {'cu_1dg3gr5aanf': 'cu101396391', 'cu_1dg3gr5aacy': 'cu101396391'}
 complete:
-  200 cu_1dg3gr5aanf done by cu198109189
-  200 cu_1dg3gr5aacy done by cu198109189
+  200 cu_1dg3gr5aanf done by staff:manager
+  200 cu_1dg3gr5aacy done by staff:manager
 reopen:
   200 cu_1dg3gr5aanf open
   200 cu_1dg3gr5aacy open

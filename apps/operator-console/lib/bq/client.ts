@@ -1,8 +1,9 @@
 import "server-only";
-import { BigQuery, BigQueryDate, BigQueryDatetime, BigQueryInt, BigQueryTime, BigQueryTimestamp } from "@google-cloud/bigquery";
+import { BigQuery, type Query, BigQueryDate, BigQueryDatetime, BigQueryInt, BigQueryTime, BigQueryTimestamp } from "@google-cloud/bigquery";
 import { bq, DATASET, forStore, PROJECT } from "./bigquery";
 import { noteWrite, readThrough } from "./cache";
 import { currentStore } from "@/lib/config/current-store";
+import type { StoreId } from "@/lib/config/stores";
 
 const BQ_WRAPPER_CLASSES = [BigQueryDate, BigQueryDatetime, BigQueryInt, BigQueryTime, BigQueryTimestamp];
 
@@ -70,6 +71,22 @@ export async function q<T = Record<string, unknown>>(
   });
 }
 
+/**
+ * `q()` against a named store's dataset rather than the one the request is for — only
+ * for views that span stores (the Texas tub pool reads Houston and Austin together).
+ */
+export async function qStore<T = Record<string, unknown>>(
+  store: StoreId,
+  sql: string,
+  params?: Record<string, unknown>,
+): Promise<T[]> {
+  const query = forStore(sql, store);
+  return readThrough<T>(query, params, async () => {
+    const [rows] = await bq().query({ query, params, location: "US" });
+    return rows.map((r) => sanitize(r)) as T[];
+  });
+}
+
 // A DATE-typed param — pass through BigQuery.date() so BQ infers DATE, not
 // STRING, when a param is compared against a DATE column (e.g. the MERGE
 // USING clauses in lib/bq/writes.ts). Plain strings would bind as STRING and
@@ -102,7 +119,7 @@ export function timestampParam(value: Date) {
 export async function mutate(
   sql: string,
   params?: Record<string, unknown>,
-  types?: Record<string, string>,
+  types?: Query["types"],
 ): Promise<void> {
   const query = await scoped(sql);
   await bq().query({ query, params, types, location: "US" });
@@ -117,7 +134,7 @@ export async function mutate(
 export async function submitQuery(
   sql: string,
   params?: Record<string, unknown>,
-  types?: Record<string, string>,
+  types?: Query["types"],
 ): Promise<string> {
   const [job] = await bq().createQueryJob({ query: await scoped(sql), params, types, location: "US" });
   return job.id ?? "";

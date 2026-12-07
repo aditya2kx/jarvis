@@ -397,6 +397,9 @@ GRAFANA_VIEWS: list[Target] = [
     # migration 102 (Issue #593): plaid_category_edit_log — append-only history of
     # category rule / taxonomy / override edits. Written only when someone edits a
     # category, so it has no freshness target; Accounting console only — not Grafana.
+    # migration 103 (Issue #599): inventory_pool_deliveries / inventory_pool_settings —
+    # append-only HQ deliveries and settings for the Texas frozen-tub pool. Operator
+    # input with no cadence; Inventory console only — not Grafana.
 ]
 
 # Tables/views referenced in dashboard.json that are NOT vw_* views and are

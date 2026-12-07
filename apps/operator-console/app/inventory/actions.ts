@@ -18,6 +18,9 @@ import {
   applyCurrentQtyOverrides,
   clearCurrentQtyOverrides,
   ensureRestockHorizon,
+  recordPoolDelivery,
+  setPoolSetting,
+  type PoolDeliveryLine,
   type RestockAction,
   type UsageDayOverrideMode,
 } from "@/lib/bq/writes";
@@ -27,7 +30,8 @@ import {
   requestOrderRecoRefresh,
 } from "@/lib/bhaga/orderReco";
 import type { OrderRecoChange, OrderRecoStatus } from "@/lib/inventory/orderRecoStatus";
-import type { RestockRow } from "@/lib/restock/parse";
+import { ACTIVE_BASES, type RestockRow } from "@/lib/restock/parse";
+import { POOL_SETTING_KEYS, TEXAS_POOL, type PoolSettings } from "@/lib/inventory/texasPool";
 import { okAck, failAck, type ActionAck } from "@/lib/actions/types";
 import { FEATURES } from "@/lib/config/features";
 import { CADENCE_WEEKDAYS, MAX_HORIZON } from "@/lib/inventory/restockHorizon";
@@ -390,6 +394,58 @@ export async function retryOrderRecoAction(): Promise<ActionAck<OrderRecoQueuedM
     const by = await operatorEmail();
     const { runId } = await requestOrderRecoRefresh({ store: store, trigger: "retry", requestedBy: by });
     return okAck({ message: "Retrying recommendation refresh…", queued: QUEUED, data: { runId } });
+  } catch (e) {
+    return failAck(e);
+  }
+}
+
+/** One HQ delivery to the Texas tub pool, all flavors at once (Issue #599). */
+export async function recordPoolDeliveryAction(
+  deliveryDate: string,
+  lines: PoolDeliveryLine[],
+  note: string,
+): Promise<ActionAck> {
+  const denied = await actionDenied("recordPoolDeliveryAction");
+  if (denied) return denied;
+  try {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(deliveryDate)) throw new Error("Pick a delivery date.");
+    for (const l of lines) {
+      if (!(ACTIVE_BASES as readonly string[]).includes(l.item)) throw new Error(`Unknown flavor: ${l.item}`);
+      if (![l.austinTubs, l.houstonTubs, l.unitPriceCents].every((n) => Number.isFinite(n) && n >= 0)) {
+        throw new Error(`${l.item}: tubs and price must be 0 or more.`);
+      }
+    }
+    if (lines.length === 0) throw new Error("Nothing to record.");
+    const by = await operatorEmail();
+    await recordPoolDelivery(TEXAS_POOL, deliveryDate, lines, note.trim(), by);
+    revalidatePath("/inventory");
+    return okAck({ message: "Delivery recorded." });
+  } catch (e) {
+    return failAck(e);
+  }
+}
+
+/** Order trigger, lead time and target for the Texas tub pool — only the changed ones. */
+export async function setPoolSettingsAction(changes: Partial<PoolSettings>): Promise<ActionAck> {
+  const denied = await actionDenied("setPoolSettingsAction");
+  if (denied) return denied;
+  try {
+    const writes: [string, string][] = [];
+    for (const k of ["reorderDays", "leadDays", "targetDays"] as const) {
+      const v = changes[k];
+      if (v === undefined) continue;
+      if (!Number.isFinite(v) || v <= 0 || v > 365) throw new Error("Days must be between 1 and 365.");
+      writes.push([POOL_SETTING_KEYS[k], String(v)]);
+    }
+    if (changes.triggerItems) {
+      const bad = changes.triggerItems.filter((i) => !(ACTIVE_BASES as readonly string[]).includes(i));
+      if (bad.length || changes.triggerItems.length === 0) throw new Error("Pick at least one known flavor.");
+      writes.push([POOL_SETTING_KEYS.triggerItems, changes.triggerItems.join(",")]);
+    }
+    const by = await operatorEmail();
+    for (const [key, value] of writes) await setPoolSetting(TEXAS_POOL, key, value, by);
+    revalidatePath("/inventory");
+    return okAck({ message: "Saved." });
   } catch (e) {
     return failAck(e);
   }

@@ -1229,6 +1229,7 @@ class Tasks:
                 "id": f"st-{c['id']}",
                 "name": f"Form Submission - #{local.replace(microsecond=0).isoformat()}",
                 "date_created": str(int(local.timestamp() * 1000)),
+                "business_date": c["date"],
                 "custom_fields": [{"id": k, "name": names[k], "value": v}
                                   for k, v in c["items"].items() if k in names],
             })

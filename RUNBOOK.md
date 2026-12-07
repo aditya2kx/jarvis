@@ -2677,6 +2677,18 @@ void + re-issue triples; unnamed KDS tickets in the same second), so they load v
 Pipeline reads `store_config` via `core.store_config.get_config(store, key)` — BQ first, Sheet as
 fallback while the BQ table is being seeded. After seeding, Sheet config becomes display-only.
 
+> **Texas tub pool (migration 103, Issue #599)** — HQ ships both stores' frozen tubs to the Houston
+> walk-in; Houston → Austin runs stay Austin restock actuals (`bhaga.inventory_restock_orders`).
+> `/inventory` → *Texas tub pool* (same section whichever store is selected) shows on hand (Houston +
+> Austin counts), use per store (Houston: 14-day drawdown of its counts net of deliveries and runs;
+> Austin: its Order Assistant Avg/day), days of cover, the order-by date, the order to place today
+> split by use, who pays for what against the invoiced split, and counts that rose with no delivery.
+> **Record HQ delivery…** writes `bhaga.inventory_pool_deliveries`; the settings button writes
+> `bhaga.inventory_pool_settings` (`reorder_days_of_cover` 20, `hq_lead_days` 20,
+> `order_target_days` 45, `trigger_items`). Both tables are append-only and shared by both stores
+> (always the default dataset): a correction is a new row and the latest per key wins. Read the
+> history with `SELECT * FROM bhaga.inventory_pool_deliveries ORDER BY recorded_at DESC`.
+
 > **`order_reco_max_tubs` (default `120`, Issue #137)** — the freezer capacity ceiling for the
 > dual-date Order Recommendation (Grafana panels 81/82). Change it with
 > `/bhaga-cloud config set order_reco_max_tubs <N>` — expected to change *seldomly* (only when the
@@ -3289,7 +3301,11 @@ gcloud logging read 'resource.labels.service_name="store-tasks-api" AND textPayl
   before opening holds them back (done for Houston through 2026-11-29; soft opening 2026-11-30).
 - **Closing counts missing from inventory:** the nightly reads them when the store profile has
   `"closing_source": "store_tasks"` and the job has `STORE_TASKS_API_URL` and
-  `STORE_TASKS_INTERNAL_TOKEN`; otherwise it still reads the ClickUp form.
+  `STORE_TASKS_INTERNAL_TOKEN`; otherwise it still reads the ClickUp form. Houston reads Store Tasks
+  since 2026-12-01; `deploy.yml` sets both on `bhaga-daily-refresh` (the token from secret
+  `store-tasks-internal-token`, readable by `bhaga-orchestrator@` through its project-level
+  `secretAccessor`). Backfill: `python3 -m agents.bhaga.scripts.ingest_inventory --store houston
+  --backfill-from <date>`. A count sent after midnight stays on the day it counts (`business_date`).
 - **Closing count fields (units / quantities):** Manage → Counts picks the unit
   (`tubs + %`, `boxes + stacks`, …). Staff only type numbers; units stay on the field.
   Blank units fall back to section defaults (Bases → tubs + %, Bowls → boxes + stacks, …).

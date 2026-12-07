@@ -703,6 +703,17 @@ def test_closing_count_feeds_inventory_in_clickup_shape(env):
         (FIELD, "2026-11-19", "st-palmetto_2026-11-19")]
 
 
+def test_closing_count_sent_after_midnight_stays_on_its_day(env):
+    env.tasks.docs.set(st.COUNTS, "palmetto_2026-11-19", {
+        "id": "palmetto_2026-11-19", "store": "palmetto", "date": "2026-11-19", "items": {FIELD: "38"},
+        "source": "app", "submitted_at": "2026-11-20T00:20:00-06:00"})
+    out = env.client.get("/internal/stores/palmetto/closing-counts",
+                         headers={"Authorization": f"Bearer {INTERNAL}"}).get_json()["tasks"]
+    assert out[0]["name"].startswith("Form Submission - #2026-11-20T00:20:00")
+    assert out[0]["business_date"] == "2026-11-19"
+    assert {r["submitted_date"] for r in rows_from_task(out[0], "palmetto", run_id="test")} == {"2026-11-19"}
+
+
 def test_a_count_tried_on_a_clickup_day_gives_way_to_the_clickup_count(env):
     day = "2026-11-18"  # before cutover: ClickUp runs it
     _upload(env, f"/v1/counts/{day}/photo", env.crew_h)

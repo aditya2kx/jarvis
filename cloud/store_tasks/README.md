@@ -145,7 +145,8 @@ nightly inventory (BHAGA) ──GET /internal/stores/<s>/closing-counts──▶
   offline queue on the device and send when the connection returns; a repeated tick is a
   no-op. Photos and notes need a connection.
 - **Closing count.** Same fields as the ClickUp form, including its photos. The nightly inventory job reads it
-  through `closing-counts`, which returns the ClickUp form-task shape, so
+  through `closing-counts`, which returns the ClickUp form-task shape plus `business_date` (the day
+  counted, so a count sent after midnight is not filed under the next day), so
   `agents/bhaga/scripts/ingest_inventory.py` parses it unchanged. Switch a store with the
   profile key `"closing_source": "store_tasks"` (default `clickup`). On a day ClickUp still runs,
   a count sent here is kept as `source: "tryout"`: shown, never returned by `closing-counts`, and

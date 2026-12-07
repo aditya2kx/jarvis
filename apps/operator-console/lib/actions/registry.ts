@@ -29,6 +29,8 @@ export const MUTATING_ACTIONS = [
   { name: "clearCurrentQtyOverridesAction", page: "inventory", heavy: "order-reco", access: ["inventory:order-reco"] },
   { name: "orderRecoStatusAction", page: "inventory", heavy: null, access: ["inventory"] },
   { name: "retryOrderRecoAction", page: "inventory", heavy: "order-reco", access: ["inventory:order-reco"] },
+  { name: "recordPoolDeliveryAction", page: "inventory", heavy: null, access: ["inventory:texas-pool"] },
+  { name: "setPoolSettingsAction", page: "inventory", heavy: null, access: ["inventory:texas-pool"] },
   // Payroll
   { name: "addTrainingShiftAction", page: "payroll", heavy: null, access: ["payroll:tip-exemptions"] },
   { name: "addRecognitionBonusAction", page: "payroll", heavy: null, access: ["payroll:recognition"] },

@@ -171,6 +171,34 @@ def render_panel(
 # GitHub upload
 # ─────────────────────────────────────────────────────────────────────────────
 
+_MAX_RELEASE_ASSETS = 1000
+
+
+def _get_or_create_release(api: str, hdrs: dict, tag: str) -> dict:
+    try:
+        req = urllib.request.Request(f"{api}/releases/tags/{tag}", headers=hdrs)
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+    body = json.dumps({
+        "tag_name": tag,
+        "name": "Evidence Screenshots (auto-managed)",
+        "body": "Auto-managed by `capture_screenshot.py` for PR §4 evidence. Do not delete.",
+        "prerelease": True,
+        "draft": False,
+    }).encode()
+    req = urllib.request.Request(
+        f"{api}/releases",
+        data=body,
+        headers={**hdrs, "Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=15) as r:
+        return json.loads(r.read())
+
+
 def _upload_to_github_release(
     png_bytes: bytes,
     filename: str,
@@ -178,9 +206,10 @@ def _upload_to_github_release(
 ) -> str:
     """Upload PNG to the BHAGA evidence staging release; return download URL.
 
-    The release tag ``evidence-screenshots`` is created if absent.
-    Returns a URL of the form:
-        https://github.com/<repo>/releases/download/evidence-screenshots/<filename>
+    The release tag ``evidence-screenshots`` is created if absent. GitHub caps a release
+    at 1000 assets, so once it is full uploads go to ``evidence-screenshots-2``, ``-3``, …
+    (old links keep working). Returns a URL of the form:
+        https://github.com/<repo>/releases/download/<tag>/<filename>
     which is publicly accessible and renders inline in GitHub Markdown.
     """
     owner, repo = _REPO.split("/")
@@ -191,37 +220,17 @@ def _upload_to_github_release(
         "User-Agent": "jarvis-bhaga-capture-screenshot/1",
     }
 
-    # Ensure the staging release exists
-    tag = "evidence-screenshots"
-    try:
-        req = urllib.request.Request(f"{api}/releases/tags/{tag}", headers=hdrs)
-        with urllib.request.urlopen(req, timeout=10) as r:
-            release_id = json.loads(r.read())["id"]
-    except urllib.error.HTTPError as e:
-        if e.code != 404:
-            raise
-        # Create the release
-        body = json.dumps({
-            "tag_name": tag,
-            "name": "Evidence Screenshots (auto-managed)",
-            "body": "Auto-managed by `capture_screenshot.py` for PR §4 evidence. Do not delete.",
-            "prerelease": True,
-            "draft": False,
-        }).encode()
-        req = urllib.request.Request(
-            f"{api}/releases",
-            data=body,
-            headers={**hdrs, "Content-Type": "application/json"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=15) as r:
-            release_id = json.loads(r.read())["id"]
+    for n in range(1, 100):
+        tag = "evidence-screenshots" if n == 1 else f"evidence-screenshots-{n}"
+        release = _get_or_create_release(api, hdrs, tag)
+        if len(release["assets"]) < _MAX_RELEASE_ASSETS:
+            break
+    else:
+        raise RuntimeError("every evidence-screenshots release is full")
+    release_id = release["id"]
 
     # Delete existing asset with the same filename to allow overwrite
-    req = urllib.request.Request(f"{api}/releases/{release_id}/assets", headers=hdrs)
-    with urllib.request.urlopen(req, timeout=10) as r:
-        assets = json.loads(r.read())
-    for asset in assets:
+    for asset in release["assets"]:
         if asset["name"] == filename:
             del_req = urllib.request.Request(
                 f"{api}/releases/assets/{asset['id']}",

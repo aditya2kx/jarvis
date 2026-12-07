@@ -50,6 +50,8 @@ import {
 } from "@/components/inventory/OrderRecoStatus";
 import type { OrderRecoStatus } from "@/lib/inventory/orderRecoStatus";
 import { FilterSelect } from "@/components/filters/FilterSelect";
+import { TexasPoolSection } from "@/components/inventory/TexasPoolSection";
+import { loadTexasPool, type TexasPoolView } from "@/lib/inventory/texasPoolData";
 import { DateRangePicker } from "@/components/filters/DateRangePicker";
 
 function buildEstimateByDate(
@@ -104,6 +106,8 @@ export default async function InventoryPage({
   let cadenceHorizon: number | null = null;
   let error: string | undefined;
   let recoStatus: OrderRecoStatus | null = null;
+  let texasPool: TexasPoolView | null = null;
+  let texasPoolError: string | undefined;
   /** Showing stock/burn only, because no delivery date is registered. */
   let stockOnly = false;
   try {
@@ -182,6 +186,15 @@ export default async function InventoryPage({
         ? "No delivery date registered yet — showing current stock and burn rate. " +
           "Register a delivery date to get order quantities."
         : "No delivery date registered yet.";
+
+  if (can("texas-pool")) {
+    try {
+      texasPool = await loadTexasPool();
+    } catch (e) {
+      texasPoolError = e instanceof Error ? e.message : String(e);
+      console.error(`texas_pool_unavailable store=${store}: ${texasPoolError}`);
+    }
+  }
 
   const page = (
     <div className="flex min-w-0 max-w-full flex-col gap-4">
@@ -262,6 +275,14 @@ export default async function InventoryPage({
                 writable={FEATURES.writeRestock}
               />
             </>
+          ) : null}
+
+          {can("texas-pool") ? (
+            texasPool ? (
+              <TexasPoolSection {...texasPool} writable={FEATURES.writeRestock} />
+            ) : (
+              <p className="text-sm text-muted-foreground">Texas tub pool unavailable: {texasPoolError}</p>
+            )
           ) : null}
 
           {can("ordered-actuals") ? (

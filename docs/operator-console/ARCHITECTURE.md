@@ -37,6 +37,9 @@ per-screen node IDs and the Figma-tooling path-length caveat.
    sets the `oc_store` cookie, `currentStore()` reads it, `forStore()` rewrites dataset references
    in each query, and jobs launched for a non-default store get its dataset / collection / bucket
    via `withStoreEnv`. Order Quality and Automations stay Austin-only (`austinOnly()`).
+   Tables named in `SHARED_TABLE_PREFIXES` (`lib/bq/bigquery.ts`) stay in the default dataset
+   for every store: access grants, the cache probe and the Texas tub pool (`inventory_pool_*`,
+   Issue #599). A view that spans stores reads each one with `qStore(store, …)` instead of `q()`.
 5. **Grafana BHAGA Analytics is retired (Issue #276).** Operator Console is the store UI.
    Jarvis Development Grafana (`grafana/jarvis_dev`) remains for PR cost. Both console and
    leftover Grafana (if any) read the same BQ views.

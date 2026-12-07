@@ -13,7 +13,8 @@ const STORE_DATASETS: Record<StoreId, string> = {
 };
 
 // Console-wide tables that live only in the default dataset, whatever store is selected.
-const SHARED_TABLE_PREFIXES = ["console_access_grants", "console_cache_probe"];
+// inventory_pool_* is the Texas tub pool both stores draw from (Issue #599).
+const SHARED_TABLE_PREFIXES = ["console_access_grants", "console_cache_probe", "inventory_pool_"];
 
 export function storeDataset(store: StoreId): string {
   return STORE_DATASETS[store];

@@ -20,6 +20,17 @@ function r(partial: Partial<CategoryRule> & Pick<CategoryRule, "id" | "match_pat
 }
 
 describe("evaluateRules", () => {
+  it("matches Plaid's category code as a catch-all that loses to a merchant rule", () => {
+    const rules = [
+      r({ id: "catch_all", priority: 90000, match_field: "pfc_detailed", match_pattern: "TRAVEL_LODGING", category_id: "travel" }),
+      r({ id: "merchant", priority: 300, match_pattern: "InnCo", category_id: "ops" }),
+    ];
+    const inn = { name: "InnCo Downtown", merchant_name: null, pfc_detailed: "TRAVEL_LODGING", amount: 90 };
+    expect(evaluateRules(inn, rules)?.rule_id).toBe("merchant");
+    expect(evaluateRules({ ...inn, name: "Some Hotel" }, rules)?.rule_id).toBe("catch_all");
+    expect(evaluateRules({ name: "TRAVEL_LODGING", merchant_name: null, amount: 1 }, rules.slice(0, 1))).toBeNull();
+  });
+
   it("prefers lower priority (payroll over marketplace in same string)", () => {
     const match = evaluateRules(
       { name: "PAYCO WAGE PAY MarketCo", merchant_name: null, amount: 100 },

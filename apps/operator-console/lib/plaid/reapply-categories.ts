@@ -27,6 +27,7 @@ interface TxnRow {
   transaction_id: string;
   name: string | null;
   merchant_name: string | null;
+  pfc_detailed: string | null;
   amount: number;
   account_mask: string | null;
   counterparty_name: string | null;
@@ -63,7 +64,7 @@ export async function reapplyPlaidCategories(opts?: {
     to_mask: r.to_mask,
   }));
 
-  let sql = `SELECT t.transaction_id, t.name, t.merchant_name, t.amount,
+  let sql = `SELECT t.transaction_id, t.name, t.merchant_name, t.pfc_detailed, t.amount,
                     a.mask AS account_mask,
                     JSON_VALUE(t.raw_json, '$.counterparties[0].name') AS counterparty_name,
                     t.category_id, t.subcategory_id, t.rule_id, t.override_category_id,
@@ -101,6 +102,7 @@ export async function reapplyPlaidCategories(opts?: {
       {
         name: t.name,
         merchant_name: t.merchant_name,
+        pfc_detailed: t.pfc_detailed,
         amount: t.amount,
         account_mask: t.account_mask,
         counterparty_name: t.counterparty_name,

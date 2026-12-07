@@ -16,7 +16,8 @@ export type AmountSign = "positive" | "negative" | "any";
 export interface CategoryRule {
   id: string;
   priority: number;
-  match_field: "name" | "merchant_name" | "name_or_merchant";
+  /** `pfc_detailed` matches Plaid's own category code (e.g. TRAVEL_LODGING), for catch-all rules. */
+  match_field: "name" | "merchant_name" | "name_or_merchant" | "pfc_detailed";
   match_operator: MatchOperator;
   /** Optional when from_mask and/or to_mask is set. */
   match_pattern: string;
@@ -35,6 +36,7 @@ export interface CategoryRule {
 export interface TxnForRules {
   name: string | null;
   merchant_name: string | null;
+  pfc_detailed?: string | null;
   amount: number | null;
   /** Linked Plaid account last-4. */
   account_mask?: string | null;
@@ -56,6 +58,7 @@ function haystack(
   const name = txn.name || "";
   const merchant = txn.merchant_name || "";
   if (field === "merchant_name") return merchant;
+  if (field === "pfc_detailed") return txn.pfc_detailed || "";
   if (field === "name") return `${name} ${merchant}`.trim();
   return `${name} ${merchant}`.trim();
 }

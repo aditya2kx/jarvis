@@ -3080,6 +3080,17 @@ against the latest policy instead of a cached session decision. Revoke with
   (2) best-effort `plaid_sync` catch-up inside `daily_refresh` on `bhaga-nightly` (no dedicated
   Plaid Cloud Scheduler), (3) Manual **Sync now** on `/accounting` for backfill / last resort.
   Access tokens: Secret Manager `plaid_access_token_<item_id>`.
+  **Category history (Issue #593, migration 102):** every change to a category rule, a
+  taxonomy node or a transaction's override — from the console or from
+  `skills/plaid_api/category_changes.py` — appends a row to `plaid_category_edit_log`
+  (`entity`, `entity_id`, `action`, `old_value`, `new_value`, `edited_by`, `source`) in that
+  store's dataset. Never update or delete it (`check_append_only_history.py`). To see what a
+  rule used to be: `SELECT edited_at, action, old_value, new_value, edited_by FROM
+  bhaga.plaid_category_edit_log WHERE entity = 'rule' AND entity_id = '<id>' ORDER BY edited_at`.
+  Batch changes per store and catch-all rules on Plaid's category code: `skills/plaid_api/README.md`.
+  The 2026-12-06 cleanup left `plaid_transactions_bak_i593`, `plaid_category_rules_bak_i593` and
+  `plaid_taxonomy_nodes_bak_i593` in `bhaga` and `bhaga_houston` (state before it); drop them once
+  the operator has signed off the categories.
   **Current env:** `PLAID_ENV=production` (cutover Issue #168). Production `plaid_secret`
   in Secret Manager; sandbox Platypus Item/txns purged before Chase Link. Ops:
   (1) rotate `plaid_secret` to the dashboard Production secret,

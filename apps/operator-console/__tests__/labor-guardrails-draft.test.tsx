@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-// Issue #512: the staffing minimum is always drafted; order-driven shifts stop at the labor % cap.
+// Issue #512 / #596: the labor % cap is hard — only the minimum on the floor is drafted past it;
+// the solo rule, day rules and order-driven shifts stop at it.
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
@@ -16,6 +17,7 @@ import { LaborCoveragePanel } from "@/components/labor/LaborCoveragePanel";
 import { shiftCalendarDate } from "@/lib/filters/range";
 import type { TrendDay } from "@/lib/labor/demand-trend";
 import { DEFAULT_RULES, type RulesVersion, type ScheduleRules } from "@/lib/labor/schedule-inputs";
+import type { ScheduledShiftInput } from "@/lib/labor/coverage-model";
 import type { PushRow } from "@/lib/labor/schedule-push";
 import type { DemandCell } from "@/lib/labor/staffing-need";
 
@@ -43,7 +45,7 @@ const trend = (cost: number): TrendDay[] =>
     hours: 30,
   }));
 
-const rules = (laborCapPct: number | null): ScheduleRules => ({
+const rules = (laborCapPct: number | null, hardCap = true): ScheduleRules => ({
   ...DEFAULT_RULES,
   dayRules: [],
   staffing: {
@@ -52,6 +54,7 @@ const rules = (laborCapPct: number | null): ScheduleRules => ({
     soloMaxOrders: 2,
     soloMinMin: 60,
     laborCapPct,
+    hardCap,
     trendWeights: [0.4, 0.3, 0.2, 0.1],
     minShiftMin: 240,
     maxShiftMin: 540,
@@ -64,19 +67,26 @@ const history = (r: ScheduleRules): RulesVersion[] => [
   { version: 30, rules: r, savedStaffing: true, note: null, createdBy: "adi@mypalmetto.co", createdAt: "2026-11-14T12:00:00Z" },
 ];
 
-function draftText(opts: { cap: number | null; cost?: number; goal?: number; pushRows?: PushRow[] }) {
+function draftText(opts: {
+  cap: number | null;
+  hard?: boolean;
+  cost?: number;
+  goal?: number;
+  pushRows?: PushRow[];
+  scheduled?: ScheduledShiftInput[];
+}) {
   render(
     <LaborCoveragePanel
       store="palmetto"
       win={WIN}
       actuals={[]}
-      scheduled={[]}
+      scheduled={opts.scheduled ?? []}
       laborTypes={null}
       todayIso={TODAY}
       demand={DEMAND}
       trendDays={trend(opts.cost ?? 400)}
       goalHoursWeek={opts.goal}
-      rulesHistory={history(rules(opts.cap))}
+      rulesHistory={history(rules(opts.cap, opts.hard))}
       activeStaff={STAFF}
       savedPushRows={opts.pushRows}
     />,
@@ -87,13 +97,32 @@ function draftText(opts: { cap: number | null; cost?: number; goal?: number; pus
 const totalHours = (text: string) => Number(/=\s*(\d+)h/.exec(text)?.[1]);
 
 describe("labor % cap in the shift draft", () => {
-  // Floor: 6:30 AM–8:30 PM, two all day (4 orders/hour > 2) = 28 person-hours × 7 = 196h.
-  it("drafts the staffing minimum even when it alone is over the cap, and says so", () => {
-    // cap = 40% × $7,000 ÷ ($400 / 30h) = 210h → at $16/h (cost 480) it is 175h, under the floor.
-    const text = draftText({ cap: 0.4, cost: 480 });
-    expect(text).toContain("175h cap · 40% of $7.0k forecast sales");
+  // Minimum: one on the floor 6:30 AM–8:30 PM = 14h × 7 = 98h. The solo rule (4 orders/hour > 2)
+  // wants two all day = 196h.
+  it("drafts the minimum on the floor even when it alone is over the cap, and says so", () => {
+    // cap = 10% × $7,000 ÷ ($480 / 30h) = 43.75h, under the 98h minimum.
+    const text = draftText({ cap: 0.1, cost: 480 });
+    expect(text).toContain("44h cap · 10% of $7.0k forecast sales");
+    expect(totalHours(text)).toBeGreaterThanOrEqual(98);
+    expect(totalHours(text)).toBeLessThan(110);
+    expect(text).toMatch(/Over cap: the minimum on the floor needs 98h vs the 44h cap/);
+  });
+
+  it("a soft cap (saved before hard caps) still drafts the solo rule past it", () => {
+    const text = draftText({ cap: 0.4, cost: 480, hard: false });
     expect(totalHours(text)).toBeGreaterThanOrEqual(196);
     expect(text).toMatch(/Over the cap: the staffing minimum needs these shifts/);
+    expect(screen.queryByTestId("cap-details")).toBeNull();
+  });
+
+  it("stops the solo rule at the cap", () => {
+    // cap = 40% × $7,000 ÷ ($480 / 30h) = 175h: past the minimum, short of two all day.
+    const text = draftText({ cap: 0.4, cost: 480 });
+    expect(text).toContain("175h cap · 40% of $7.0k forecast sales");
+    const total = totalHours(text);
+    expect(total).toBeGreaterThan(98);
+    expect(total).toBeLessThanOrEqual(175);
+    expect(text).toMatch(/Cap reached — [\d.]+h of day & solo rules and [\d.]+h of busy-hour demand left uncovered/);
   });
 
   it("stops order-driven shifts at the cap", () => {
@@ -102,19 +131,39 @@ describe("labor % cap in the shift draft", () => {
     const total = totalHours(text);
     expect(total).toBeGreaterThan(196);
     expect(total).toBeLessThanOrEqual(210);
-    expect(text).toMatch(/Cap reached — [\d.]+h of peak-order demand left uncovered/);
+    expect(text).toMatch(/Cap reached — [\d.]+h of busy-hour demand left uncovered/);
   });
 
   it("covers every noon peak when the cap allows it", () => {
     const text = draftText({ cap: 1 });
     expect(totalHours(text)).toBeGreaterThanOrEqual(196 + 7 * 4);
     expect(text).not.toMatch(/reached/);
+    expect(text).toMatch(/[\d.]+h of the cap unused/);
   });
 
   it("keeps the weekly hours goal when no labor cap is set (older rule versions)", () => {
     const text = draftText({ cap: null, goal: 300 });
     expect(text).toContain("of 300h goal");
     expect(text).not.toContain("forecast sales");
+  });
+
+  it("suggests cuts on a published week ADP has over the cap, ready to add to changes", () => {
+    // Three people 6:30 AM–8:30 PM every day = 3 × 13.5 paid h × 7 = 283.5h vs the 210h cap.
+    const day = (i: number) => shiftCalendarDate(WEEK, "day", i);
+    const scheduled: ScheduledShiftInput[] = Array.from({ length: 7 }, (_, i) =>
+      STAFF.slice(0, 3).map((employee) => ({
+        date: day(i),
+        employee,
+        labor_bucket: "parttime",
+        scheduled_hours: 13.5,
+        shift_ranges_json: JSON.stringify(["6:30 AM - 8:30 PM"]),
+      })),
+    ).flat();
+    const text = draftText({ cap: 0.4, scheduled });
+    expect(text).toMatch(/Suggested cuts — ADP has [\d.]+h over the cap; these save [\d.]+h/);
+    const cuts = screen.getByTestId("cap-cuts");
+    expect(cuts.textContent).toMatch(/Staff, A[\d.]+ → [\d.]+h/);
+    expect(screen.getByRole("button", { name: /Add \d+ cuts to changes/ })).toBeTruthy();
   });
 
   it("leaves a week already saved to ADP exactly as saved", () => {

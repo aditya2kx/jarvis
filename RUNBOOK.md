@@ -1971,6 +1971,17 @@ draft still schedules the floor and says so. *Follow recent weeks* (`staffing.tr
 40/30/20/10 newest first) scales the 8-week hourly pattern and the sales forecast by the weighted recent
 orders-per-open-day ÷ the 8-week average (closed days ignored); the factor shows in the Staffing-basics
 hint and the **Needed** tooltip. Weeks already saved to ADP are never re-drafted.
+**Hard cap (Issue #596, `staffing.hardCap`, off in versions saved before it):** with a cap set and **Hard cap**
+on, the cap is a ceiling on the week's paid hours (ADP + draft). Priority: labor cost → `minPeople` coverage
+(always drafted; the card says *Over cap* when it alone needs more) → day & solo rules → busy hours, only what's
+needed → person rules (soft: targets, min shifts, **At least … hours / week** per person or for everyone via
+`staffing.minWeekHours` / `min_week_hours`, training; every miss listed under *Person rules not met*) → fairness
+(lowest hours ÷ target, target = `target_week_hours` else max week hours). Unspent cap shows as *Xh of the cap
+unused*. **Orders / person › From history** (`staffing.autoOrdersPerPerson`) uses the p90 of orders in hours one
+person worked fully alone over the last 8 weeks (needs ≥ 20 such hours, else the typed number). When ADP already
+holds more than the cap, **Suggested cuts** lists per-person trims (30 / 60 min off a shift's ends, never below
+the shortest shift or the floor) before whole-shift deletes, most-over-target people first, never today or
+earlier; **Add N cuts to changes** stages them in the **Changes to ADP** tray — nothing reaches ADP until applied.
 ADP open shifts count once (as coverage and hours); the draft only suggests who should take each one
 (free for the whole slot, within hour/shift caps). The suggested-week card never re-creates them;
 they're assigned from the **Changes to ADP** tray (below).

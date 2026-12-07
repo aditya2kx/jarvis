@@ -2460,6 +2460,60 @@ export function laborTrendDays(asOfIso: string, days = 56): Promise<TrendDay[]> 
   );
 }
 
+/**
+ * Orders one person handled alone: p90 of Payment orders in clock hours exactly one person was
+ * punched in for the whole hour, over the `weeks` before `asOfIso`. `p90` is null under 20 such
+ * hours (too little history to trust). The labor cap's "second person" threshold. Issue #596.
+ */
+export async function soloOrdersHandled(
+  asOfIso: string,
+  weeks = 8,
+): Promise<{ p90: number | null; hours: number }> {
+  const [row] = await q<{ hours: number; p90: number | null }>(
+    `WITH p AS (
+       SELECT date, SAFE.PARSE_TIME('%H:%M', in_time) AS i, SAFE.PARSE_TIME('%H:%M', out_time) AS o
+       FROM ${fq("adp_punches")}
+       WHERE date BETWEEN DATE_SUB(@asOf, INTERVAL @days DAY) AND DATE_SUB(@asOf, INTERVAL 1 DAY)
+     ),
+     hrs AS (
+       SELECT DISTINCT date, h FROM p, UNNEST(GENERATE_ARRAY(5, 22)) AS h WHERE p.i IS NOT NULL
+     ),
+     occ AS (
+       SELECT x.date, x.h,
+         COUNTIF(p.i <= TIME(x.h, 0, 0) AND p.o >= TIME(x.h + 1, 0, 0)) AS whole,
+         COUNTIF(p.i < TIME(x.h + 1, 0, 0) AND p.o > TIME(x.h, 0, 0)) AS any_part
+       FROM hrs x JOIN p USING (date)
+       WHERE p.o > p.i
+       GROUP BY 1, 2
+     ),
+     o AS (
+       SELECT
+         COALESCE(ops_date_local, date_local) AS d,
+         COALESCE(
+           ops_hour_local,
+           EXTRACT(HOUR FROM DATETIME(
+             TIMESTAMP(COALESCE(NULLIF(ops_at_local_iso, ''), created_at_local_iso)),
+             'America/Chicago'))
+         ) AS hr,
+         COUNT(*) AS n
+       FROM ${fq("square_transactions")}
+       WHERE event_type = 'Payment'
+         AND COALESCE(ops_date_local, date_local)
+           BETWEEN DATE_SUB(@asOf, INTERVAL @days DAY) AND DATE_SUB(@asOf, INTERVAL 1 DAY)
+       GROUP BY 1, 2
+     ),
+     solo AS (
+       SELECT IFNULL(o.n, 0) AS n
+       FROM occ c LEFT JOIN o ON o.d = c.date AND o.hr = c.h
+       WHERE c.whole = 1 AND c.any_part = 1
+     )
+     SELECT COUNT(*) AS hours, IF(COUNT(*) >= 20, APPROX_QUANTILES(n, 100)[OFFSET(90)], NULL) AS p90
+     FROM solo`,
+    { asOf: dateParam(asOfIso), days: intParam(weeks * 7) },
+  );
+  return { hours: Number(row?.hours ?? 0), p90: row?.p90 == null || !(Number(row.p90) > 0) ? null : Number(row.p90) };
+}
+
 /** Frozen delivery dates on or after `fromIso` (dates only; no time window stored). */
 export async function upcomingRestockDates(store: string, fromIso: string): Promise<string[]> {
   const rows = await q<{ d: string }>(

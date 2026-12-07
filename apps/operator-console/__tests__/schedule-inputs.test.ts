@@ -359,6 +359,26 @@ describe("most hours per person", () => {
   });
 });
 
+describe("labor cap fields (Issue #596)", () => {
+  const base = { dayRules: [], staffRules: [] };
+  it("loads versions saved before them with a soft cap, auto orders off and no minimum hours", () => {
+    const { autoOrdersPerPerson: _a, minWeekHours: _m, hardCap: _h, ...older } = DEFAULT_STAFFING;
+    const s = parseScheduleRules({ ...base, staffing: { ...older, ordersPerPerson: 5, laborCapPct: 0.3 } }).staffing;
+    expect(s).toMatchObject({ autoOrdersPerPerson: false, minWeekHours: 0, hardCap: false, ordersPerPerson: 5, laborCapPct: 0.3 });
+  });
+  it("validates them and round-trips a per-person minimum", () => {
+    const ok = parseScheduleRules({
+      ...base,
+      staffing: { ...DEFAULT_STAFFING, autoOrdersPerPerson: true, minWeekHours: 12 },
+      staffRules: [{ id: "m", employee: "Dolce", kind: "min_week_hours", value: 16 }],
+    });
+    expect(ok.staffing).toMatchObject({ autoOrdersPerPerson: true, minWeekHours: 12 });
+    expect(staffLimits(ok.staffRules).get("Dolce")).toEqual({ minWeekHours: 16 });
+    expect(() => parseScheduleRules({ ...base, staffing: { ...DEFAULT_STAFFING, minWeekHours: 61 } })).toThrow();
+    expect(() => parseScheduleRules({ ...base, staffing: { ...DEFAULT_STAFFING, autoOrdersPerPerson: "yes" } })).toThrow();
+  });
+});
+
 describe("unavailable staff rule", () => {
   const rule = { id: "k", employee: "Berding, Kenya N", kind: "unavailable" as const, value: 0, date: "2026-10-17", endDate: "2026-10-18" };
 

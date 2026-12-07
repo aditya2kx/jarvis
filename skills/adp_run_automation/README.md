@@ -30,8 +30,11 @@ override / inspection:
 `python3 -m skills.adp_run_automation.wage_rate_history set --employee "Last, First" --effective YYYY-MM-DD --rate 18.00 [--dry-run]`
 and `... wage_rate_history show --employee "Last, First"`.
 
-**Two-word surnames.** The Timecard export splits `Del Angel, Jessica` as
-`Del, Angel Jessica`; with no exact or alias hit, exactly one Directory row with the
+**Two-word surnames.** The Timecard export has no comma (`Van Berg Anna`), so a new
+hire's canonical name (`employee_aliases.derive_canonical`) is taken from the ADP
+Directory when exactly one Directory name has the same words (`Van Berg, Anna`); only
+without one does it fall back to "first word is the surname" (`Van, Berg Anna`). Pay info
+backstops a split name: with no exact or alias hit, exactly one Directory row with the
 same words and only the comma moved is taken (`BREADCRUMB directory_comma_moved`),
 two such rows refuse.
 

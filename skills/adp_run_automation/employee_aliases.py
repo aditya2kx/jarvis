@@ -33,11 +33,18 @@ import pathlib
 from typing import Iterable
 
 
-def derive_canonical(raw_name: str) -> str:
+def _comma_free_key(name: str) -> str:
+    return " ".join(name.replace(",", " ").split()).casefold()
+
+
+def derive_canonical(raw_name: str, directory_names: Iterable[str] = ()) -> str:
     """Convert a raw ADP name into the canonical "Last, First [middle/MI]" form.
 
     Rules (matches the convention in palmetto.json):
         * If the name already contains a comma, return it stripped.
+        * Otherwise, if exactly one ADP Directory name has the same words in
+          the same order, that is the canonical: the Directory knows where a
+          two-word surname ends ("Van Berg Anna" -> "Van Berg, Anna").
         * Otherwise, the FIRST whitespace-separated token is the last name;
           the rest is the first name + any middle/MI. Insert a comma after
           the first token.
@@ -48,15 +55,18 @@ def derive_canonical(raw_name: str) -> str:
         "Garcia, Jacob"      -> "Garcia, Jacob"        (already canonical)
         "Johnson Dolce J"    -> "Johnson, Dolce J"
 
-    Caveat: compound last names (e.g. "Van Der Berg Anna") will be
-    mis-split as ("Van", "Der Berg Anna"). Operator should correct these
-    via the Slack alert that fires whenever a new alias is auto-added.
+    Caveat: with no Directory match, compound last names (e.g. "Van Der
+    Berg Anna") are mis-split as ("Van", "Der Berg Anna").
     """
     name = raw_name.strip()
     if "," in name:
         # Normalize whitespace around the comma.
         last, _, rest = name.partition(",")
         return f"{last.strip()}, {rest.strip()}"
+    key = _comma_free_key(name)
+    hits = {" ".join(d.split()) for d in directory_names if "," in d and _comma_free_key(d) == key}
+    if len(hits) == 1:
+        return derive_canonical(hits.pop())
     parts = name.split()
     if len(parts) < 2:
         # Single-token name (e.g. mononym) — can't form Last,First. Keep as-is.
@@ -72,6 +82,7 @@ def detect_new_employees(
     *,
     raw_name_field: str = "raw_employee_name",
     fallback_field: str = "employee_name",
+    directory_names: Iterable[str] = (),
 ) -> list[tuple[str, str]]:
     """Return [(raw_name, derived_canonical), ...] for unknown employees.
 
@@ -83,6 +94,7 @@ def detect_new_employees(
     summary rows like "Total Paid Hours:" headers that the parser couldn't
     associate with a person.
     """
+    directory_names = list(directory_names)
     seen: set[str] = set()
     out: list[tuple[str, str]] = []
     for rec in records:
@@ -90,7 +102,7 @@ def detect_new_employees(
         if not raw or raw in aliases or raw in seen:
             continue
         seen.add(raw)
-        out.append((raw, derive_canonical(raw)))
+        out.append((raw, derive_canonical(raw, directory_names)))
     return out
 
 

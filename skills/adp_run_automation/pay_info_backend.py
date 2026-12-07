@@ -588,10 +588,10 @@ def select_directory_match(
         return name
     if len(via_alias) == 1:
         return via_alias[0][0]
-    # ADP's Timecard export splits a two-word surname at the first space
-    # ("Del, Angel Jessica") while the Directory keeps it ("Del Angel,
-    # Jessica"). Same words in the same order is the same record; more than
-    # one such record refuses like any other ambiguity.
+    # An alias derived without the Directory splits a two-word surname at the
+    # first space ("Van, Berg Anna") while the Directory keeps it ("Van Berg,
+    # Anna"). Same words in the same order is the same record; more than one
+    # such record refuses like any other ambiguity.
     comma_moved = [
         r for r in rows if _comma_free_key(r[0]) == _comma_free_key(search_name)
     ]

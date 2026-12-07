@@ -3547,7 +3547,10 @@ def _run_refresh(run_id: str) -> int:
         if _bq_client_available:
             from agents.bhaga.scripts.bq_coverage import SOURCE_COVERAGE, missing_ranges as _missing_ranges
             _sq_table, _sq_col = SOURCE_COVERAGE["square_transactions"]
-            _bq_gaps = _missing_ranges(_sq_table, _sq_col, data_start, refresh_date)
+            _bq_gaps = _missing_ranges(
+                _sq_table, _sq_col, data_start, refresh_date,
+                closed=[datetime.date.fromisoformat(d) for d in profile.get("closed_dates") or []],
+            )
             if _bq_gaps:
                 gap_start = _bq_gaps[0][0]
                 gap_source = f"bq-coverage: earliest-missing={gap_start}"

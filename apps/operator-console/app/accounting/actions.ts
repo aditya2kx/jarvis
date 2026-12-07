@@ -30,6 +30,7 @@ import { plaidAccountsForItem, plaidItems, plaidTxnHintsForItem } from "@/lib/bq
 import { suggestInternal } from "@/lib/plaid/internal";
 import { reapplyPlaidCategories } from "@/lib/plaid/reapply-categories";
 import { mutate } from "@/lib/bq/client";
+import { logCategoryChange, snapshotCategoryEntity } from "@/lib/bq/categoryEditLog";
 import { asAck, okAck, failAck, type ActionAck } from "@/lib/actions/types";
 import { actionDenied } from "@/lib/access/server";
 
@@ -275,7 +276,8 @@ export async function setTxnCategoryOverrideAction(
   if (denied) return denied;
   return asAck(async () => {
     if (!FEATURES.writePlaidLink) throw new Error("Plaid writes disabled");
-    await operatorEmail();
+    const by = await operatorEmail();
+    const before = await snapshotCategoryEntity("txn_override", transactionId);
     await dedupePlaidTransactions().catch((e) => {
       console.error(
         `plaid dedupe before category override: ${e instanceof Error ? e.message : String(e)}`,
@@ -303,6 +305,10 @@ export async function setTxnCategoryOverrideAction(
         { category_id: "STRING", subcategory_id: "STRING" },
       );
     }
+    await logCategoryChange(
+      { entity: "txn_override", entityId: transactionId, action: categoryId ? "set" : "clear", by },
+      before,
+    );
     revalidatePath("/accounting");
   }, "Category updated.");
 }
@@ -320,7 +326,8 @@ export async function upsertTaxonomyNodeAction(node: {
   if (denied) return denied;
   return asAck(async () => {
     if (!FEATURES.writePlaidLink) throw new Error("Plaid writes disabled");
-    await operatorEmail();
+    const by = await operatorEmail();
+    const before = await snapshotCategoryEntity("taxonomy", node.id);
     await mutate(
       `MERGE \`jarvis-bhaga-prod.bhaga.plaid_taxonomy_nodes\` T
        USING (SELECT @id AS id) S
@@ -353,6 +360,10 @@ export async function upsertTaxonomyNodeAction(node: {
         exclude_from_accounting: "BOOL",
       },
     );
+    await logCategoryChange(
+      { entity: "taxonomy", entityId: node.id, action: before ? "update" : "create", by },
+      before,
+    );
     revalidatePath("/accounting");
     revalidatePath("/home");
   }, "Taxonomy saved.");
@@ -366,13 +377,18 @@ export async function setTaxonomyNodeEnabledAction(
   if (denied) return denied;
   return asAck(async () => {
     if (!FEATURES.writePlaidLink) throw new Error("Plaid writes disabled");
-    await operatorEmail();
+    const by = await operatorEmail();
+    const before = await snapshotCategoryEntity("taxonomy", id);
     await mutate(
       `UPDATE \`jarvis-bhaga-prod.bhaga.plaid_taxonomy_nodes\`
        SET enabled = @enabled, updated_at = CURRENT_TIMESTAMP()
        WHERE id = @id`,
       { id, enabled },
       { enabled: "BOOL" },
+    );
+    await logCategoryChange(
+      { entity: "taxonomy", entityId: id, action: enabled ? "enable" : "disable", by },
+      before,
     );
     revalidatePath("/accounting");
   }, enabled ? "Node enabled." : "Node disabled.");
@@ -386,13 +402,18 @@ export async function setCategoryRuleEnabledAction(
   if (denied) return denied;
   return asAck(async () => {
     if (!FEATURES.writePlaidLink) throw new Error("Plaid writes disabled");
-    await operatorEmail();
+    const by = await operatorEmail();
+    const before = await snapshotCategoryEntity("rule", id);
     await mutate(
       `UPDATE \`jarvis-bhaga-prod.bhaga.plaid_category_rules\`
        SET enabled = @enabled, updated_at = CURRENT_TIMESTAMP()
        WHERE id = @id`,
       { id, enabled },
       { enabled: "BOOL" },
+    );
+    await logCategoryChange(
+      { entity: "rule", entityId: id, action: enabled ? "enable" : "disable", by },
+      before,
     );
     revalidatePath("/accounting");
   }, enabled ? "Rule enabled." : "Rule disabled.");
@@ -618,7 +639,7 @@ export async function commitRuleFromTxnAction(input: {
   if (denied) return denied;
   try {
     if (!FEATURES.writePlaidLink) throw new Error("Plaid writes disabled");
-    await operatorEmail();
+    const by = await operatorEmail();
     const pattern = (input.draft.match_pattern || "").trim();
     if (!input.draft.category_id || !draftHasCriteria(input.draft)) {
       throw new Error("category_id and at least one of name pattern / from / to required");
@@ -647,8 +668,11 @@ export async function commitRuleFromTxnAction(input: {
     const priRows = await (
       await import("@/lib/bq/client")
     ).q<{ p: number }>(
+      // Catch-all rules (Plaid category code) sit at 90000+ so a rule the operator
+      // writes for a merchant always wins over them.
       `SELECT IFNULL(MAX(priority), 0) + 10 AS p
-       FROM \`jarvis-bhaga-prod.bhaga.plaid_category_rules\``,
+       FROM \`jarvis-bhaga-prod.bhaga.plaid_category_rules\`
+       WHERE priority < 90000`,
     );
     const priority = Number(priRows[0]?.p ?? 500);
 
@@ -682,6 +706,10 @@ export async function commitRuleFromTxnAction(input: {
         subcategory_id: "STRING",
         enabled: "BOOL",
       },
+    );
+    await logCategoryChange(
+      { entity: "rule", entityId: ruleId, action: "create", by },
+      null,
     );
 
     let applied = 0;
@@ -753,12 +781,17 @@ export async function revertRuleEvidenceAction(
   if (denied) return denied;
   return asAck(async () => {
     if (!FEATURES.writePlaidLink) throw new Error("Plaid writes disabled");
-    await operatorEmail();
+    const by = await operatorEmail();
+    const before = await snapshotCategoryEntity("rule", ruleId);
     await mutate(
       `UPDATE \`jarvis-bhaga-prod.bhaga.plaid_category_rules\`
        SET enabled = FALSE, updated_at = CURRENT_TIMESTAMP()
        WHERE id = @id`,
       { id: ruleId },
+    );
+    await logCategoryChange(
+      { entity: "rule", entityId: ruleId, action: "disable", by },
+      before,
     );
     // Clear rule_id on txns that still point at this rule, then reapply.
     await mutate(
@@ -782,7 +815,8 @@ export async function setTaxonomyExcludeAction(
   if (denied) return denied;
   return asAck(async () => {
     if (!FEATURES.writePlaidLink) throw new Error("Plaid writes disabled");
-    await operatorEmail();
+    const by = await operatorEmail();
+    const before = await snapshotCategoryEntity("taxonomy", id);
     await mutate(
       `UPDATE \`jarvis-bhaga-prod.bhaga.plaid_taxonomy_nodes\`
        SET exclude_from_accounting = @exclude_from_accounting,
@@ -790,6 +824,10 @@ export async function setTaxonomyExcludeAction(
        WHERE id = @id`,
       { id, exclude_from_accounting: excludeFromAccounting },
       { exclude_from_accounting: "BOOL" },
+    );
+    await logCategoryChange(
+      { entity: "taxonomy", entityId: id, action: "update", by },
+      before,
     );
     revalidatePath("/accounting");
     revalidatePath("/home");

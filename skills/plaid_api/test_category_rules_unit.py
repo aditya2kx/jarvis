@@ -30,6 +30,18 @@ def _r(**kwargs) -> CategoryRule:
 
 
 class TestEvaluateRules(unittest.TestCase):
+    def test_pfc_detailed_catch_all_loses_to_a_merchant_rule(self):
+        rules = [
+            _r(id="catch_all", priority=90000, match_field="pfc_detailed",
+               match_pattern="TRAVEL_LODGING", category_id="travel"),
+            _r(id="merchant", priority=300, match_pattern="InnCo", category_id="ops"),
+        ]
+        txn = {"name": "InnCo Downtown", "pfc_detailed": "TRAVEL_LODGING", "amount": 90}
+        self.assertEqual(evaluate_rules(txn, rules).rule_id, "merchant")
+        other = {"name": "Some Hotel", "pfc_detailed": "TRAVEL_LODGING", "amount": 90}
+        self.assertEqual(evaluate_rules(other, rules).rule_id, "catch_all")
+        self.assertIsNone(evaluate_rules({"name": "TRAVEL_LODGING", "amount": 1}, rules[:1]))
+
     def test_priority_order(self):
         rules = [
             _r(id="market", priority=270, match_pattern="MarketCo", category_id="inv"),

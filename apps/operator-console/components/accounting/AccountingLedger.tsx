@@ -19,7 +19,6 @@ import {
   commitRuleFromTxnAction,
   revertRuleEvidenceAction,
   setTaxonomyExcludeAction,
-  upsertTaxonomyNodeAction,
   type RuleMatchPreview,
 } from "@/app/accounting/actions";
 import { formatDollars } from "@/lib/format";
@@ -503,77 +502,6 @@ export function AccountingLedger({
     });
   }
 
-  function ensurePersonalAndAssign() {
-    if (!explain) return;
-    const txnId = explain.transaction_id;
-    void run(async () => {
-      const id = "personal";
-      const upsertAck = await upsertTaxonomyNodeAction({
-        id,
-        parent_id: null,
-        slug: "personal",
-        label: "Personal",
-        enabled: true,
-        exclude_from_accounting: true,
-      });
-      if (!upsertAck.ok) return upsertAck;
-      setTaxonomy((prev) => {
-        if (prev.some((t) => t.id === id)) {
-          return prev.map((t) =>
-            t.id === id
-              ? { ...t, exclude_from_accounting: true, label: "Personal" }
-              : t,
-          );
-        }
-        return [
-          ...prev,
-          {
-            id,
-            parent_id: null,
-            label: "Personal",
-            exclude_from_accounting: true,
-          },
-        ];
-      });
-      const overrideAck = await setTxnCategoryOverrideAction(txnId, id, null);
-      if (!overrideAck.ok) return overrideAck;
-      setRows((prev) =>
-        prev.map((r) =>
-          r.transaction_id === txnId
-            ? {
-                ...r,
-                category_id: id,
-                subcategory_id: null,
-                category: "Personal",
-                category_detail: "—",
-                is_override: true,
-                rule_id: null,
-                rule_summary: null,
-                excluded: true,
-                excluded_label: "yes",
-              }
-            : r,
-        ),
-      );
-      setExplain((prev) =>
-        prev && prev.transaction_id === txnId
-          ? {
-              ...prev,
-              category_id: id,
-              subcategory_id: null,
-              category: "Personal",
-              category_detail: "—",
-              is_override: true,
-              excluded: true,
-              excluded_label: "yes",
-            }
-          : prev,
-      );
-      setRuleMsg("Assigned to Personal (excluded from accounting)");
-      return okAck({ message: "Assigned to Personal (excluded from accounting)" });
-    });
-  }
-
   function runReapply() {
     void run(async () => {
       const ack = await reapplyPlaidCategoriesAction();
@@ -1039,10 +967,8 @@ export function AccountingLedger({
                   value={explain.category_id || ""}
                   disabled={pending}
                   onChange={(e) => {
-                    const catId = e.target.value || null;
-                    const firstChild =
-                      taxonomyState.find((t) => t.parent_id === catId)?.id ?? null;
-                    applyOverride(explain.transaction_id, catId, firstChild);
+                    // Never guess a subcategory: the first child is rarely the right one.
+                    applyOverride(explain.transaction_id, e.target.value || null, null);
                   }}
                 >
                   <option value="">(clear override / use rules)</option>
@@ -1090,15 +1016,6 @@ export function AccountingLedger({
                     Exclude this category from accounting rollups
                   </label>
                 ) : null}
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={pending}
-                  onClick={ensurePersonalAndAssign}
-                >
-                  Mark as Personal (excluded)
-                </Button>
                 {explain.is_override ? (
                   <Button
                     type="button"

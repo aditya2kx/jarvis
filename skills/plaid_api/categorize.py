@@ -71,7 +71,7 @@ def reapply_categories(
         params.append(bigquery.ArrayQueryParameter("ids", "STRING", transaction_ids))
 
     sql = f"""
-        SELECT t.transaction_id, t.name, t.merchant_name, t.amount,
+        SELECT t.transaction_id, t.name, t.merchant_name, t.pfc_detailed, t.amount,
                a.mask AS account_mask,
                JSON_VALUE(t.raw_json, '$.counterparties[0].name') AS counterparty_name,
                t.category_id, t.subcategory_id, t.rule_id,

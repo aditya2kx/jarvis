@@ -76,6 +76,30 @@ Live merchant/brand seed CSVs are **not in git** — set `PLAID_TAXONOMY_SEED_DI
 `apps/operator-console/lib/plaid/taxonomy/seed/README.md`.
 `sync_item` categorizes upserted rows after suggestInternal (never clears overrides).
 
+## Batch category changes, per store, with history (Issue #593)
+
+`category_changes.py` upserts taxonomy nodes and rules and sets or clears
+per-transaction overrides from one JSON file, and appends the state before and
+after each change to `plaid_category_edit_log` (the same log the console writes).
+The file holds merchant names, so it stays out of git (`local/`).
+
+```bash
+BHAGA_BQ_DATASET=bhaga_houston python3 -m skills.plaid_api.category_changes local/changes.json          # dry run: counts
+BHAGA_BQ_DATASET=bhaga_houston python3 -m skills.plaid_api.category_changes local/changes.json --apply
+BHAGA_BQ_DATASET=bhaga_houston python3 -c "
+from google.cloud import bigquery
+from skills.plaid_api.categorize import reapply_categories
+print(reapply_categories(bigquery.Client(project='jarvis-bhaga-prod')))"
+```
+
+A second run reports zero changes. `BHAGA_BQ_DATASET` picks the store (`bhaga` =
+Austin, `bhaga_houston` = Houston).
+
+**Catch-all rules.** A rule with `match_field = pfc_detailed` matches Plaid's own
+category code (e.g. `TRAVEL_LODGING`, `FOOD_AND_DRINK_RESTAURANT`) instead of the
+name. They sit at priority 90000+ and are limited to the card account, so any
+merchant rule — including one the operator adds in the console — wins over them.
+
 
 ## Purge Item (sandbox retirement)
 
@@ -97,3 +121,4 @@ print(purge_item('palmetto', '<item_id>', dry_run=False))  # DELETE txns then it
 | `category_rules.py` | Pure rule match (priority / amount_sign) |
 | `categorize.py` | Load rules from BQ + reapply to txns |
 | `taxonomy_seed.py` | Copilot CSV → taxonomy nodes + rules |
+| `category_changes.py` | Batch node / rule / override changes for one store, logged to `plaid_category_edit_log` |

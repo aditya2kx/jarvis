@@ -9,7 +9,8 @@ import re
 from dataclasses import dataclass
 from typing import Any, Literal, Optional
 
-MatchField = Literal["name", "merchant_name", "name_or_merchant"]
+# pfc_detailed matches Plaid's own category code (e.g. TRAVEL_LODGING), for catch-all rules.
+MatchField = Literal["name", "merchant_name", "name_or_merchant", "pfc_detailed"]
 MatchOperator = Literal["contains", "contains_any", "equals_or_contains", "regex"]
 AmountSign = Literal["positive", "negative", "any"]
 
@@ -83,6 +84,8 @@ def _haystack(txn: dict[str, Any], field: str) -> str:
         return name
     if field == "merchant_name":
         return merchant
+    if field == "pfc_detailed":
+        return txn.get("pfc_detailed") or ""
     return f"{name} {merchant}".strip()
 
 

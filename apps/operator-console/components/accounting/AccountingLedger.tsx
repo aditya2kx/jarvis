@@ -22,9 +22,15 @@ import {
   type RuleMatchPreview,
 } from "@/app/accounting/actions";
 import { formatDollars } from "@/lib/format";
+import { InfoNote } from "@/components/shell/InfoNote";
 import { formatBucket, grainDisplayLabel, truncateToGrain, type Grain } from "@/lib/filters/range";
 import { BarChartCard } from "@/components/charts/BarChartCard";
-import { ACCOUNTING_COLORS, expenseCategoryColor } from "@/lib/charts/palette";
+import { ACCOUNTING_COLORS } from "@/lib/charts/palette";
+import {
+  TOP_SPEND_SERIES,
+  spendByCategoryGrain,
+  type SpendChartGrain,
+} from "@/lib/plaid/spend-chart";
 import { cn } from "@/lib/utils";
 import { effectiveExclude } from "@/lib/plaid/exclude-accounting";
 import { patchTxnCategory } from "@/lib/plaid/patch-txn-category";
@@ -76,8 +82,6 @@ export interface TaxonomyOption {
   exclude_from_accounting: boolean | null;
 }
 
-const TOP_CATEGORY_SERIES = 8;
-
 export type ChartUnit = "dollars" | "pct_net_sales";
 
 function moneyTotals(rows: AccountingTxnRow[]): { spend: number; earned: number } {
@@ -118,68 +122,6 @@ function cashFlowByGrain(
       money_out: Math.round(v.money_out * 100) / 100,
       cash_flow: Math.round((v.money_in - v.money_out) * 100) / 100,
     }));
-}
-
-type SpendChartGrain = "category" | "subcategory";
-
-function spendSeriesLabel(row: AccountingTxnRow, grain: SpendChartGrain): string {
-  const cat = row.category || "Uncategorized";
-  if (grain === "category") return cat;
-  const sub = row.category_detail;
-  if (!sub || sub === "—") return `${cat} · (no subcategory)`;
-  return `${cat} · ${sub}`;
-}
-
-function spendByCategoryGrain(
-  rows: AccountingTxnRow[],
-  grain: Grain,
-  seriesGrain: SpendChartGrain = "category",
-): {
-  data: { iso: string; date: string; values: Record<string, number> }[];
-  series: { key: string; label: string; color: string }[];
-} {
-  const totals = new Map<string, number>();
-  const byBucket = new Map<string, Map<string, number>>();
-
-  for (const r of rows) {
-    if (r.excluded) continue;
-    if (!(typeof r.spend === "number" && r.spend > 0)) continue;
-    const cat = spendSeriesLabel(r, seriesGrain);
-    totals.set(cat, (totals.get(cat) || 0) + r.spend);
-    const bucket = truncateToGrain(r.date, grain);
-    let cats = byBucket.get(bucket);
-    if (!cats) {
-      cats = new Map();
-      byBucket.set(bucket, cats);
-    }
-    cats.set(cat, (cats.get(cat) || 0) + r.spend);
-  }
-
-  const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1]);
-  const top = ranked.slice(0, TOP_CATEGORY_SERIES).map(([c]) => c);
-  const topSet = new Set(top);
-  const hasOther = ranked.length > top.length;
-  const labels = [...top, ...(hasOther ? ["Other"] : [])];
-  const series = labels.map((c, i) => ({
-    key: c,
-    label: c,
-    color: expenseCategoryColor(i, c === "Other"),
-  }));
-
-  const data = [...byBucket.entries()]
-    .sort(([a], [b]) => (a < b ? -1 : 1))
-    .map(([iso, cats]) => {
-      const values: Record<string, number> = {};
-      for (const s of series) values[s.key] = 0;
-      for (const [cat, amt] of cats) {
-        const key = topSet.has(cat) ? cat : "Other";
-        if (!(key in values)) continue;
-        values[key] = Math.round((values[key]! + amt) * 100) / 100;
-      }
-      return { iso, date: formatBucket(iso, grain), values };
-    });
-
-  return { data, series };
 }
 
 function resetRuleState(row: AccountingTxnRow) {
@@ -837,7 +779,7 @@ export function AccountingLedger({
             subtitle={
               asPct
                 ? `Each ${spendChartGrain === "subcategory" ? "subcategory" : "category"} as % of Square net sales for the same ${grainLabel} · follows ledger filters · warm = money leaving`
-                : `Stacked spend · follows ledger filters · excludes excluded categories · top ${TOP_CATEGORY_SERIES} + Other`
+                : `Stacked spend · follows ledger filters · excludes excluded categories · largest ${TOP_SPEND_SERIES} shown, the rest grouped and listed below`
             }
             data={categoryChart.data}
             xKey="date"
@@ -846,6 +788,22 @@ export function AccountingLedger({
             valueFormat={asPct ? "percent" : "dollars"}
             series={categoryChart.series}
           />
+          {categoryChartBase.restLabel ? (
+            <InfoNote
+              summary={`What is in the ${categoryChartBase.restLabel} · ${formatDollars(
+                categoryChartBase.rest.reduce((sum, r) => sum + r.amount, 0),
+              )} this period`}
+            >
+              <ul className="grid gap-x-6 gap-y-1 sm:grid-cols-2">
+                {categoryChartBase.rest.map((r) => (
+                  <li key={r.label} className="flex justify-between gap-3">
+                    <span>{r.label}</span>
+                    <span className="tabular-nums text-foreground">{formatDollars(r.amount)}</span>
+                  </li>
+                ))}
+              </ul>
+            </InfoNote>
+          ) : null}
         </div>
       ) : null}
 

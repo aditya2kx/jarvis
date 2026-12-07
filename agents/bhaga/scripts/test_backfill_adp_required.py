@@ -16,8 +16,11 @@ success. Two things have to hold to make that impossible:
 from __future__ import annotations
 
 import datetime
+import json
 import os
+import pathlib
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -381,6 +384,28 @@ class TestOpenShiftsLoad(unittest.TestCase):
         self.assertEqual(rc, bfd.EXIT_PARTIAL)
         self.assertEqual(failures[0]["source"], "adp_schedule")
         self.assertIn("bq boom", failures[0]["error"])
+
+
+class TestDirectoryNames(unittest.TestCase):
+    """New-hire aliases read Directory names from pay info, else BQ snapshots."""
+
+    def test_pay_info_file_and_bq_snapshot_are_merged(self):
+        with tempfile.TemporaryDirectory() as d:
+            tmp = pathlib.Path(d)
+            (tmp / "PayInfoRates-2026-12-06.json").write_text(json.dumps(
+                {"directory": [{"name": "Van Berg, Anna"}, {"name": ""}]}))
+            with mock.patch.object(bfd, "DOWNLOADS", tmp), \
+                 mock.patch.object(bfd, "read_query", return_value=[{"employee_name": "Doe, Alex"}]):
+                self.assertEqual(bfd._directory_names(), {"Van Berg, Anna", "Doe, Alex"})
+
+    def test_bq_failure_keeps_file_names(self):
+        with tempfile.TemporaryDirectory() as d:
+            tmp = pathlib.Path(d)
+            (tmp / "PayInfoRates-2026-12-06.json").write_text(json.dumps(
+                {"directory": [{"name": "Van Berg, Anna"}]}))
+            with mock.patch.object(bfd, "DOWNLOADS", tmp), \
+                 mock.patch.object(bfd, "read_query", side_effect=RuntimeError("no bq")):
+                self.assertEqual(bfd._directory_names(), {"Van Berg, Anna"})
 
 
 if __name__ == "__main__":

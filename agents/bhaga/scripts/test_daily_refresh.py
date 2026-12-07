@@ -1229,13 +1229,14 @@ class TestVerifyModelBq(unittest.TestCase):
 
         def _rq(sql: str) -> list:
             sql_l = sql.lower()
-            # KDS-specific checks must be routed BEFORE generic count checks
+            # KDS-specific checks must be routed BEFORE generic count checks;
+            # the overlap query also names square_kds_daily, so it goes first.
+            if "kds_completed_items" in sql_l:
+                return defaults["kds_overlap"]
             if "square_kds_daily" in sql_l:
                 return defaults["square_kds_daily"]
             if "kds_completed_tickets" in sql_l:
                 return defaults["kds_ld"]
-            if "kds_completed_items" in sql_l:
-                return defaults["kds_overlap"]
             # Generic row count checks
             if "model_daily" in sql_l:
                 return defaults["model_daily"]
@@ -1281,6 +1282,31 @@ class TestVerifyModelBq(unittest.TestCase):
             with self.assertRaises(RuntimeError) as ctx:
                 daily_refresh.verify_model_bq("palmetto", expect_kds=True)
         self.assertIn("model_labor_daily", str(ctx.exception))
+
+    def test_raises_when_weekly_kds_metrics_missing(self):
+        rq = self._make_read_query({"kds_overlap": [{"c": 1}]})
+        with mock.patch("core.datastore.read_query", side_effect=rq):
+            with self.assertRaises(RuntimeError) as ctx:
+                daily_refresh.verify_model_bq("houston", expect_kds=True)
+        self.assertIn("model_labor_weekly: 1 KDS-overlapping rows", str(ctx.exception))
+
+    def test_null_late_pct_only_counts_when_window_has_due_tickets(self):
+        """Houston 2026-11-23 week: 3 tickets, 0 due — late % is undefined, not blanked."""
+        rq = self._make_read_query()
+        seen: list[str] = []
+
+        def _spy(sql: str) -> list:
+            seen.append(sql)
+            return rq(sql)
+
+        with mock.patch("core.datastore.read_query", side_effect=_spy):
+            daily_refresh.verify_model_bq("houston", expect_kds=True)
+        overlap = [s for s in seen if "kds_completed_items" in s]
+        self.assertEqual(len(overlap), 2)
+        for sql in overlap:
+            self.assertIn("kds_median_time_per_item_sec IS NULL", sql)
+            self.assertIn("kds_pct_tickets_late IS NULL AND EXISTS", sql)
+            self.assertIn("k.due_tickets > 0", sql)
 
 
 class TestShouldRecordPipelineRun(unittest.TestCase):

@@ -508,6 +508,10 @@ def _name_key(name: str) -> str:
     return " ".join(name.split()).casefold()
 
 
+def _comma_free_key(name: str) -> str:
+    return _name_key(name.replace(",", " "))
+
+
 def _only_active(rows: list[tuple[str, str]]) -> Optional[str]:
     active = [n for n, status in rows if status.casefold() == "active"]
     return active[0] if len(active) == 1 else None
@@ -535,6 +539,8 @@ def select_directory_match(
     the old record Terminated — Dolce, $15.25 Terminated vs $18 Active), and
     with no single Active record the scrape refuses. An inactive exact match
     beside an Active longer spelling with no alias between them also refuses.
+    Failing both, exactly one record with the same words and only the comma
+    moved (a two-word surname) is taken.
 
     ``candidates`` rows are ``{"name", "status"}`` dicts or bare names.
     """
@@ -582,6 +588,24 @@ def select_directory_match(
         return name
     if len(via_alias) == 1:
         return via_alias[0][0]
+    # An alias derived without the Directory splits a two-word surname at the
+    # first space ("Van, Berg Anna") while the Directory keeps it ("Van Berg,
+    # Anna"). Same words in the same order is the same record; more than one
+    # such record refuses like any other ambiguity.
+    comma_moved = [
+        r for r in rows if _comma_free_key(r[0]) == _comma_free_key(search_name)
+    ]
+    if len(comma_moved) == 1:
+        print(
+            f"[pay_info] BREADCRUMB directory_comma_moved name={search_name!r} "
+            f"picked={comma_moved[0][0]!r} status={comma_moved[0][1]!r}"
+        )
+        return comma_moved[0][0]
+    if len(comma_moved) > 1:
+        raise AmbiguousEmployeeError(
+            f"{search_name!r} matches {len(comma_moved)} Directory records with the "
+            f"comma moved: {[n for n, _ in comma_moved]} — refusing to pick."
+        )
     near = [n for n, _ in rows if norm in _name_key(n)]
     if near:
         raise AmbiguousEmployeeError(

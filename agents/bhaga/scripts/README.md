@@ -80,7 +80,8 @@ Entry point for the Cloud Run Job is `daily_refresh.py` (via `daily_refresh_wrap
    every table still holds exactly one row per key (Issue #295). Widening is safe: computation is
    full-history regardless, so an unchanged day re-materializes to identical values.
 7. **BQ-internal verify** (`verify_model_bq()`): queries model BQ tables directly (row counts +
-   KDS column check + semantic tip/ADP/review checks). Replaces Sheet-reading verify. No Sheet
+   KDS column check + semantic tip/ADP/review checks; a NULL weekly/period late % counts only when
+   that window had due tickets). Replaces Sheet-reading verify. No Sheet
    projection steps (deleted 2026-06-15 Sheets exit). **Recovery retrigger:** `_prepare_projection_recovery`
    clears `materialize_model_bq` marker when BQ raw is present and a prior run failed.
 8. **Reviews** (`process_reviews.py`): pull Google reviews from ClickUp, allocate bonuses via the

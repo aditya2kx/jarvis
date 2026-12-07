@@ -1,3 +1,7 @@
+## 2026-12-07 — ADP shift edits: accept the editor's "Save and close" (Issue #596 follow-up)
+
+The first 42 cuts applied from the console (3 weeks of trims) all failed with `no Publish / Save button after editing the times`: for published shifts ADP's edit form commits with **Save and close**, which `EDIT_COMMIT_RE` did not accept. Failed edits back out without saving, so ADP was unchanged. The button is now accepted; the cuts are re-applied from the tray after deploy.
+
 ## 2026-12-06 — Labor: labor % of forecast sales as a hard cap, with suggested cuts (Issue #596)
 
 Staffing basics › **Hard cap** makes the labor cap a ceiling on the week's paid hours: the minimum on the floor is always drafted (flagged *Over cap* if it alone exceeds the cap), then day & solo rules, then only the busy-hour shifts that are needed, with person rules soft (misses listed) and fairness by hours ÷ target. Orders / person can come **From history** (p90 of fully-solo hours). Weeks already in ADP over the cap get per-person **Suggested cuts** (trims before deletes; people with their own hours target trimmed last), shown on the Coverage timeline and Hours per person chart and staged into the change tray. New **At least … hours / week** rule (per person or everyone). Off in saved versions, so Houston's soft-opening cap is unaffected. First use: Austin, week of Dec 14.

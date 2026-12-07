@@ -175,6 +175,27 @@ class TestSelectDirectoryMatch(unittest.TestCase):
         with self.assertRaises(LookupError):
             select_directory_match(self.ROSTER, "Nobody, Here")
 
+    def test_two_word_surname_with_the_comma_moved_matches(self):
+        # Houston 2026-12: Timecard says "Del, Angel Jessica", Directory says
+        # "Del Angel, Jessica" — same Active record.
+        directory = [
+            {"name": "Del Angel, Jessica", "status": "Active"},
+            {"name": "Delgado, Maria", "status": "Active"},
+        ]
+        self.assertEqual(
+            select_directory_match(directory, "Del, Angel Jessica"), "Del Angel, Jessica"
+        )
+
+    def test_two_records_with_the_comma_moved_refuse(self):
+        with self.assertRaises(AmbiguousEmployeeError):
+            select_directory_match(
+                ["Del Angel, Jessica", "Del Angel Jessica,"], "Del, Angel Jessica"
+            )
+
+    def test_comma_move_still_needs_every_word(self):
+        with self.assertRaises(LookupError):
+            select_directory_match(["Del Angel, Jessica M"], "Del, Angel Jessica")
+
     def test_match_is_case_and_space_insensitive(self):
         self.assertEqual(
             select_directory_match(["  flores,  Juan  "], "Flores,  Juan"),

@@ -30,6 +30,11 @@ override / inspection:
 `python3 -m skills.adp_run_automation.wage_rate_history set --employee "Last, First" --effective YYYY-MM-DD --rate 18.00 [--dry-run]`
 and `... wage_rate_history show --employee "Last, First"`.
 
+**Two-word surnames.** The Timecard export splits `Del Angel, Jessica` as
+`Del, Angel Jessica`; with no exact or alias hit, exactly one Directory row with the
+same words and only the comma moved is taken (`BREADCRUMB directory_comma_moved`),
+two such rows refuse.
+
 **Directory match is alias-aware (Issue #343).** The Directory may list a
 middle initial the canonical name lacks (`Johnson, Dolce J` for `Johnson, Dolce`).
 `select_directory_match(..., accepted_names=...)` accepts a single row whose name

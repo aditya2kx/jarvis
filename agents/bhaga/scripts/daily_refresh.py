@@ -1847,17 +1847,23 @@ def verify_model_bq(store: str, *, expect_kds: bool) -> None:
             )
             if not (ld_rows and ld_rows[0]["c"]):
                 problems.append("model_labor_daily: KDS columns empty but KDS expected")
-            # weekly/period: KDS-overlapping rows must have non-null metrics
+            # weekly/period: KDS-overlapping rows must have non-null metrics.
+            # pct_tickets_late = late/due is undefined when no ticket in the
+            # window had a due time (Houston's pre-opening test tickets), so
+            # its NULL is only a blanked join when the window has due tickets.
             for tbl, s_col, e_col in (
                 ("model_labor_weekly", "week_start", "week_end"),
                 ("model_labor_period", "pay_period_start", "pay_period_end"),
             ):
                 bad_rows = read_query(
-                    f"SELECT COUNT(*) c FROM {fq(tbl)}"
-                    f" WHERE {e_col} >= DATE('{kds_lo}') AND {s_col} <= DATE('{kds_hi}')"
-                    f" AND kds_completed_items > 0"
-                    f" AND (kds_median_time_per_item_sec IS NULL"
-                    f"      OR kds_pct_tickets_late IS NULL)"
+                    f"SELECT COUNT(*) c FROM {fq(tbl)} m"
+                    f" WHERE m.kds_completed_items > 0"
+                    f" AND m.{e_col} >= DATE('{kds_lo}') AND m.{s_col} <= DATE('{kds_hi}')"
+                    f" AND (m.kds_median_time_per_item_sec IS NULL"
+                    f"      OR (m.kds_pct_tickets_late IS NULL AND EXISTS ("
+                    f"          SELECT 1 FROM {fq('square_kds_daily')} k"
+                    f"          WHERE k.date_local BETWEEN m.{s_col} AND m.{e_col}"
+                    f"            AND k.due_tickets > 0)))"
                 )
                 bad = bad_rows[0]["c"] if bad_rows else 0
                 if bad:

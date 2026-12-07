@@ -1244,6 +1244,7 @@ python3 scripts/trigger_dated_refresh.py --date 2026-10-01 --force-recompute --m
 IAM: the WIF SA needs `run.jobs.run`. `roles/run.admin` on `bhaga-orchestrator` covers this.
 
 > **Note:** `verify_model_bq` KDS date range query uses `date_local` column from `square_kds_daily` (the table's date column is `date_local`, not `date`).
+> A weekly/period row with KDS items but a NULL `kds_pct_tickets_late` fails verify only when `square_kds_daily` has `due_tickets > 0` inside that row's window — with no due tickets late % is undefined (Houston's pre-opening week 2026-11-23 failed five nightlies, 2026-11-30..12-05, before this).
 
 ### Browser-launch resilience (all portals)
 

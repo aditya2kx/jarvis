@@ -2,6 +2,8 @@
   "_doc": "Bootstrap pointer for store_id=palmetto (Austin). Legal entity, display name, and employee roster live in BQ / gitignored config — not in git. Consumed by BHAGA orchestrator and skills.",
   "store_id": "palmetto",
   "display_name": "Austin",
+  "closed_dates": ["2026-10-31", "2026-11-01", "2026-11-26"],
+  "_doc_closed_dates": "Days the store did not trade (no Square sales expected): not raw holes for the deploy gap planner, not gaps for the nightly Square scrape window. 10-31/11-01 per the 2026-10-29 ClickUp team notice; 11-26 Thanksgiving.",
   "payroll_reconcile_minute": 35,
   "legal_entity": "",
   "google_account_key": "palmetto",

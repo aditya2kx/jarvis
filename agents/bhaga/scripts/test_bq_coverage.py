@@ -49,6 +49,15 @@ class TestPresentDays(unittest.TestCase):
 
 
 class TestMissingRanges(unittest.TestCase):
+    def test_closed_days_are_not_gaps(self):
+        """Austin 2026-10-31/11-01: a closed weekend must not restart the Square scrape there."""
+        d = lambda n: datetime.date(2026, 5, n)  # noqa: E731
+        with patch("agents.bhaga.scripts.bq_coverage.read_query",
+                   return_value=_rows(d(1), d(4), d(5))):
+            self.assertEqual(missing_ranges(_TABLE, _COL, _START, _END, closed=[d(2), d(3)]), [])
+            self.assertEqual(missing_ranges(_TABLE, _COL, _START, _END, closed=[d(2)]),
+                             [(d(3), d(3))])
+
     def test_full_coverage_returns_empty(self):
         all_days = [_START + datetime.timedelta(i) for i in range((_END - _START).days + 1)]
         with patch("agents.bhaga.scripts.bq_coverage.read_query", return_value=_rows(*all_days)):

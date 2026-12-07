@@ -38,7 +38,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 
 from core.config_loader import project_dir, resolve_sheet_id
 from core.datastore import load_rows as _ds_load_rows
-from core.datastore import replace_rows_scoped
+from core.datastore import fq as _fq
+from core.datastore import read_query, replace_rows_scoped
 
 # Exit code when every tip-critical table loaded but an isolated one failed.
 # daily_refresh reads the failures from --result-json and continues downstream.
@@ -100,6 +101,33 @@ def _newest(pattern: str) -> pathlib.Path | None:
     if not paths:
         return None
     return max(paths, key=lambda p: p.stat().st_mtime)
+
+
+def _directory_names() -> set[str]:
+    """ADP Directory "Last, First" names: tonight's pay-info read, else BQ snapshots.
+
+    New-hire aliases need them to place the comma in a two-word surname. Best
+    effort — with none, ``derive_canonical`` falls back to its first-token rule.
+    """
+    names: set[str] = set()
+    pay_info = _newest("PayInfoRates-*.json")
+    if pay_info:
+        try:
+            names |= {
+                d["name"] for d in json.loads(pay_info.read_text()).get("directory") or []
+                if (d.get("name") or "").strip()
+            }
+        except (OSError, ValueError) as exc:
+            print(f"  WARN: directory names from {pay_info.name} skipped: {exc}")
+    try:
+        names |= {
+            r["employee_name"] for r in read_query(
+                f"SELECT DISTINCT employee_name FROM {_fq('adp_directory_status')}"
+            ) or [] if r.get("employee_name")
+        }
+    except Exception as exc:  # noqa: BLE001
+        print(f"  WARN: directory names from adp_directory_status skipped: {exc}")
+    return names
 
 
 def aggregate_square_daily(records: list[dict]) -> list[dict]:
@@ -328,6 +356,10 @@ def main() -> int:
             punches = shift_backend.parse_xlsx(timecard_xlsx, employee_aliases=aliases)
 
             new_pairs = detect_new_employees(punches, aliases)
+            if new_pairs:
+                new_pairs = detect_new_employees(
+                    punches, aliases, directory_names=_directory_names()
+                )
             if new_pairs:
                 print(f"  detected {len(new_pairs)} new employee(s): "
                       + ", ".join(f"{r!r}→{c!r}" for r, c in new_pairs))

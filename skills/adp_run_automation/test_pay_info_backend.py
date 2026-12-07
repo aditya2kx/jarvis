@@ -175,6 +175,26 @@ class TestSelectDirectoryMatch(unittest.TestCase):
         with self.assertRaises(LookupError):
             select_directory_match(self.ROSTER, "Nobody, Here")
 
+    def test_two_word_surname_with_the_comma_moved_matches(self):
+        # An alias split at the first word vs the Directory — same Active record.
+        directory = [
+            {"name": "Van Berg, Anna", "status": "Active"},
+            {"name": "Vanberg, Maria", "status": "Active"},
+        ]
+        self.assertEqual(
+            select_directory_match(directory, "Van, Berg Anna"), "Van Berg, Anna"
+        )
+
+    def test_two_records_with_the_comma_moved_refuse(self):
+        with self.assertRaises(AmbiguousEmployeeError):
+            select_directory_match(
+                ["Van Berg, Anna", "Van Berg Anna,"], "Van, Berg Anna"
+            )
+
+    def test_comma_move_still_needs_every_word(self):
+        with self.assertRaises(LookupError):
+            select_directory_match(["Van Berg, Anna M"], "Van, Berg Anna")
+
     def test_match_is_case_and_space_insensitive(self):
         self.assertEqual(
             select_directory_match(["  flores,  Juan  "], "Flores,  Juan"),

@@ -11,6 +11,13 @@ from skills.adp_run_automation import schedule_write_backend as wb
 
 
 class Helpers(unittest.TestCase):
+    def test_edit_commit_button_accepts_the_published_shift_editors_save_and_close(self):
+        import re
+        for label in ("Publish", "Save", "Save changes", "Save and close", "Update"):
+            self.assertTrue(re.match(wb.EDIT_COMMIT_RE, label), label)
+        for label in ("Delete", "Delete all schedules", "Add new entry", "Cancel"):
+            self.assertFalse(re.match(wb.EDIT_COMMIT_RE, label), label)
+
     def test_fmt_time(self):
         self.assertEqual(wb.fmt_time(390), "6:30 AM")
         self.assertEqual(wb.fmt_time(0), "12:00 AM")

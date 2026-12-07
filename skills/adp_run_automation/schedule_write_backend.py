@@ -794,7 +794,7 @@ def _press_delete(frame, page, *, dry_run: bool) -> bool:
     return True
 
 
-EDIT_COMMIT_RE = r"^\s*(Publish|Save|Save changes|Update)\s*$"
+EDIT_COMMIT_RE = r"^\s*(Publish|Save|Save changes|Save and close|Update)\s*$"
 
 
 def _edit_times(frame, page, *, start_min: int, end_min: int, dry_run: bool) -> bool:

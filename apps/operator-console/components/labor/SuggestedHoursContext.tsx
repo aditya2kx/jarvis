@@ -10,6 +10,8 @@ type Ctx = {
   concurrentByDay: ReadonlyMap<string, number>;
   /** Draft hours per day per suggested person ("" = unassigned). */
   byDayPerson: ReadonlyMap<string, ReadonlyMap<string, number>>;
+  /** Hours the suggested cuts (hard labor cap) take off scheduled shifts, per day per person. */
+  cutByDayPerson: ReadonlyMap<string, ReadonlyMap<string, number>>;
   /** Upcoming shifts nobody is on: ADP open shifts + unassigned drafts. */
   openShifts: readonly OpenShift[];
   /** Weekly hours cap per person (staff rules), for the hiring estimate. */
@@ -19,6 +21,7 @@ type Ctx = {
     hours: ReadonlyMap<string, number>,
     concurrent: ReadonlyMap<string, number>,
     perPerson: ReadonlyMap<string, ReadonlyMap<string, number>>,
+    cutPerPerson?: ReadonlyMap<string, ReadonlyMap<string, number>>,
   ) => void;
 };
 
@@ -28,6 +31,7 @@ const SuggestedHoursCtx = createContext<Ctx>({
   byDay: EMPTY,
   concurrentByDay: EMPTY,
   byDayPerson: EMPTY_PP,
+  cutByDayPerson: EMPTY_PP,
   openShifts: [],
   capHours: 40,
   publishOpen: () => {},
@@ -39,9 +43,10 @@ const SuggestedHoursCtx = createContext<Ctx>({
  * and concurrent charts, so all reflect the same rules — including unsaved edits.
  */
 export function SuggestedHoursProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState({ byDay: EMPTY, concurrentByDay: EMPTY, byDayPerson: EMPTY_PP });
+  const [state, setState] = useState({ byDay: EMPTY, concurrentByDay: EMPTY, byDayPerson: EMPTY_PP, cutByDayPerson: EMPTY_PP });
   const publish = useCallback<Ctx["publish"]>(
-    (byDay, concurrentByDay, byDayPerson) => setState({ byDay, concurrentByDay, byDayPerson }),
+    (byDay, concurrentByDay, byDayPerson, cutByDayPerson = EMPTY_PP) =>
+      setState({ byDay, concurrentByDay, byDayPerson, cutByDayPerson }),
     [],
   );
   const [open, setOpen] = useState<{ openShifts: readonly OpenShift[]; capHours: number }>({

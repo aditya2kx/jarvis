@@ -27,7 +27,7 @@ export function HoursPerPersonCard({
   /** Same horizon as the other charts: past weeks through the forward schedule horizon. */
   range: { start: string; end: string };
 }) {
-  const { byDayPerson } = useSuggestedHours();
+  const { byDayPerson, cutByDayPerson } = useSuggestedHours();
   const weeks = useMemo(
     () => weekOptions([...actual, ...scheduled].map((r) => r.date.slice(0, 10)), todayIso, range),
     [actual, scheduled, todayIso, range],
@@ -46,6 +46,11 @@ export function HoursPerPersonCard({
       for (const [name, h] of people) draftByPerson.set(name, (draftByPerson.get(name) ?? 0) + h);
     }
   }
+  const cutByPerson = new Map<string, number>();
+  for (const [iso, people] of cutByDayPerson) {
+    if (!inWeeks(iso, starts)) continue;
+    for (const [name, h] of people) cutByPerson.set(name, (cutByPerson.get(name) ?? 0) + h);
+  }
   const openHours = hourly
     ? open.filter((r) => inWeeks(r.date, starts)).reduce((a, r) => a + (Number(r.hours) || 0), 0)
     : 0;
@@ -58,6 +63,7 @@ export function HoursPerPersonCard({
     ),
     draftByPerson,
     openHours,
+    cutByPerson,
   );
   const hasSchedule = chart.series.some((s) => s.key.endsWith("_sched"));
   const rangeLabel =
@@ -69,7 +75,9 @@ export function HoursPerPersonCard({
         title={`Hours per person — ${rangeLabel}`}
         subtitle={
           hasSchedule || chart.series.some((x) => x.pattern)
-            ? "Clocked hours, then ADP scheduled for days not yet ingested, open shifts and suggested drafts"
+            ? `Clocked hours, then ADP scheduled for days not yet ingested, open shifts and suggested drafts${
+                chart.series.some((x) => x.key === "cut") ? " — outlined: hours the suggested cuts take off" : ""
+              }`
             : "Clocked hours"
         }
         headerRight={

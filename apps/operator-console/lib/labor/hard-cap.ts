@@ -79,10 +79,11 @@ const STEP = 30;
 
 /**
  * Cuts on assigned shifts that bring the week toward the cap: 30-minute trims off either end, the
- * quietest stretch first, from whoever is furthest over their share of target. Only once no shift
- * can get shorter (`minShiftMin`) is a whole shift deleted, where coverage holds without it — a
- * delete costs someone a shift (person rules rank above fairness). Never drops anyone below the
- * floor. Only shifts after `todayIso` are touched.
+ * quietest stretch first, from whoever is furthest over their share of target. People `held` by a
+ * person rule (their own hours target or minimum, not yet over it) are trimmed only once nobody
+ * else can be — person rules rank above fairness. Only once no shift can get shorter
+ * (`minShiftMin`) is a whole shift deleted, where coverage holds without it, since a delete costs
+ * someone a shift. Never drops anyone below the floor. Only shifts after `todayIso` are touched.
  */
 export function capCuts(args: {
   capHours: number;
@@ -91,6 +92,8 @@ export function capCuts(args: {
   shifts: readonly WeekShift[];
   weekHours: ReadonlyMap<string, number>;
   target: (employee: string) => number;
+  /** Hours this person's own rules ask for (target or minimum); null = no rule of their own. */
+  held?: (employee: string) => number | null;
   minShiftMin: number;
   meal?: MealRule;
   todayIso: string;
@@ -107,6 +110,10 @@ export function capCuts(args: {
   const canDrop = (d: CutDay, idx: number[]) => idx.every((i) => d.cover[i]! - 1 >= d.floor[i]!);
   const quiet = (d: CutDay, idx: number[]) => idx.reduce((a, i) => a + (d.orders[i] ?? 0), 0) / Math.max(1, idx.length);
   const share = (who: string) => (hours.get(who) ?? 0) / Math.max(1, args.target(who));
+  const isHeld = (who: string) => {
+    const want = args.held?.(who);
+    return want != null && (hours.get(who) ?? 0) <= want + 0.01;
+  };
 
   type Move = { s: (typeof live)[number]; from: number; to: number; del: boolean; saved: number; idx: number[]; quiet: number };
   while (over > 0.01) {
@@ -138,6 +145,7 @@ export function capCuts(args: {
     moves.sort(
       (a, b) =>
         Number(a.del) - Number(b.del) ||
+        Number(isHeld(a.s.orig.employee)) - Number(isHeld(b.s.orig.employee)) ||
         share(b.s.orig.employee) - share(a.s.orig.employee) ||
         a.quiet - b.quiet ||
         a.s.orig.date.localeCompare(b.s.orig.date) ||
@@ -175,6 +183,26 @@ export function capCuts(args: {
     }))
     .sort((a, b) => b.before - b.after - (a.before - a.after) || a.employee.localeCompare(b.employee));
   return { cuts, people, savedHours, leftOverHours: Math.max(0, over) };
+}
+
+/** Hours the cuts take off, per day per person (for the hours charts). */
+export function cutHoursByDayPerson(cuts: readonly CapCut[]): Map<string, Map<string, number>> {
+  const out = new Map<string, Map<string, number>>();
+  for (const c of cuts) {
+    const day = out.get(c.date) ?? new Map<string, number>();
+    day.set(c.employee, (day.get(c.employee) ?? 0) + c.savedHours);
+    out.set(c.date, day);
+  }
+  return out;
+}
+
+/** The parts of a scheduled shift a cut takes off: both trimmed ends, or the whole shift. */
+export function cutPieces(c: CapCut): { startMin: number; endMin: number }[] {
+  if (!c.to) return [{ startMin: c.startMin, endMin: c.endMin }];
+  return [
+    { startMin: c.startMin, endMin: c.to.startMin },
+    { startMin: c.to.endMin, endMin: c.endMin },
+  ].filter((p) => p.endMin > p.startMin);
 }
 
 export function cutsToChanges(cuts: readonly CapCut[]): ShiftChange[] {

@@ -39,6 +39,21 @@ describe("hours per person stacking", () => {
     expect(out.series.map((s) => s.key)).toEqual(["parttime", "parttime_sched", "open", "suggested"]);
   });
 
+  it("takes suggested cuts off scheduled hours and outlines them on top", async () => {
+    const { mergeHoursPerPerson, withOpenAndDraft } = await import("@/lib/labor/hours-per-person");
+    const base = mergeHoursPerPerson(
+      [{ date: "2026-10-05", employee: "A", labor_bucket: "parttime", hours: 6 }],
+      [{ date: "2026-10-06", employee: "A", labor_bucket: "parttime", hours: 5 }],
+      null,
+      "9999-12-31",
+    );
+    const [a] = withOpenAndDraft(base, new Map(), 0, new Map([["A", 2]])).rows;
+    expect([a!.parttime, a!.parttime_sched, a!.cut, a!.combined]).toEqual([6, 3, 2, 9]);
+    expect(a!.tooltipEntries.map((e) => [e.label, e.value])).toEqual(
+      expect.arrayContaining([["Suggested cut", "−2"], ["After cuts", "9"]]),
+    );
+  });
+
   it("offers five future weeks on a Sunday", () => {
     const w = weekOptions([], "2026-11-01", { start: "2026-10-26", end: forwardHorizonEnd("2026-11-01", null) });
     expect(w.map((x) => x.label)).toEqual([

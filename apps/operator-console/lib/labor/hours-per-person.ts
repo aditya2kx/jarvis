@@ -34,11 +34,13 @@ export type HoursPerPersonChartRow = {
   open?: number | null;
   /** Suggested draft shift hours (not yet in ADP). */
   suggested?: number | null;
+  /** Scheduled hours the suggested cuts (hard labor cap) take off; drawn as an outline above what stays. */
+  cut?: number | null;
   combined: number;
   tooltipEntries: HoursPerPersonTooltipEntry[];
 };
 
-export type HoursPerPersonSeries = { key: string; label: string; color: string; pattern?: "hatch" };
+export type HoursPerPersonSeries = { key: string; label: string; color: string; pattern?: "hatch" | "outline" };
 
 export const OPEN_ROW = "Open shifts (ADP)";
 export const UNASSIGNED_ROW = "Unassigned (draft)";
@@ -243,6 +245,7 @@ export function withOpenAndDraft(
   chart: { rows: HoursPerPersonChartRow[]; series: HoursPerPersonSeries[] },
   draftByPerson: ReadonlyMap<string, number>,
   openHours: number,
+  cutByPerson: ReadonlyMap<string, number> = new Map(),
 ): { rows: HoursPerPersonChartRow[]; series: HoursPerPersonSeries[] } {
   const rows = chart.rows.map((r) => ({ ...r, tooltipEntries: [...r.tooltipEntries] }));
   const byName = new Map(rows.map((r) => [r.employee, r]));
@@ -265,15 +268,33 @@ export function withOpenAndDraft(
     const r = row(name || UNASSIGNED_ROW);
     r.suggested = round1((r.suggested ?? 0) + hours);
   }
+  for (const [name, hours] of cutByPerson) {
+    const r = byName.get(name);
+    if (!r || !(hours > 0)) continue;
+    let left = hours;
+    for (const k of ["parttime_sched", "fulltime_sched"] as const) {
+      const take = Math.min(left, r[k] ?? 0);
+      if (take > 0) r[k] = round1((r[k] ?? 0) - take);
+      left -= take;
+    }
+    r.cut = round1(hours - left);
+    if (!r.cut) continue;
+    r.combined = round1(r.combined - r.cut);
+    r.tooltipEntries.push(
+      { label: "Suggested cut", value: `−${formatHours(r.cut)}`, color: LABOR_CHART_COLORS.cutShift },
+      { label: "After cuts", value: formatHours(round1(r.combined + (r.suggested ?? 0))) },
+    );
+  }
   for (const r of rows) {
     if (!r.suggested) continue;
     r.tooltipEntries.push({ label: "Suggested (draft)", value: formatHours(r.suggested), color: LABOR_CHART_COLORS.draftShift });
     if (r.combined > 0) r.tooltipEntries.push({ label: "Total with suggested", value: formatHours(round1(r.combined + r.suggested)) });
   }
-  const total = (r: HoursPerPersonChartRow) => r.combined + (r.open ?? 0) + (r.suggested ?? 0);
+  const total = (r: HoursPerPersonChartRow) => r.combined + (r.open ?? 0) + (r.suggested ?? 0) + (r.cut ?? 0);
   rows.sort((a, b) => total(b) - total(a) || a.employee.localeCompare(b.employee));
   const series = [...chart.series];
   if (rows.some((r) => r.open)) series.push({ key: "open", label: "Open (unassigned)", color: LABOR_CHART_COLORS.openShift, pattern: "hatch" });
   if (rows.some((r) => r.suggested)) series.push({ key: "suggested", label: "Suggested (draft)", color: LABOR_CHART_COLORS.draftShift, pattern: "hatch" });
+  if (rows.some((r) => r.cut)) series.push({ key: "cut", label: "Suggested cut", color: LABOR_CHART_COLORS.cutShift, pattern: "outline" });
   return { rows, series };
 }

@@ -82,6 +82,14 @@ describe("capCuts", () => {
     expect(out.cuts[0]).toMatchObject({ employee: "A", to: { startMin: 570, endMin: 900 } });
   });
 
+  it("trims someone with their own hours target only once nobody else can be trimmed", () => {
+    const held = (who: string) => (who === "A" ? 10 : null);
+    const one = capCuts({ ...base, held, capHours: 21.5, existingHours: 22.5 });
+    expect(one.cuts.map((c) => c.employee)).not.toContain("A");
+    const all = capCuts({ ...base, held, capHours: 0, existingHours: 22.5 });
+    expect(all.cuts.map((c) => c.employee)).toContain("A");
+  });
+
   it("never leaves the floor below the minimum and never shortens past the shortest shift", () => {
     const out = capCuts({ ...base, capHours: 0, existingHours: 22.5 });
     const d = base.days[0]!;

@@ -1981,8 +1981,11 @@ needed → person rules (soft: targets, min shifts, **At least … hours / week*
 unused*. **Orders / person › From history** (`staffing.autoOrdersPerPerson`) uses the p90 of orders in hours one
 person worked fully alone over the last 8 weeks (needs ≥ 20 such hours, else the typed number). When ADP already
 holds more than the cap, **Suggested cuts** lists per-person trims (30 / 60 min off a shift's ends, never below
-the shortest shift or the floor) before whole-shift deletes, most-over-target people first, never today or
-earlier; **Add N cuts to changes** stages them in the **Changes to ADP** tray — nothing reaches ADP until applied.
+the shortest shift or the floor) before whole-shift deletes, most-over-target people first — anyone with their own
+hours target or minimum is trimmed only once nobody else can be — never today or earlier. With **Show suggested
+shifts** on, the cuts also show as sky-blue outlines on the day chips (*−Xh cut*), the Coverage lanes and headcount
+ribbon (*7.0h → 5.5h*), and the **Hours per person** bars. **Add N cuts to changes** stages them in the **Changes
+to ADP** tray — nothing reaches ADP until applied.
 ADP open shifts count once (as coverage and hours); the draft only suggests who should take each one
 (free for the whole slot, within hour/shift caps). The suggested-week card never re-creates them;
 they're assigned from the **Changes to ADP** tray (below).

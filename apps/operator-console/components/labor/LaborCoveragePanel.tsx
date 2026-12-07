@@ -80,6 +80,8 @@ import { capFirstMonth, firstMonths, startDraftedMonths } from "@/lib/labor/firs
 import {
   capCuts,
   capSummary,
+  cutHoursByDayPerson,
+  cutPieces,
   cutsToChanges,
   softMisses,
   withOrdersFromHistory,
@@ -166,6 +168,8 @@ const OPEN = LABOR_CHART_COLORS.openShift;
 const OPEN_FILL = `${OPEN}2e`;
 const NEED = LABOR_CHART_COLORS.goalLine;
 const SHORT_TINT = "rgb(244 63 94 / 0.16)";
+const CUT = LABOR_CHART_COLORS.cutShift;
+const CUT_FILL = `repeating-linear-gradient(135deg, ${CUT}55 0 2px, transparent 2px 5px)`;
 // Hatching means unavailable and nothing else; shifts are outlines with a flat tint.
 const hatch = (rgb: string) => `repeating-linear-gradient(45deg, ${rgb}, ${rgb} 2px, transparent 2px, transparent 6px)`;
 const OFF_HATCH = hatch("rgb(100 116 139 / 0.35)");
@@ -270,6 +274,7 @@ function DayStrip({
   todayIso,
   shortHours,
   draftShifts,
+  cutHours,
   requestCounts,
   clashCounts,
 }: {
@@ -279,6 +284,8 @@ function DayStrip({
   todayIso: string;
   shortHours?: Map<string, number>;
   draftShifts?: Map<string, DraftShift[]>;
+  /** Hours the suggested cuts take off each day. */
+  cutHours?: Map<string, number>;
   requestCounts?: Map<string, number>;
   clashCounts?: Map<string, number>;
 }) {
@@ -356,6 +363,11 @@ function DayStrip({
                 {chip.headcount} {suffix}
               </Badge>
               <DayStripTags open={chip.open} drafts={draftShifts?.get(chip.date) ?? []} shortHours={shortHours?.get(chip.date)} />
+              {cutHours?.get(chip.date) ? (
+                <span className="mt-0.5 text-[11px] font-medium tabular-nums" style={{ color: CUT }}>
+                  −{Number(cutHours.get(chip.date)!.toFixed(1))}h cut
+                </span>
+              ) : null}
               {requestCounts?.get(chip.date) ? (
                 <span className="mt-0.5 text-[11px] font-medium tabular-nums" style={{ color: REQUEST_COLOR }}>
                   {requestCounts.get(chip.date)} request{requestCounts.get(chip.date) === 1 ? "" : "s"}
@@ -385,12 +397,15 @@ function CoverageRibbonBars({
   axisEnd,
   need,
   draft,
+  cut,
 }: {
   points: OccupancyPoint[];
   axisStart: number;
   axisEnd: number;
   need: number[] | null;
   draft: number[] | null;
+  /** Scheduled people the suggested cuts take off the floor, per point. */
+  cut?: number[] | null;
 }) {
   const maxH = Math.max(
     1,
@@ -408,7 +423,7 @@ function CoverageRibbonBars({
         ? points.map((p, i) => {
             const n = need[i] ?? 0;
             if (n <= 0) return null;
-            const short = onFloor(p) + (draft?.[i] ?? 0) < n;
+            const short = onFloor(p) + (draft?.[i] ?? 0) - (cut?.[i] ?? 0) < n;
             return (
               <div
                 key={`need-${p.min}`}
@@ -429,7 +444,9 @@ function CoverageRibbonBars({
         const bucketLeft = ((p.min - axisStart) / span) * 100;
         const left = bucketLeft + (bucketPct - barPct) / 2;
         const aH = (p.actual / maxH) * 100;
-        const sH = (p.scheduled / maxH) * 100;
+        const cutN = Math.min(p.scheduled, cut?.[i] ?? 0);
+        const sH = ((p.scheduled - cutN) / maxH) * 100;
+        const cH = (cutN / maxH) * 100;
         const oH = (p.open / maxH) * 100;
         const dH = ((draft?.[i] ?? 0) / maxH) * 100;
         return (
@@ -444,13 +461,19 @@ function CoverageRibbonBars({
                 style={{ height: `${dH}%`, backgroundColor: DRAFT_COLOR }}
               />
             ) : null}
+            {cutN > 0 ? (
+              <div
+                className="mx-auto w-full max-w-[2.5px] rounded-[1px] border border-dashed"
+                style={{ height: `${cH}%`, borderColor: CUT }}
+              />
+            ) : null}
             {p.open > 0 ? (
               <div
                 className="mx-auto w-full max-w-[2.5px] rounded-[1px] border border-dashed"
                 style={{ height: `${oH}%`, borderColor: OPEN, background: OPEN_FILL }}
               />
             ) : null}
-            {p.scheduled > 0 ? (
+            {p.scheduled - cutN > 0 ? (
               <div
                 className="mx-auto w-full max-w-[2.5px] rounded-[1px] opacity-80"
                 style={{
@@ -505,6 +528,7 @@ export function PersonLaneTrack({
   blocks = NO_BLOCKS,
   flagClash = false,
   spans,
+  cuts,
 }: {
   person: CoveragePersonDay;
   axisStart: number;
@@ -515,6 +539,8 @@ export function PersonLaneTrack({
   flagClash?: boolean;
   /** Their shift windows on the day; a scheduled shift outside every one is ringed too. */
   spans?: [number, number][];
+  /** Parts of their scheduled shifts the suggested cuts take off. */
+  cuts?: { startMin: number; endMin: number }[];
 }) {
   const end = axisStart + axisSpan;
   return (
@@ -586,6 +612,21 @@ export function PersonLaneTrack({
           </div>
         );
       })}
+      {(cuts ?? []).map((c) => (
+        <div
+          key={`cut-${c.startMin}`}
+          data-cut
+          role="img"
+          aria-label={`${person.employee} · suggested cut ${formatClockMin(c.startMin)}–${formatClockMin(c.endMin)}`}
+          className="absolute top-[16px] h-4 rounded-sm border border-dashed"
+          style={{
+            left: `${((c.startMin - axisStart) / axisSpan) * 100}%`,
+            width: `${Math.max(((c.endMin - c.startMin) / axisSpan) * 100, 0.8)}%`,
+            borderColor: CUT,
+            background: CUT_FILL,
+          }}
+        />
+      ))}
     </div>
   );
 }
@@ -659,6 +700,7 @@ function CoverageTimeline({
   todayIso,
   need,
   draftShifts,
+  cuts = [],
   off,
   spans,
   activeStaff,
@@ -673,6 +715,8 @@ function CoverageTimeline({
   todayIso: string;
   need: number[] | null;
   draftShifts: DraftShift[];
+  /** Suggested cuts (hard labor cap) on this day's scheduled shifts. */
+  cuts?: CapCut[];
   /** Unavailability per person on this day. */
   off: Map<string, LaneOff[]>;
   /** Shift windows on this day, for people with a shift-windows rule. */
@@ -685,6 +729,18 @@ function CoverageTimeline({
   const draft = useMemo(
     () => (draftShifts.length ? draftCountSeries(points, draftShifts) : null),
     [points, draftShifts],
+  );
+  const cutsBy = useMemo(() => {
+    const m = new Map<string, { startMin: number; endMin: number }[]>();
+    for (const c of cuts) m.set(c.employee, [...(m.get(c.employee) ?? []), ...cutPieces(c)]);
+    return m;
+  }, [cuts]);
+  const cutSeries = useMemo(
+    () =>
+      cuts.length
+        ? points.map((p) => [...cutsBy.values()].flat().filter((c) => p.min >= c.startMin && p.min < c.endMin).length)
+        : null,
+    [points, cuts.length, cutsBy],
   );
   const trackRef = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<{ minute: number; pct: number } | null>(null);
@@ -751,6 +807,11 @@ function CoverageTimeline({
   const activeDraft = hover
     ? newShifts(draftShifts).filter((s) => hover.minute >= s.startMin && hover.minute < s.endMin)
     : [];
+  const activeCuts = hover
+    ? [...cutsBy].flatMap(([employee, pieces]) =>
+        pieces.filter((c) => hover.minute >= c.startMin && hover.minute < c.endMin).map((c) => ({ employee, ...c })),
+      )
+    : [];
 
   const crosshair = hover ? (
     <div
@@ -798,7 +859,31 @@ function CoverageTimeline({
               · +{draftAt} draft
             </span>
           ) : null}
+          {activeCuts.length ? (
+            <span className="font-normal" style={{ color: CUT }}>
+              {" "}
+              · −{activeCuts.length} cut
+            </span>
+          ) : null}
         </p>
+        {activeCuts.length ? (
+          <ul className="mb-1 flex flex-col gap-1">
+            {activeCuts.map((c) => (
+              <li key={`cut-${c.employee}-${c.startMin}`} className="flex items-start justify-between gap-3">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span
+                    className="mt-0.5 inline-block size-2.5 shrink-0 rounded-sm border border-dashed"
+                    style={{ borderColor: CUT, background: CUT_FILL }}
+                  />
+                  <span className="truncate">{c.employee}</span>
+                </span>
+                <span className="shrink-0 tabular-nums" style={{ color: CUT }}>
+                  cut {formatClockMin(c.startMin)}–{formatClockMin(c.endMin)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
         {activeDraft.length ? (
           <ul className="mb-1 flex flex-col gap-1">
             {activeDraft.map((s, i) => (
@@ -912,6 +997,7 @@ function CoverageTimeline({
               axisEnd={axisEnd}
               need={need}
               draft={draft}
+              cut={cutSeries}
             />
             <AxisTicks axisStart={axisStart} axisEnd={axisEnd} />
           </div>
@@ -926,6 +1012,7 @@ function CoverageTimeline({
           people.map((p) => {
             const totalHrs = p.segments.reduce((sum, s) => sum + s.hours, 0);
             const open = isOpenLane(p);
+            const cutHrs = open ? 0 : cuts.filter((c) => c.employee === p.employee).reduce((a, c) => a + c.savedHours, 0);
             const blocks = open ? NO_BLOCKS : (off.get(p.employee) ?? NO_BLOCKS);
             const clash =
               flagClash && p.segments.some((g) => g.kind !== "open" && hitsBlock(g.startMin, g.endMin, blocks));
@@ -943,6 +1030,12 @@ function CoverageTimeline({
                   <PersonName name={p.employee} italic={open} color={open ? OPEN : undefined} onPerson={open ? undefined : onPerson} />
                   <span className="text-xs text-muted-foreground">
                     {totalHrs.toFixed(1)}h
+                    {cutHrs > 0 ? (
+                      <span style={{ color: CUT }}>
+                        {" "}
+                        → {(totalHrs - cutHrs).toFixed(1)}h
+                      </span>
+                    ) : null}
                     {open ? (activeDay < todayIso ? " · unfilled" : " · unassigned") : ""}
                     {clash ? <span className="font-medium text-destructive"> · clash</span> : null}
                     {outside ? <span className="font-medium text-destructive"> · outside shift windows</span> : null}
@@ -971,6 +1064,7 @@ function CoverageTimeline({
                     blocks={blocks}
                     flagClash={flagClash}
                     spans={spans?.get(p.employee)}
+                    cuts={open ? undefined : cutsBy.get(p.employee)}
                   />
                 </div>
               </div>
@@ -1927,6 +2021,10 @@ export function LaborCoveragePanel({
                 ),
                 weekHours,
                 target,
+                held: (who) => {
+                  const a = roster.find((x) => x.employee === who);
+                  return a?.targetWeekHours ?? (a?.minWeekHours || null);
+                },
                 minShiftMin: r.staffing.minShiftMin,
                 meal,
                 todayIso,
@@ -1992,6 +2090,7 @@ export function LaborCoveragePanel({
     soloOrders,
   ]);
   const drafts = useMemo(() => buildDrafts(rules), [buildDrafts, rules]);
+  const allCuts = useMemo(() => [...(drafts?.weeks.values() ?? [])].flatMap((w) => w.capped?.cuts ?? []), [drafts]);
   const savedDrafts = useMemo(
     () => (editedRules ? buildDrafts(savedRules) : drafts),
     [buildDrafts, editedRules, savedRules, drafts],
@@ -2036,8 +2135,8 @@ export function LaborCoveragePanel({
         }
       }
     }
-    publishSuggested(byDay, concurrent, perPerson);
-  }, [showDraft, drafts, strip, staffedHours, publishSuggested]);
+    publishSuggested(byDay, concurrent, perPerson, showDraft ? cutHoursByDayPerson(allCuts) : undefined);
+  }, [showDraft, drafts, strip, staffedHours, publishSuggested, allCuts]);
   useEffect(() => () => publishSuggested(new Map(), new Map(), new Map()), [publishSuggested]);
 
   const { publishOpen } = useSuggestedHours();
@@ -2282,6 +2381,16 @@ export function LaborCoveragePanel({
   );
 
   const cutChanges = useMemo(() => cutsToChanges(weekDraft?.capped?.cuts ?? []), [weekDraft]);
+  const dayCuts = useMemo(
+    () => (showDraft ? allCuts.filter((c) => c.date === activeDay) : []),
+    [showDraft, allCuts, activeDay],
+  );
+  const cutDayHours = useMemo(() => {
+    if (!showDraft || !allCuts.length) return undefined;
+    const m = new Map<string, number>();
+    for (const c of allCuts) m.set(c.date, (m.get(c.date) ?? 0) + c.savedHours);
+    return m;
+  }, [showDraft, allCuts]);
   const stagedKeys = useMemo(() => new Set(trayChanges.map(adpChangeKey)), [trayChanges]);
 
   const shortLine = useMemo(() => {
@@ -2340,6 +2449,7 @@ export function LaborCoveragePanel({
             todayIso={todayIso}
             shortHours={demand?.length ? shortHours : undefined}
             draftShifts={showDraft ? drafts?.byDay : undefined}
+            cutHours={cutDayHours}
             requestCounts={requestCounts}
             clashCounts={clashCounts}
             onSelect={(next) => {
@@ -2464,6 +2574,7 @@ export function LaborCoveragePanel({
             todayIso={todayIso}
             need={need}
             draftShifts={draftShifts}
+            cuts={dayCuts}
             off={dayOff}
             spans={daySpans}
             activeStaff={active}
@@ -2524,6 +2635,15 @@ export function LaborCoveragePanel({
                   }}
                 />
                 Draft
+              </span>
+            ) : null}
+            {dayCuts.length ? (
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className="inline-block h-2.5 w-5 rounded-sm border border-dashed"
+                  style={{ borderColor: CUT, background: CUT_FILL }}
+                />
+                Suggested cut
               </span>
             ) : null}
             <span className="inline-flex items-center gap-1.5">

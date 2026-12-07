@@ -36,6 +36,8 @@ export type Availability = {
   maxShiftMin?: number;
   /** Operator rule: at least this many shifts a week before regulars take more. */
   minWeekShifts?: number;
+  /** At least this many paid hours a week before others take more (soft). */
+  minWeekHours?: number;
   /** Hours worked + scheduled in the recent window — regulars (most) get spare shifts first. */
   recentHours?: number;
   /** Operator rule: at most this many shifts per pay period. */
@@ -131,9 +133,11 @@ export function paidHours(startMin: number, endMin: number, meal?: MealRule): nu
  * "coverage" (required shifts): hour targets by deficit, anyone under their weekly minimum shifts,
  * then most hours left under the cap — so the few people free on scarce days aren't capped out
  * early — then regulars (most recent hours). "regulars" (spare busy-time shifts) skips the
- * hours-left step so regulars take them up to their cap.
+ * hours-left step so regulars take them up to their cap. "fair" (labor cap set): anyone under
+ * their weekly minimum shifts or hours, then the lowest share of their target (or weekly cap)
+ * so far — everyone's hours grow in proportion to their target.
  */
-export type DraftPreference = "coverage" | "regulars";
+export type DraftPreference = "coverage" | "regulars" | "fair";
 
 function byPriority(
   weekOf: (a: Availability) => number,
@@ -143,6 +147,16 @@ function byPriority(
   const deficit = (a: Availability) =>
     a.targetWeekHours == null ? 0 : Math.max(0, a.targetWeekHours - weekOf(a));
   const belowMin = (a: Availability) => Math.max(0, (a.minWeekShifts ?? 0) - shiftsOf(a));
+  if (prefer === "fair") {
+    const belowHours = (a: Availability) => Math.max(0, (a.minWeekHours ?? 0) - weekOf(a));
+    const share = (a: Availability) => weekOf(a) / Math.max(1, weekCap(a));
+    return (x: Availability, y: Availability) =>
+      belowMin(y) - belowMin(x) ||
+      belowHours(y) - belowHours(x) ||
+      share(x) - share(y) ||
+      (y.recentHours ?? 0) - (x.recentHours ?? 0) ||
+      x.employee.localeCompare(y.employee);
+  }
   const left = (a: Availability) => (prefer === "coverage" ? weekCap(a) - weekOf(a) : 0);
   return (x: Availability, y: Availability) =>
     deficit(y) - deficit(x) ||

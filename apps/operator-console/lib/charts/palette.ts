@@ -59,6 +59,8 @@ export const LABOR_CHART_COLORS = {
   openShift: "#8b5cf6", // violet-500
   /** Proposed (not yet in ADP) draft shifts — distinct from ADP open shifts. */
   draftShift: "#14b8a6", // teal-500
+  /** Suggested cuts to scheduled shifts (hard labor cap) — outlined, the part that would go. */
+  cutShift: "#38bdf8", // sky-400
   /** CSS swatch for tooltips/legends outside the chart SVG. */
   openShiftSwatch:
     "repeating-linear-gradient(135deg, #8b5cf6 0 2px, rgba(139,92,246,0.25) 2px 4px)",

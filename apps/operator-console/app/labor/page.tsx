@@ -11,6 +11,7 @@ import {
   laborConcurrentByGrain,
   laborDemandProfile,
   laborTrendDays,
+  soloOrdersHandled,
   laborHoursPerPersonDaily,
   laborOpenShiftDays,
   laborOpenShiftHoursByGrain,
@@ -219,6 +220,7 @@ export default async function LaborPage({
   let punchGaps: PunchGap[] = [];
   let coverageDemand: DemandCell[] = [];
   let trendDays: TrendDay[] = [];
+  let soloOrders: { p90: number | null; hours: number } | null = null;
   let deliveryDates: string[] = [];
   let rulesHistory: RulesVersion[] = [];
   let openingHours: StoreHours | null = null;
@@ -314,6 +316,7 @@ export default async function LaborPage({
       pastShifts,
       trend,
       hours,
+      soloHistory,
     ] = await Promise.all([
       punchWin ? laborByGrain(punchWin, grain, stat) : Promise.resolve([]),
       storeConfig(store),
@@ -385,8 +388,10 @@ export default async function LaborPage({
         : Promise.resolve([]),
       laborTrendDays(todayIso).catch(() => []),
       storeHours(store),
+      can("coverage") ? soloOrdersHandled(todayIso).catch(() => null) : Promise.resolve(null),
     ]);
     trendDays = trend;
+    soloOrders = soloHistory;
     openingHours = hours;
     hireDates = hires;
     trainingActuals = pastShifts;
@@ -883,6 +888,7 @@ export default async function LaborPage({
               laborTypes={laborTypes}
               demand={coverageDemand}
               trendDays={trendDays}
+              soloOrders={soloOrders}
               goalHoursWeek={goalLaborHoursWeek}
               deliveryDates={deliveryDates}
               rulesHistory={rulesHistory}

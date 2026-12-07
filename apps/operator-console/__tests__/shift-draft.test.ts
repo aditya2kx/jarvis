@@ -264,6 +264,20 @@ describe("draftDay", () => {
       expect(pick(roster, [["Regular", 20], ["Newer", 12]], [["Regular", 3], ["Newer", 2]])).toBe("Regular");
     });
 
+    it("fair (labor cap): lowest share of target first, then anyone under their weekly minimum hours", () => {
+      const thirty: Availability = { employee: "Thirty", maxWeekHours: 20, targetWeekHours: 30, recentHours: 60, windows: all([360, 1260]) };
+      const twenty: Availability = { employee: "Twenty", maxWeekHours: 20, recentHours: 10, windows: all([360, 1260]) };
+      // 12/30 = 0.4 vs 10/20 = 0.5 → the 30h target is further behind in proportion.
+      expect(pick([twenty, thirty], [["Thirty", 12], ["Twenty", 10]], undefined, "fair")).toBe("Thirty");
+      // 18/30 = 0.6 vs 10/20 = 0.5.
+      expect(pick([twenty, thirty], [["Thirty", 18], ["Twenty", 10]], undefined, "fair")).toBe("Twenty");
+      // Equal share (15/30, 10/20): regulars break the tie.
+      expect(pick([twenty, thirty], [["Thirty", 15], ["Twenty", 10]], undefined, "fair")).toBe("Thirty");
+      // 6/30 = 0.2 vs 8/20 = 0.4, but Twenty is under their 12h minimum.
+      const min = { ...twenty, minWeekHours: 12 };
+      expect(pick([min, thirty], [["Thirty", 6], ["Twenty", 8]], undefined, "fair")).toBe("Twenty");
+    });
+
     it("an hour target still comes first", () => {
       const target: Availability = { employee: "Target", maxWeekHours: 30, targetWeekHours: 40, windows: all([360, 1260]) };
       const roster = [{ ...newer, minWeekShifts: 3 }, regular, target];

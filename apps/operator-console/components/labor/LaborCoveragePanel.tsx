@@ -77,6 +77,20 @@ import {
   type TrainingLeft,
 } from "@/lib/labor/new-hire-training";
 import { capFirstMonth, firstMonths, startDraftedMonths } from "@/lib/labor/first-month";
+import {
+  capCuts,
+  capSummary,
+  cutHoursByDayPerson,
+  cutPieces,
+  cutsToChanges,
+  softMisses,
+  withOrdersFromHistory,
+  type CapCut,
+  type CapSummary,
+  type CutPerson,
+  type SoftMiss,
+  type SoloHistory,
+} from "@/lib/labor/hard-cap";
 import { StaffTagsContext, TRAINING_TEXT_CLASS, useStaffTag } from "@/components/labor/StaffTag";
 import { savedPlan, type PushRow } from "@/lib/labor/schedule-push";
 import { planShift } from "@/lib/labor/saved-plan-shift";
@@ -154,6 +168,8 @@ const OPEN = LABOR_CHART_COLORS.openShift;
 const OPEN_FILL = `${OPEN}2e`;
 const NEED = LABOR_CHART_COLORS.goalLine;
 const SHORT_TINT = "rgb(244 63 94 / 0.16)";
+const CUT = LABOR_CHART_COLORS.cutShift;
+const CUT_FILL = `repeating-linear-gradient(135deg, ${CUT}55 0 2px, transparent 2px 5px)`;
 // Hatching means unavailable and nothing else; shifts are outlines with a flat tint.
 const hatch = (rgb: string) => `repeating-linear-gradient(45deg, ${rgb}, ${rgb} 2px, transparent 2px, transparent 6px)`;
 const OFF_HATCH = hatch("rgb(100 116 139 / 0.35)");
@@ -258,6 +274,7 @@ function DayStrip({
   todayIso,
   shortHours,
   draftShifts,
+  cutHours,
   requestCounts,
   clashCounts,
 }: {
@@ -267,6 +284,8 @@ function DayStrip({
   todayIso: string;
   shortHours?: Map<string, number>;
   draftShifts?: Map<string, DraftShift[]>;
+  /** Hours the suggested cuts take off each day. */
+  cutHours?: Map<string, number>;
   requestCounts?: Map<string, number>;
   clashCounts?: Map<string, number>;
 }) {
@@ -344,6 +363,11 @@ function DayStrip({
                 {chip.headcount} {suffix}
               </Badge>
               <DayStripTags open={chip.open} drafts={draftShifts?.get(chip.date) ?? []} shortHours={shortHours?.get(chip.date)} />
+              {cutHours?.get(chip.date) ? (
+                <span className="mt-0.5 text-[11px] font-medium tabular-nums" style={{ color: CUT }}>
+                  −{Number(cutHours.get(chip.date)!.toFixed(1))}h cut
+                </span>
+              ) : null}
               {requestCounts?.get(chip.date) ? (
                 <span className="mt-0.5 text-[11px] font-medium tabular-nums" style={{ color: REQUEST_COLOR }}>
                   {requestCounts.get(chip.date)} request{requestCounts.get(chip.date) === 1 ? "" : "s"}
@@ -373,12 +397,15 @@ function CoverageRibbonBars({
   axisEnd,
   need,
   draft,
+  cut,
 }: {
   points: OccupancyPoint[];
   axisStart: number;
   axisEnd: number;
   need: number[] | null;
   draft: number[] | null;
+  /** Scheduled people the suggested cuts take off the floor, per point. */
+  cut?: number[] | null;
 }) {
   const maxH = Math.max(
     1,
@@ -396,7 +423,7 @@ function CoverageRibbonBars({
         ? points.map((p, i) => {
             const n = need[i] ?? 0;
             if (n <= 0) return null;
-            const short = onFloor(p) + (draft?.[i] ?? 0) < n;
+            const short = onFloor(p) + (draft?.[i] ?? 0) - (cut?.[i] ?? 0) < n;
             return (
               <div
                 key={`need-${p.min}`}
@@ -417,7 +444,9 @@ function CoverageRibbonBars({
         const bucketLeft = ((p.min - axisStart) / span) * 100;
         const left = bucketLeft + (bucketPct - barPct) / 2;
         const aH = (p.actual / maxH) * 100;
-        const sH = (p.scheduled / maxH) * 100;
+        const cutN = Math.min(p.scheduled, cut?.[i] ?? 0);
+        const sH = ((p.scheduled - cutN) / maxH) * 100;
+        const cH = (cutN / maxH) * 100;
         const oH = (p.open / maxH) * 100;
         const dH = ((draft?.[i] ?? 0) / maxH) * 100;
         return (
@@ -432,13 +461,19 @@ function CoverageRibbonBars({
                 style={{ height: `${dH}%`, backgroundColor: DRAFT_COLOR }}
               />
             ) : null}
+            {cutN > 0 ? (
+              <div
+                className="mx-auto w-full max-w-[2.5px] rounded-[1px] border border-dashed"
+                style={{ height: `${cH}%`, borderColor: CUT }}
+              />
+            ) : null}
             {p.open > 0 ? (
               <div
                 className="mx-auto w-full max-w-[2.5px] rounded-[1px] border border-dashed"
                 style={{ height: `${oH}%`, borderColor: OPEN, background: OPEN_FILL }}
               />
             ) : null}
-            {p.scheduled > 0 ? (
+            {p.scheduled - cutN > 0 ? (
               <div
                 className="mx-auto w-full max-w-[2.5px] rounded-[1px] opacity-80"
                 style={{
@@ -493,6 +528,7 @@ export function PersonLaneTrack({
   blocks = NO_BLOCKS,
   flagClash = false,
   spans,
+  cuts,
 }: {
   person: CoveragePersonDay;
   axisStart: number;
@@ -503,6 +539,8 @@ export function PersonLaneTrack({
   flagClash?: boolean;
   /** Their shift windows on the day; a scheduled shift outside every one is ringed too. */
   spans?: [number, number][];
+  /** Parts of their scheduled shifts the suggested cuts take off. */
+  cuts?: { startMin: number; endMin: number }[];
 }) {
   const end = axisStart + axisSpan;
   return (
@@ -574,6 +612,21 @@ export function PersonLaneTrack({
           </div>
         );
       })}
+      {(cuts ?? []).map((c) => (
+        <div
+          key={`cut-${c.startMin}`}
+          data-cut
+          role="img"
+          aria-label={`${person.employee} · suggested cut ${formatClockMin(c.startMin)}–${formatClockMin(c.endMin)}`}
+          className="absolute top-[16px] h-4 rounded-sm border border-dashed"
+          style={{
+            left: `${((c.startMin - axisStart) / axisSpan) * 100}%`,
+            width: `${Math.max(((c.endMin - c.startMin) / axisSpan) * 100, 0.8)}%`,
+            borderColor: CUT,
+            background: CUT_FILL,
+          }}
+        />
+      ))}
     </div>
   );
 }
@@ -647,6 +700,7 @@ function CoverageTimeline({
   todayIso,
   need,
   draftShifts,
+  cuts = [],
   off,
   spans,
   activeStaff,
@@ -661,6 +715,8 @@ function CoverageTimeline({
   todayIso: string;
   need: number[] | null;
   draftShifts: DraftShift[];
+  /** Suggested cuts (hard labor cap) on this day's scheduled shifts. */
+  cuts?: CapCut[];
   /** Unavailability per person on this day. */
   off: Map<string, LaneOff[]>;
   /** Shift windows on this day, for people with a shift-windows rule. */
@@ -673,6 +729,18 @@ function CoverageTimeline({
   const draft = useMemo(
     () => (draftShifts.length ? draftCountSeries(points, draftShifts) : null),
     [points, draftShifts],
+  );
+  const cutsBy = useMemo(() => {
+    const m = new Map<string, { startMin: number; endMin: number }[]>();
+    for (const c of cuts) m.set(c.employee, [...(m.get(c.employee) ?? []), ...cutPieces(c)]);
+    return m;
+  }, [cuts]);
+  const cutSeries = useMemo(
+    () =>
+      cuts.length
+        ? points.map((p) => [...cutsBy.values()].flat().filter((c) => p.min >= c.startMin && p.min < c.endMin).length)
+        : null,
+    [points, cuts.length, cutsBy],
   );
   const trackRef = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<{ minute: number; pct: number } | null>(null);
@@ -739,6 +807,11 @@ function CoverageTimeline({
   const activeDraft = hover
     ? newShifts(draftShifts).filter((s) => hover.minute >= s.startMin && hover.minute < s.endMin)
     : [];
+  const activeCuts = hover
+    ? [...cutsBy].flatMap(([employee, pieces]) =>
+        pieces.filter((c) => hover.minute >= c.startMin && hover.minute < c.endMin).map((c) => ({ employee, ...c })),
+      )
+    : [];
 
   const crosshair = hover ? (
     <div
@@ -786,7 +859,31 @@ function CoverageTimeline({
               · +{draftAt} draft
             </span>
           ) : null}
+          {activeCuts.length ? (
+            <span className="font-normal" style={{ color: CUT }}>
+              {" "}
+              · −{activeCuts.length} cut
+            </span>
+          ) : null}
         </p>
+        {activeCuts.length ? (
+          <ul className="mb-1 flex flex-col gap-1">
+            {activeCuts.map((c) => (
+              <li key={`cut-${c.employee}-${c.startMin}`} className="flex items-start justify-between gap-3">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span
+                    className="mt-0.5 inline-block size-2.5 shrink-0 rounded-sm border border-dashed"
+                    style={{ borderColor: CUT, background: CUT_FILL }}
+                  />
+                  <span className="truncate">{c.employee}</span>
+                </span>
+                <span className="shrink-0 tabular-nums" style={{ color: CUT }}>
+                  cut {formatClockMin(c.startMin)}–{formatClockMin(c.endMin)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
         {activeDraft.length ? (
           <ul className="mb-1 flex flex-col gap-1">
             {activeDraft.map((s, i) => (
@@ -900,6 +997,7 @@ function CoverageTimeline({
               axisEnd={axisEnd}
               need={need}
               draft={draft}
+              cut={cutSeries}
             />
             <AxisTicks axisStart={axisStart} axisEnd={axisEnd} />
           </div>
@@ -914,6 +1012,7 @@ function CoverageTimeline({
           people.map((p) => {
             const totalHrs = p.segments.reduce((sum, s) => sum + s.hours, 0);
             const open = isOpenLane(p);
+            const cutHrs = open ? 0 : cuts.filter((c) => c.employee === p.employee).reduce((a, c) => a + c.savedHours, 0);
             const blocks = open ? NO_BLOCKS : (off.get(p.employee) ?? NO_BLOCKS);
             const clash =
               flagClash && p.segments.some((g) => g.kind !== "open" && hitsBlock(g.startMin, g.endMin, blocks));
@@ -931,6 +1030,12 @@ function CoverageTimeline({
                   <PersonName name={p.employee} italic={open} color={open ? OPEN : undefined} onPerson={open ? undefined : onPerson} />
                   <span className="text-xs text-muted-foreground">
                     {totalHrs.toFixed(1)}h
+                    {cutHrs > 0 ? (
+                      <span style={{ color: CUT }}>
+                        {" "}
+                        → {(totalHrs - cutHrs).toFixed(1)}h
+                      </span>
+                    ) : null}
                     {open ? (activeDay < todayIso ? " · unfilled" : " · unassigned") : ""}
                     {clash ? <span className="font-medium text-destructive"> · clash</span> : null}
                     {outside ? <span className="font-medium text-destructive"> · outside shift windows</span> : null}
@@ -959,6 +1064,7 @@ function CoverageTimeline({
                     blocks={blocks}
                     flagClash={flagClash}
                     spans={spans?.get(p.employee)}
+                    cuts={open ? undefined : cutsBy.get(p.employee)}
                   />
                 </div>
               </div>
@@ -1098,6 +1204,7 @@ export function LaborCoveragePanel({
   todayIso = chicagoTodayIso(),
   demand,
   trendDays = NO_TREND,
+  soloOrders = null,
   goalHoursWeek,
   deliveryDates,
   rulesHistory = NO_RULES_HISTORY,
@@ -1123,6 +1230,8 @@ export function LaborCoveragePanel({
   demand?: DemandCell[];
   /** Daily orders / sales / labor for the last 8 weeks — trend and labor % cap. */
   trendDays?: TrendDay[];
+  /** Orders one person handled alone (p90 of solo hours, last 8 weeks) — the labor cap's auto orders per person. */
+  soloOrders?: SoloHistory | null;
   goalHoursWeek?: number;
   /** Upcoming frozen delivery dates (restock schedule). */
   deliveryDates?: string[];
@@ -1244,8 +1353,13 @@ export function LaborCoveragePanel({
   const forecast = useMemo(() => forecastFor(rules.staffing), [forecastFor, rules.staffing]);
   const needDemand = forecast.demand;
   const inputs = useMemo<NeedCtx>(
-    () => ({ staffing: rules.staffing, hours: storeHours, dayRules: rules.dayRules, deliveries: new Set(deliveryDates ?? []) }),
-    [rules.staffing, storeHours, rules.dayRules, deliveryDates],
+    () => ({
+      staffing: withOrdersFromHistory(rules.staffing, soloOrders),
+      hours: storeHours,
+      dayRules: rules.dayRules,
+      deliveries: new Set(deliveryDates ?? []),
+    }),
+    [rules.staffing, soloOrders, storeHours, rules.dayRules, deliveryDates],
   );
   const staffUnavailability = useMemo(
     () => (active ? unavailability.filter((r) => active.has(r.employee)) : unavailability),
@@ -1325,9 +1439,10 @@ export function LaborCoveragePanel({
       ...a,
       maxWeekHours: rules.staffing.maxWeekHours,
       minWeekShifts: rules.staffing.minWeekShifts,
+      minWeekHours: rules.staffing.minWeekHours,
       ...limits.get(a.employee),
     }));
-  }, [baseRoster, rules.staffRules, rules.staffing.maxWeekHours]);
+  }, [baseRoster, rules.staffRules, rules.staffing.maxWeekHours, rules.staffing.minWeekShifts, rules.staffing.minWeekHours]);
 
   // Every ADP day a new hire could have trained on — clocked before today, scheduled from today —
   // across all labor types (a salaried manager on shift still counts as experienced staff).
@@ -1493,7 +1608,7 @@ export function LaborCoveragePanel({
     const unavail = [...unavailability, ...ruleUnavailability(r.staffRules)];
     const staffedOn = (iso: string) => windowOn({ staffing: r.staffing, hours: storeHours }, iso);
     const inputs: NeedCtx = {
-      staffing: r.staffing,
+      staffing: withOrdersFromHistory(r.staffing, soloOrders),
       hours: storeHours,
       dayRules: r.dayRules,
       deliveries: new Set(deliveryDates ?? []),
@@ -1504,6 +1619,7 @@ export function LaborCoveragePanel({
       ...a,
       maxWeekHours: r.staffing.maxWeekHours,
       minWeekShifts: r.staffing.minWeekShifts,
+      minWeekHours: r.staffing.minWeekHours,
       experienced: experienced.has(a.employee),
       trainsOnly: r.staffing.training.trainsOnly[a.employee],
       ...limits.get(a.employee),
@@ -1539,6 +1655,12 @@ export function LaborCoveragePanel({
         periodShifts.set(start, counts);
       }
       return counts;
+    };
+    const hard = cap?.kind === "labor" && r.staffing.hardCap;
+    const ordersAt = (iso: string, min: number) => {
+      const dow = isoWeekdayMon0(iso);
+      const hour = Math.floor(min / 60);
+      return demand.find((c) => c.dow === dow && c.hour === hour)?.orders ?? 0;
     };
     const draftWeek = (weekStart: string) => {
       const weekPicks = plans.has(weekStart) ? openShiftPicks(picks[weekStart]) : (picks[weekStart] ?? {});
@@ -1592,6 +1714,7 @@ export function LaborCoveragePanel({
             iso,
             mins,
             cover: cov.points.map(onFloor),
+            minOnly: hard ? floorSeries(iso, cov.points, demand, floorOf(inputs, iso), null) : floorOnly,
             floorOnly,
             floorNeed: applyDayRules(iso, mins, floorOnly, inputs.dayRules, inputs.deliveries),
             need: cov.need!,
@@ -1673,79 +1796,103 @@ export function LaborCoveragePanel({
           if (fill) d.shifts.push(fill);
         }
       }
-      // Pass 1: labor floor + day rules are mandatory regardless of the goal. Days with the
-      // fewest people free (vs. headcount needed) go first so their few people aren't capped out.
+      // Pass 1: the minimum on the floor is mandatory, even past a labor cap. Without a cap the day
+      // rules are mandatory too. Days with the fewest people free (vs. headcount needed) go first so
+      // their few people aren't capped out.
       const breakdown = emptyBreakdown(existingHours, r.dayRules.map((x) => x.id));
+      const prefer: DraftPreference | undefined = hard ? "fair" : undefined;
       const slack = new Map(
         state.map((d) => [
           d.iso,
           availableCount({ iso: d.iso, roster, unavailable: blocksOn(unavail, d.iso), minShiftMin: r.staffing.minShiftMin }) -
-            Math.max(0, ...d.floorNeed),
+            Math.max(0, ...(hard ? d.minOnly : d.floorNeed)),
         ]),
       );
       for (const d of [...state].sort((a, b) => slack.get(a.iso)! - slack.get(b.iso)! || a.iso.localeCompare(b.iso))) {
         const split = requiredByRule({
           iso: d.iso,
           mins: d.mins,
-          floorOnly: d.floorOnly,
+          floorOnly: d.minOnly,
           cover: [...d.cover],
-          dayRules: r.dayRules,
+          dayRules: hard ? [] : r.dayRules,
           deliveries: inputs.deliveries,
         });
-        const drafted = run(d, d.floorNeed, `${d.iso}|f`);
+        const drafted = run(d, hard ? d.minOnly : d.floorNeed, `${d.iso}|f`, undefined, prefer);
         add(d, drafted);
         done.add(d.iso);
-        addDay(breakdown, split, drafted.reduce((a, s) => a + s.hours, 0));
+        addDay(breakdown, hard ? { floor: split.floor, rules: breakdown.rules.map((x) => ({ ...x, hours: 0 })) } : split, drafted.reduce((a, s) => a + s.hours, 0));
       }
       done.clear();
-      // Pass 2: spend what's left under the cap (labor % of forecast sales, else the hours goal)
-      // on the largest order-driven gaps.
-      let budget =
-        cap != null
-          ? cap.hours -
-            existingHours -
-            state.reduce((a, d) => a + newShifts(d.shifts).reduce((b, s) => b + s.hours, 0), 0)
-          : Infinity;
-      let peakLeftHours = 0;
-      const peakPlaced = new Map<string, number>();
-      for (;;) {
-        const gaps = state
-          .map((d) => ({
-            d,
-            short: d.need.reduce((a, n, i) => a + Math.max(0, n - d.cover[i]!) * 0.25, 0),
-          }))
-          .filter((g) => g.short > 0)
-          .sort((a, b) => b.short - a.short);
-        if (!gaps.length) break;
-        // Biggest gap first; if its shift doesn't fit the goal, a smaller gap's might.
-        let placed = false;
-        for (const g of gaps) {
-          const placedOnDay = peakPlaced.get(g.d.iso) ?? 0;
-          const next = run(g.d, g.d.need, `${g.d.iso}|p${placedOnDay}`, 1, "regulars")[0];
-          if (next && next.hours <= budget) {
-            add(g.d, [next]);
-            peakPlaced.set(g.d.iso, placedOnDay + 1);
-            budget -= next.hours;
-            breakdown.peak += next.hours;
-            placed = true;
-            break;
+      const draftedHours = () => state.reduce((a, d) => a + newShifts(d.shifts).reduce((b, s) => b + s.hours, 0), 0);
+      const coverageHours = existingHours + draftedHours();
+      // The least the week can cost: what's already worked plus the minimum on the floor from tomorrow.
+      const minimumHours =
+        days.filter((iso) => iso <= todayIso).reduce((a, iso) => a + peopleByDay.get(iso)!.reduce((b, p) => b + personDayHours(p), 0), 0) +
+        state.reduce((a, d) => a + d.minOnly.reduce((b, n) => b + n * 0.25, 0), 0);
+      // Then spend what's left under the cap (labor % of forecast sales, else the hours goal): with a
+      // labor cap, day rules and the solo rule first, then the largest order-driven gaps.
+      let budget = cap != null ? cap.hours - coverageHours : Infinity;
+      const spend = (needOf: (d: (typeof state)[number]) => number[], tag: string, prefer: DraftPreference, onPlace: (d: (typeof state)[number], hours: number) => void) => {
+        const placedOn = new Map<string, number>();
+        for (;;) {
+          const gaps = state
+            .map((d) => {
+              const need = needOf(d);
+              return { d, need, short: need.reduce((a, n, i) => a + Math.max(0, n - d.cover[i]!) * 0.25, 0) };
+            })
+            .filter((g) => g.short > 0)
+            .sort((a, b) => b.short - a.short);
+          if (!gaps.length) return 0;
+          // Biggest gap first; if its shift doesn't fit the budget, a smaller gap's might.
+          let placed = false;
+          for (const g of gaps) {
+            const n = placedOn.get(g.d.iso) ?? 0;
+            const next = run(g.d, g.need, `${g.d.iso}|${tag}${n}`, 1, prefer)[0];
+            if (next && next.hours <= budget) {
+              add(g.d, [next]);
+              placedOn.set(g.d.iso, n + 1);
+              budget -= next.hours;
+              onPlace(g.d, next.hours);
+              placed = true;
+              break;
+            }
+            if (next?.employee) {
+              weekHours.set(next.employee, (weekHours.get(next.employee) ?? 0) - next.hours);
+              weekShifts.set(next.employee, (weekShifts.get(next.employee) ?? 1) - 1);
+              const counts = shiftsInPeriod(next.date);
+              counts.set(next.employee, (counts.get(next.employee) ?? 1) - 1);
+            }
           }
-          if (next?.employee) {
-            weekHours.set(next.employee, (weekHours.get(next.employee) ?? 0) - next.hours);
-            weekShifts.set(next.employee, (weekShifts.get(next.employee) ?? 1) - 1);
-            const counts = shiftsInPeriod(next.date);
-            counts.set(next.employee, (counts.get(next.employee) ?? 1) - 1);
-          }
+          if (!placed) return gaps.reduce((a, g) => a + g.short, 0);
         }
-        if (!placed) {
-          peakLeftHours = gaps.reduce((a, g) => a + g.short, 0);
-          break;
+      };
+      let rulesLeftHours = 0;
+      if (hard) {
+        // Rule hours split per day as if fully drafted, scaled down when the cap stops a day short.
+        const splits = new Map(
+          state.map((d) => [
+            d.iso,
+            requiredByRule({ iso: d.iso, mins: d.mins, floorOnly: d.floorOnly, cover: [...d.cover], dayRules: r.dayRules, deliveries: inputs.deliveries }),
+          ]),
+        );
+        const placed = new Map<string, number>();
+        rulesLeftHours = spend((d) => d.floorNeed, "r", "fair", (d, h) => placed.set(d.iso, (placed.get(d.iso) ?? 0) + h));
+        for (const [iso, hours] of placed) {
+          const split = splits.get(iso)!;
+          const want = split.floor + split.rules.reduce((a, x) => a + Math.max(0, x.hours), 0);
+          const k = want > 0 ? Math.min(1, hours / want) : 0;
+          breakdown.floor += split.floor * k;
+          split.rules.forEach((x, i) => (breakdown.rules[i]!.hours += x.hours * k));
+          breakdown.shape += hours - (split.floor + split.rules.reduce((a, x) => a + x.hours, 0)) * k;
         }
       }
+      const peakLeftHours = spend((d) => d.need, "p", hard ? "fair" : "regulars", (_d, h) => (breakdown.peak += h));
       // Pass 3, earliest day first. Need before training speed: from the day after a new hire's last
       // training shift of a kind, they first take that kind toward need where only training kept it
       // open; then new hires train beside whoever is opening / closing. When training counts toward
       // need, the need shifts it covers shorten and later open shifts get another try with the freed hours.
+      // Under a labor cap a training day that doesn't fit what's left waits for a later week.
+      const trainingMissed = new Set<string>();
       let freed = false;
       for (const d of state) {
         const before = trainingOn(d.iso, d.shifts);
@@ -1767,21 +1914,40 @@ export function LaborCoveragePanel({
         });
         if (!before) continue;
         const training = trainingOn(d.iso, d.shifts)!;
+        // Under a cap the day is tried on copies, so a day that doesn't fit leaves no trace.
+        const trial = hard ? { ...training, left: new Map(left) } : training;
         const shifts = draftTrainingDay({
           staffed: staffedOn(d.iso),
           iso: d.iso,
           roster,
           weekHours,
           weekShifts,
-          busy: d.busy,
+          busy: hard ? new Set(d.busy) : d.busy,
           periodShifts: shiftsInPeriod(d.iso),
           unavailable: blocksOn(unavail, d.iso),
           minShiftMin: r.staffing.minShiftMin,
           maxShiftMin: r.staffing.maxShiftMin,
           meal,
-          training,
+          training: trial,
         });
-        breakdown.training += shifts.reduce((a, s) => a + s.hours, 0);
+        const trainingHours = shifts.reduce((a, s) => a + s.hours, 0);
+        if (hard) {
+          if (trainingHours > budget) {
+            for (const s of shifts) {
+              if (!s.employee) continue;
+              trainingMissed.add(s.employee);
+              weekHours.set(s.employee, (weekHours.get(s.employee) ?? 0) - s.hours);
+              weekShifts.set(s.employee, (weekShifts.get(s.employee) ?? 1) - 1);
+              const counts = shiftsInPeriod(s.date);
+              counts.set(s.employee, (counts.get(s.employee) ?? 1) - 1);
+            }
+            continue;
+          }
+          for (const [who, l] of trial.left) left.set(who, l);
+          for (const s of shifts) if (s.employee) d.busy.add(s.employee);
+        }
+        budget -= trainingHours;
+        breakdown.training += trainingHours;
         if (!trainingCounts || !shifts.length) {
           d.shifts.push(...shifts);
           continue;
@@ -1804,6 +1970,7 @@ export function LaborCoveragePanel({
           busy: d.busy,
         });
         const saved = was - needHours();
+        budget += saved;
         breakdown.trainingCover -= saved;
         freed ||= saved > 0;
       }
@@ -1825,14 +1992,73 @@ export function LaborCoveragePanel({
       const applied = new Set(
         [...byDay.values()].flat().flatMap((s) => (s.picked && s.slot ? [s.slot] : [])),
       );
+      const draftHours = all.reduce((a, s) => a + s.hours, 0);
+      let capped: { summary: CapSummary; misses: SoftMiss[]; cuts: CapCut[]; cutPeople: CutPerson[]; cutLeftHours: number } | null = null;
+      if (hard && cap) {
+        const canWork = (who: string) => {
+          const a = roster.find((x) => x.employee === who);
+          return !!a && state.some((d) => canWorkDay(a, d.iso, blocksOn(unavail, d.iso).get(who), r.staffing.minShiftMin));
+        };
+        const total = existingHours + draftHours;
+        const target = (who: string) => {
+          const a = roster.find((x) => x.employee === who);
+          return a ? (a.targetWeekHours ?? a.maxWeekHours) : r.staffing.maxWeekHours;
+        };
+        const cut =
+          total > cap.hours + 0.01
+            ? capCuts({
+                capHours: cap.hours,
+                existingHours: total,
+                days: state.map((d) => ({
+                  iso: d.iso,
+                  mins: d.mins,
+                  cover: d.cover,
+                  floor: d.minOnly,
+                  orders: d.mins.map((t) => ordersAt(d.iso, t)),
+                })),
+                shifts: adpShifts(scheduledForCoverage, todayIso, shiftCalendarDate(weekStart, "day", 6)).filter(
+                  (x) => x.date >= weekStart,
+                ),
+                weekHours,
+                target,
+                held: (who) => {
+                  const a = roster.find((x) => x.employee === who);
+                  return a?.targetWeekHours ?? (a?.minWeekHours || null);
+                },
+                minShiftMin: r.staffing.minShiftMin,
+                meal,
+                todayIso,
+              })
+            : null;
+        // Person rules as the week would stand after the suggested cuts.
+        const hoursAfter = new Map(weekHours);
+        const shiftsAfter = new Map(weekShifts);
+        for (const p of cut?.people ?? []) hoursAfter.set(p.employee, p.after);
+        for (const c of cut?.cuts ?? []) if (!c.to) shiftsAfter.set(c.employee, (shiftsAfter.get(c.employee) ?? 1) - 1);
+        const misses = plan && !cut?.cuts.length
+          ? []
+          : [
+              ...softMisses(roster, hoursAfter, shiftsAfter, canWork),
+              ...[...trainingMissed].map((employee): SoftMiss => ({ employee, rule: "training", want: 1, got: 0 })),
+            ];
+        capped = {
+          summary: capSummary(cap.hours, minimumHours, total),
+          misses,
+          cuts: cut?.cuts ?? [],
+          cutPeople: cut?.people ?? [],
+          cutLeftHours: cut?.leftOverHours ?? 0,
+        };
+      }
       return {
         weekStart,
         byDay,
         pickCount: applied.size,
         droppedPicks: Object.keys(weekPicks).filter((k) => !applied.has(k)).length,
         existingHours,
-        draftHours: all.reduce((a, s) => a + s.hours, 0),
+        draftHours,
         draftCount: all.length,
+        capped,
+        rulesLeftHours: plan ? 0 : rulesLeftHours,
         peakLeftHours: plan ? 0 : peakLeftHours,
         breakdown: plan ? undefined : breakdown,
         locked: plan != null,
@@ -1861,8 +2087,10 @@ export function LaborCoveragePanel({
     progressFor,
     firstMonth,
     storeHours,
+    soloOrders,
   ]);
   const drafts = useMemo(() => buildDrafts(rules), [buildDrafts, rules]);
+  const allCuts = useMemo(() => [...(drafts?.weeks.values() ?? [])].flatMap((w) => w.capped?.cuts ?? []), [drafts]);
   const savedDrafts = useMemo(
     () => (editedRules ? buildDrafts(savedRules) : drafts),
     [buildDrafts, editedRules, savedRules, drafts],
@@ -1907,8 +2135,8 @@ export function LaborCoveragePanel({
         }
       }
     }
-    publishSuggested(byDay, concurrent, perPerson);
-  }, [showDraft, drafts, strip, staffedHours, publishSuggested]);
+    publishSuggested(byDay, concurrent, perPerson, showDraft ? cutHoursByDayPerson(allCuts) : undefined);
+  }, [showDraft, drafts, strip, staffedHours, publishSuggested, allCuts]);
   useEffect(() => () => publishSuggested(new Map(), new Map(), new Map()), [publishSuggested]);
 
   const { publishOpen } = useSuggestedHours();
@@ -2152,6 +2380,19 @@ export function LaborCoveragePanel({
     [suggestedWeeks, upcoming, strip, lanesFor, todayIso, trayChanges],
   );
 
+  const cutChanges = useMemo(() => cutsToChanges(weekDraft?.capped?.cuts ?? []), [weekDraft]);
+  const dayCuts = useMemo(
+    () => (showDraft ? allCuts.filter((c) => c.date === activeDay) : []),
+    [showDraft, allCuts, activeDay],
+  );
+  const cutDayHours = useMemo(() => {
+    if (!showDraft || !allCuts.length) return undefined;
+    const m = new Map<string, number>();
+    for (const c of allCuts) m.set(c.date, (m.get(c.date) ?? 0) + c.savedHours);
+    return m;
+  }, [showDraft, allCuts]);
+  const stagedKeys = useMemo(() => new Set(trayChanges.map(adpChangeKey)), [trayChanges]);
+
   const shortLine = useMemo(() => {
     if (!need) return null;
     const draft = draftCountSeries(points, draftShifts);
@@ -2198,6 +2439,7 @@ export function LaborCoveragePanel({
               cap={forecast.cap}
               trend={{ factor: forecast.factor, sales: forecast.week.sales, costPerHour: forecast.week.costPerHour }}
               forecast={weekForecast}
+              soloOrders={soloOrders}
             />
           ) : null}
 
@@ -2207,6 +2449,7 @@ export function LaborCoveragePanel({
             todayIso={todayIso}
             shortHours={demand?.length ? shortHours : undefined}
             draftShifts={showDraft ? drafts?.byDay : undefined}
+            cutHours={cutDayHours}
             requestCounts={requestCounts}
             clashCounts={clashCounts}
             onSelect={(next) => {
@@ -2314,6 +2557,10 @@ export function LaborCoveragePanel({
               droppedPicks={weekDraft.droppedPicks}
               onPick={(slot, employee) => pickShift(weekDraft.weekStart, slot, employee)}
               onResetPicks={() => resetPicks(weekDraft.weekStart)}
+              capped={weekDraft.capped}
+              rulesLeftHours={weekDraft.rulesLeftHours}
+              stagedCuts={cutChanges.filter((c) => stagedKeys.has(adpChangeKey({ area: "shift", c }))).length}
+              onStageCuts={cutChanges.length ? () => stageSuggestions(cutChanges) : undefined}
             />
           ) : null}
 
@@ -2327,6 +2574,7 @@ export function LaborCoveragePanel({
             todayIso={todayIso}
             need={need}
             draftShifts={draftShifts}
+            cuts={dayCuts}
             off={dayOff}
             spans={daySpans}
             activeStaff={active}
@@ -2360,7 +2608,7 @@ export function LaborCoveragePanel({
               <>
                 <span
                   className="inline-flex items-center gap-1.5"
-                  title={`Larger of the staffing minimum and typical (median) orders for this weekday+hour over the last 8 weeks${forecast.factor !== 1 ? ` × ${forecast.factor.toFixed(2)} recent trend` : ""} ÷ ${rules.staffing.ordersPerPerson} per person, rounded up, then your day & time rules`}
+                  title={`Larger of the staffing minimum and typical (median) orders for this weekday+hour over the last 8 weeks${forecast.factor !== 1 ? ` × ${forecast.factor.toFixed(2)} recent trend` : ""} ÷ ${inputs.staffing.ordersPerPerson} per person, rounded up, then your day & time rules`}
                 >
                   <span
                     className="inline-block h-0.5 w-3 rounded-full"
@@ -2387,6 +2635,15 @@ export function LaborCoveragePanel({
                   }}
                 />
                 Draft
+              </span>
+            ) : null}
+            {dayCuts.length ? (
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className="inline-block h-2.5 w-5 rounded-sm border border-dashed"
+                  style={{ borderColor: CUT, background: CUT_FILL }}
+                />
+                Suggested cut
               </span>
             ) : null}
             <span className="inline-flex items-center gap-1.5">

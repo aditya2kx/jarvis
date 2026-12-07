@@ -26,6 +26,7 @@ export type StaffRuleKind =
   | "target_week_hours"
   | "max_day_hours"
   | "min_shifts_per_week"
+  | "min_week_hours"
   | "max_shifts_per_period"
   | "last_day"
   | "unavailable"
@@ -57,6 +58,8 @@ export type StaffLimits = {
   maxShiftMin?: number;
   /** Fewest shifts a week before regulars take more (replaces the store-wide minimum). */
   minWeekShifts?: number;
+  /** Fewest paid hours a week before others take more (soft; replaces the store-wide minimum). */
+  minWeekHours?: number;
   maxShiftsPerPeriod?: number;
   lastDay?: string;
   shiftWindows?: ShiftWindowRule[];
@@ -66,6 +69,8 @@ export type StaffLimits = {
 export type StaffingBasics = {
   /** Orders one person handles in an hour; need = ⌈typical orders ÷ this⌉. */
   ordersPerPerson: number;
+  /** Use the orders one person handled alone in recent weeks instead of `ordersPerPerson` (when history has enough solo hours). */
+  autoOrdersPerPerson: boolean;
   /** Fewest people on the floor while staffed. */
   minPeople: number;
   /**
@@ -77,6 +82,11 @@ export type StaffingBasics = {
   soloMinMin: number;
   /** Weekly cap on labor cost as a share of forecast net sales; null = the weekly hours goal caps the draft. */
   laborCapPct: number | null;
+  /**
+   * The labor cap is hard (Issue #596): nothing drafts past it except `minPeople` on the floor, and
+   * weeks ADP has over it get suggested cuts. Off = day rules and the solo rule are always drafted.
+   */
+  hardCap: boolean;
   /**
    * Weights for the last N weeks' order volume (most recent first) vs the 8-week average —
    * scales the 8-week hourly pattern. null = the plain 8-week median.
@@ -107,6 +117,8 @@ export type StaffingBasics = {
   firstMonthWeekHours: number | null;
   /** Everyone available gets at least this many shifts a week before regulars take more (0 = off). */
   minWeekShifts: number;
+  /** Everyone available is drafted to at least this many paid hours a week, when the cap allows (soft; 0 = off). */
+  minWeekHours: number;
   /** ADP meal policy: shifts longer than `mealAfterMin` lose `unpaidMealMin` of paid time. */
   unpaidMealMin: number;
   mealAfterMin: number;
@@ -197,10 +209,12 @@ export const DEFAULT_TRAINING: TrainingRules = {
 /** ADP's shortest regular shift is 4.5 h (4:00–8:30 PM closer). */
 export const DEFAULT_STAFFING: StaffingBasics = {
   ordersPerPerson: 4,
+  autoOrdersPerPerson: false,
   minPeople: 1,
   soloMaxOrders: null,
   soloMinMin: 60,
   laborCapPct: null,
+  hardCap: false,
   trendWeights: null,
   openMin: 6 * 60 + 30,
   closeMin: 20 * 60 + 30,
@@ -213,6 +227,7 @@ export const DEFAULT_STAFFING: StaffingBasics = {
   maxWeekHours: 40,
   firstMonthWeekHours: 20,
   minWeekShifts: 0,
+  minWeekHours: 0,
   unpaidMealMin: 30,
   mealAfterMin: 6 * 60,
   training: DEFAULT_TRAINING,
@@ -374,6 +389,7 @@ export function staffLimits(rules: StaffRule[]): Map<string, StaffLimits> {
     else if (r.kind === "target_week_hours") cur.targetWeekHours = r.value;
     else if (r.kind === "max_day_hours") cur.maxShiftMin = Math.round(r.value * 60);
     else if (r.kind === "min_shifts_per_week") cur.minWeekShifts = r.value;
+    else if (r.kind === "min_week_hours") cur.minWeekHours = r.value;
     else cur.maxShiftsPerPeriod = r.value;
     out.set(r.employee, cur);
   }
@@ -421,6 +437,7 @@ const KINDS = new Set<string>([
   "target_week_hours",
   "max_day_hours",
   "min_shifts_per_week",
+  "min_week_hours",
   "max_shifts_per_period",
   "last_day",
   "unavailable",
@@ -564,6 +581,14 @@ function parseStaffing(raw: unknown): StaffingBasics {
   if (!Number.isInteger(minWeekShifts) || minWeekShifts < 0 || minWeekShifts > 7) {
     throw new Error("Fewest shifts per person must be a whole number 0–7");
   }
+  const minWeekHours = s.minWeekHours ?? DEFAULT_STAFFING.minWeekHours;
+  if (!Number.isInteger(minWeekHours) || minWeekHours < 0 || minWeekHours > 60) {
+    throw new Error("Fewest hours per person must be a whole number 0–60");
+  }
+  const hardCap = s.hardCap ?? DEFAULT_STAFFING.hardCap;
+  if (typeof hardCap !== "boolean") throw new Error("Hard cap must be on or off");
+  const autoOrdersPerPerson = s.autoOrdersPerPerson ?? DEFAULT_STAFFING.autoOrdersPerPerson;
+  if (typeof autoOrdersPerPerson !== "boolean") throw new Error("Orders per person from history must be on or off");
   const unpaidMealMin = s.unpaidMealMin ?? DEFAULT_STAFFING.unpaidMealMin;
   if (!Number.isInteger(unpaidMealMin) || unpaidMealMin < 0 || unpaidMealMin > 90) {
     throw new Error("Unpaid meal must be 0–90 minutes");
@@ -598,10 +623,12 @@ function parseStaffing(raw: unknown): StaffingBasics {
   }
   return {
     ordersPerPerson: opp,
+    autoOrdersPerPerson,
     minPeople: s.minPeople!,
     soloMaxOrders,
     soloMinMin,
     laborCapPct,
+    hardCap,
     trendWeights: trendWeights?.map(Number) ?? null,
     openMin: s.openMin,
     closeMin: s.closeMin,
@@ -614,6 +641,7 @@ function parseStaffing(raw: unknown): StaffingBasics {
     maxWeekHours,
     firstMonthWeekHours,
     minWeekShifts,
+    minWeekHours,
     unpaidMealMin,
     mealAfterMin,
     training: parseTraining(s.training),

@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { capLabel, type WeekCap } from "@/lib/labor/demand-trend";
+import type { SoloHistory } from "@/lib/labor/hard-cap";
 import {
   Select,
   SelectContent,
@@ -297,6 +298,7 @@ function DayPicker({
 
 const KINDS: { value: StaffRuleKind; label: string; unit: string; initial: number }[] = [
   { value: "target_week_hours", label: "About … hours / week", unit: "h / week", initial: 30 },
+  { value: "min_week_hours", label: "At least … hours / week", unit: "h / week", initial: 10 },
   { value: "max_day_hours", label: "At most … hours / day", unit: "h / day · longest shift for this person", initial: 9 },
   { value: "min_shifts_per_week", label: "At least … shifts / week", unit: "shifts / week · replaces Everyone", initial: 2 },
   { value: "max_shifts_per_period", label: "At most … shifts / pay period", unit: "shifts / pay period", initial: 1 },
@@ -384,7 +386,7 @@ function trainingSummary(t: TrainingRules): string {
 }
 
 function staffingSummary(s: StaffingBasics): string {
-  return `${s.ordersPerPerson} orders/person · min ${s.minPeople}${s.soloMaxOrders != null ? ` · alone only ≤${s.soloMaxOrders} orders/h for ≥${s.soloMinMin}m` : ""}${s.laborCapPct != null ? ` · cap ${Math.round(s.laborCapPct * 100)}% of sales` : ""}${s.trendWeights ? ` · trend ${s.trendWeights.join("/")}` : ""} · staffed ${s.prepMin}m before open to ${s.closeoutMin}m after close · ${s.minShiftMin / 60}–${s.maxShiftMin / 60}h shifts · ≤${s.maxWeekHours}h/week each${s.firstMonthWeekHours != null ? ` · ≤${s.firstMonthWeekHours}h/week in first month` : ""}${s.minWeekShifts ? ` · ≥${s.minWeekShifts} shifts/week each` : ""}${s.shiftTimes === "need" ? " · follow the need" : ""}${s.unpaidMealMin ? ` · ${s.unpaidMealMin}m unpaid meal over ${s.mealAfterMin / 60}h` : ""}${trainingSummary(s.training)}`;
+  return `${s.autoOrdersPerPerson ? "orders/person from history" : `${s.ordersPerPerson} orders/person`} · min ${s.minPeople}${s.soloMaxOrders != null ? ` · alone only ≤${s.soloMaxOrders} orders/h for ≥${s.soloMinMin}m` : ""}${s.laborCapPct != null ? ` · ${s.hardCap ? "hard " : ""}cap ${Math.round(s.laborCapPct * 100)}% of sales` : ""}${s.trendWeights ? ` · trend ${s.trendWeights.join("/")}` : ""} · staffed ${s.prepMin}m before open to ${s.closeoutMin}m after close · ${s.minShiftMin / 60}–${s.maxShiftMin / 60}h shifts · ≤${s.maxWeekHours}h/week each${s.firstMonthWeekHours != null ? ` · ≤${s.firstMonthWeekHours}h/week in first month` : ""}${s.minWeekShifts ? ` · ≥${s.minWeekShifts} shifts/week each` : ""}${s.minWeekHours ? ` · ≥${s.minWeekHours}h/week each` : ""}${s.shiftTimes === "need" ? " · follow the need" : ""}${s.unpaidMealMin ? ` · ${s.unpaidMealMin}m unpaid meal over ${s.mealAfterMin / 60}h` : ""}${trainingSummary(s.training)}`;
 }
 
 function rulesSummary(v: RulesVersion): string {
@@ -702,7 +704,10 @@ export function ScheduleInputsPanel({
   trainees = [],
   firstMonth = [],
   storeHours = null,
+  soloOrders = null,
 }: {
+  /** Orders one person handled alone recently (p90 of solo hours) — offered as orders per person. */
+  soloOrders?: SoloHistory | null;
   rules: ScheduleRules;
   onChange: (next: ScheduleRules) => void;
   employees: string[];
@@ -779,7 +784,7 @@ export function ScheduleInputsPanel({
   const plural = (n: number, one: string, many = `${one}s`) =>
     `${n} ${n === 1 ? one : many}`;
   const summary = [
-    `${rules.staffing.ordersPerPerson} orders/person`,
+    `${rules.staffing.autoOrdersPerPerson && soloOrders?.p90 ? `${soloOrders.p90} (history)` : rules.staffing.ordersPerPerson} orders/person`,
     cap ? capLabel(cap) : null,
     plural(rules.staffRules.length, "staff rule"),
     inTraining ? plural(inTraining, "new hire in training", "new hires in training") : null,
@@ -836,14 +841,38 @@ export function ScheduleInputsPanel({
               hint={`Needed people each hour = typical orders for that weekday and hour (median of the last 8 weeks${trend && trend.factor !== 1 ? `, × ${trend.factor.toFixed(2)} for how busy recent weeks were` : ""}) ÷ orders per person, rounded up — never below the minimum while staffed.`}
             >
               <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
-                <NumberField
-                  label="Orders one person handles"
-                  unit="/ hour"
-                  step={0.5}
-                  min={1}
-                  value={rules.staffing.ordersPerPerson}
-                  onChange={(v) => setStaffing({ ordersPerPerson: v })}
-                />
+                <div className="flex flex-col gap-1" data-testid="orders-per-person">
+                  {rules.staffing.autoOrdersPerPerson && soloOrders?.p90 ? (
+                    <span className="flex flex-col gap-1">
+                      <span className="text-xs text-muted-foreground">Orders one person handles</span>
+                      <span className="flex h-7 items-center text-sm font-medium tabular-nums text-foreground">
+                        {soloOrders.p90} / hour
+                      </span>
+                    </span>
+                  ) : (
+                    <NumberField
+                      label="Orders one person handles"
+                      unit="/ hour"
+                      step={0.5}
+                      min={1}
+                      value={rules.staffing.ordersPerPerson}
+                      onChange={(v) => setStaffing({ ordersPerPerson: v })}
+                    />
+                  )}
+                  <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <Switch
+                      checked={rules.staffing.autoOrdersPerPerson}
+                      onCheckedChange={(on) => setStaffing({ autoOrdersPerPerson: on })}
+                      aria-label="Orders per person from history"
+                    />
+                    From history
+                    {soloOrders?.p90
+                      ? ` · ${soloOrders.p90}/h, the busy end of ${soloOrders.hours} hours someone worked alone (8 weeks)`
+                      : soloOrders
+                        ? ` · only ${soloOrders.hours} solo hours in 8 weeks — using ${rules.staffing.ordersPerPerson}`
+                        : ""}
+                  </label>
+                </div>
                 <NumberField
                   label="Minimum on the floor"
                   unit="people"
@@ -980,13 +1009,17 @@ export function ScheduleInputsPanel({
 
           <Section
             title="Weekly cap"
-            hint="A ceiling, not a target: order-driven shifts stop at it. The staffing minimum is always drafted, even past it. Without a labor cap, the Weekly hours goal above is the ceiling."
+            hint={
+              rules.staffing.laborCapPct != null && rules.staffing.hardCap
+                ? "Hard cap: the draft never goes past it, except for the minimum on the floor (then the week shows Over cap). Within it, in order: day and solo rules, busy hours, then new-hire training — only what's needed; the rest shows as unused. Weeks ADP already has over the cap get suggested cuts."
+                : "A ceiling, not a target: order-driven shifts stop at it. The staffing minimum and day rules are always drafted, even past it. Without a labor cap, the Weekly hours goal above is the ceiling."
+            }
           >
             <div className="flex flex-col gap-2" data-testid="labor-cap">
               <label className="flex items-center gap-2 text-xs text-muted-foreground">
                 <Switch
                   checked={rules.staffing.laborCapPct != null}
-                  onCheckedChange={(on) => setStaffing({ laborCapPct: on ? 0.4 : null })}
+                  onCheckedChange={(on) => setStaffing(on ? { laborCapPct: 0.4, hardCap: true } : { laborCapPct: null })}
                   aria-label="Cap labor at a share of forecast sales"
                 />
                 Cap labor at a share of forecast sales
@@ -1000,6 +1033,16 @@ export function ScheduleInputsPanel({
                   value={Math.round(rules.staffing.laborCapPct * 100)}
                   onChange={(v) => setStaffing({ laborCapPct: Math.min(100, v) / 100 })}
                 />
+              ) : null}
+              {rules.staffing.laborCapPct != null ? (
+                <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <Switch
+                    checked={rules.staffing.hardCap}
+                    onCheckedChange={(on) => setStaffing({ hardCap: on })}
+                    aria-label="Hard cap"
+                  />
+                  Hard cap — only the minimum on the floor goes past it
+                </label>
               ) : null}
               <p className="text-sm font-medium tabular-nums text-foreground">{cap ? capLabel(cap) : "Not set"}</p>
               {rules.staffing.laborCapPct != null && cap?.kind === "goal" ? (
@@ -1057,7 +1100,7 @@ export function ScheduleInputsPanel({
           <div className="md:col-span-2">
             <Section
               title="Staff rules"
-              hint="Coverage comes first: every needed shift goes to someone if anyone can take it. Who gets it: an hour target first (until it is reached — never past it, and it replaces the cap), then anyone below the weekly minimum shifts, then regulars (most recent hours) up to the weekly cap. “At most … hours / day” sets that person's longest shift, longer or shorter than the store's. Pay periods are biweekly. A last working day stops someone being drafted or suggested after it."
+              hint="Coverage comes first: every needed shift goes to someone if anyone can take it. Who gets it: an hour target first (until it is reached — never past it, and it replaces the cap), then anyone below the weekly minimum shifts, then regulars (most recent hours) up to the weekly cap. With a labor cap: anyone under their minimum shifts or hours first, then whoever has the smallest share of their hour target so far (no target = the weekly most), so hours grow in proportion to targets. “At most … hours / day” sets that person's longest shift, longer or shorter than the store's. Pay periods are biweekly. A last working day stops someone being drafted or suggested after it."
             >
               <div className="flex flex-col gap-1.5">
                 <div className="flex flex-wrap items-center gap-2" data-testid="staff-rule-everyone">
@@ -1148,6 +1191,30 @@ export function ScheduleInputsPanel({
                   />
                   <span className="text-xs text-muted-foreground">
                     shifts / week · before regulars take more, when they&apos;re available · 0 = off
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2" data-testid="staff-rule-everyone-min-hours">
+                  <span className="flex h-7 w-48 items-center rounded-md border border-dashed border-border px-2.5 text-xs font-medium">
+                    Everyone
+                  </span>
+                  <span className="flex h-7 w-56 items-center px-1 text-xs text-muted-foreground">
+                    At least … hours / week
+                  </span>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={60}
+                    value={rules.staffing.minWeekHours}
+                    onChange={(e) =>
+                      setStaffing({
+                        minWeekHours: Math.min(60, Math.max(0, Math.round(Number(e.target.value) || 0))),
+                      })
+                    }
+                    className="h-7 w-16 text-xs tabular-nums"
+                    aria-label="Fewest hours per person per week"
+                  />
+                  <span className="text-xs text-muted-foreground">
+                    h / week · with a labor cap, shifts go to them first; a miss is listed, not forced · 0 = off
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2" data-testid="staff-rule-everyone-meal">

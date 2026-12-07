@@ -394,6 +394,9 @@ GRAFANA_VIEWS: list[Target] = [
     # signal: every nightly writes a row, so an empty 2-day window means the
     # recompute stopped running.
     Target("inventory_order_reco_runs", "event_at", "refreshed_recently"),
+    # migration 102 (Issue #593): plaid_category_edit_log — append-only history of
+    # category rule / taxonomy / override edits. Written only when someone edits a
+    # category, so it has no freshness target; Accounting console only — not Grafana.
 ]
 
 # Tables/views referenced in dashboard.json that are NOT vw_* views and are

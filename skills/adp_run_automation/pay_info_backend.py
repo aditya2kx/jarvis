@@ -598,7 +598,7 @@ def select_directory_match(
     if len(comma_moved) == 1:
         print(
             f"[pay_info] BREADCRUMB directory_comma_moved name={search_name!r} "
-            f"picked={comma_moved[0][0]!r}"
+            f"picked={comma_moved[0][0]!r} status={comma_moved[0][1]!r}"
         )
         return comma_moved[0][0]
     if len(comma_moved) > 1:

@@ -2679,8 +2679,10 @@ fallback while the BQ table is being seeded. After seeding, Sheet config becomes
 
 > **Texas tub pool (migration 103, Issue #599)** — HQ ships both stores' frozen tubs to the Houston
 > walk-in; Houston → Austin runs stay Austin restock actuals (`bhaga.inventory_restock_orders`).
-> `/inventory` → *Texas tub pool* (same section whichever store is selected) shows on hand (Houston +
-> Austin counts), use per store (Houston: 14-day drawdown of its counts net of deliveries and runs;
+> Pick **Texas** in the store switcher on `/inventory` (offered on that page only; elsewhere it reads
+> as Austin). It shows **Run to Austin today** — tubs to take from the walk-in so Austin's freezer is
+> full (`order_reco_max_tubs` in Austin's `store_config`) with every flavor on the same days of cover,
+> capped at what Houston holds — then on hand (Houston + Austin counts), use per store (Houston: 14-day drawdown of its counts net of deliveries and runs;
 > Austin: its Order Assistant Avg/day), days of cover, the order-by date, the order to place today
 > split by use, who pays for what against the invoiced split, and counts that rose with no delivery.
 > **Record HQ delivery…** writes `bhaga.inventory_pool_deliveries`; the settings button writes

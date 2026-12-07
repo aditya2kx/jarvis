@@ -4,12 +4,9 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { Badge } from "@/components/ui/badge";
 import { DataTable } from "@/components/tables/DataTable";
 import { InfoNote } from "@/components/shell/InfoNote";
-import { formatCents, formatDate } from "@/lib/format";
-import { ACTIVE_BASES } from "@/lib/restock/parse";
+import { formatCents, formatDate, formatNumber } from "@/lib/format";
 import type { PoolDeliveryRow, RestockActualsRow } from "@/lib/bq/queries";
-import type { PoolSettings, TexasPool } from "@/lib/inventory/texasPool";
-import { PoolDeliveryDrawer } from "./PoolDeliveryDrawer";
-import { PoolSettingsSheet } from "./PoolSettingsSheet";
+import type { AustinRun, PoolSettings, TexasPool } from "@/lib/inventory/texasPool";
 
 type Row = Record<string, string | number | null>;
 
@@ -53,6 +50,20 @@ const splitColumns: ColumnDef<Row>[] = [
   { accessorKey: "Houston's own", header: "Houston's own left", meta: { format: tubs1 } },
 ];
 
+const runColumns: ColumnDef<Row>[] = [
+  { accessorKey: "Flavor", header: "Flavor" },
+  { accessorKey: "Austin now", header: "Austin now", meta: { format: tubs1 } },
+  { accessorKey: "Austin/day", header: "Austin/day", meta: { format: tubs1 } },
+  {
+    accessorKey: "Days left",
+    header: "Days left",
+    meta: { format: { kind: "number", digits: 0, thresholds: { warn: 14, bad: 7, direction: "lower-bad" } } },
+  },
+  { accessorKey: "Run today", header: "Run today", meta: { format: tubs } },
+  { accessorKey: "Days after", header: "Days after", meta: { format: { kind: "number", digits: 0 } } },
+  { accessorKey: "In Houston", header: "In Houston", meta: { format: tubs1 } },
+];
+
 function movementColumns(bases: readonly string[]): ColumnDef<Row>[] {
   return [
     { accessorKey: "Date", header: "Date", meta: { format: { kind: "date" } } },
@@ -72,13 +83,13 @@ export function TexasPoolSection({
   settings,
   deliveries,
   runs,
-  writable,
+  run,
 }: {
   pool: TexasPool;
   settings: PoolSettings;
   deliveries: PoolDeliveryRow[];
   runs: RestockActualsRow[];
-  writable: boolean;
+  run: AustinRun;
 }) {
   const bases = pool.items.map((i) => i.item);
 
@@ -150,10 +161,29 @@ export function TexasPoolSection({
   }
   const movementRows = [...movements.values()].sort((a, b) => String(b.Date).localeCompare(String(a.Date)));
 
-  const latestPrice = new Map<string, number>();
-  for (const d of [...deliveries].sort((a, b) => a.delivery_date.localeCompare(b.delivery_date))) {
-    if (d.unit_price_cents != null) latestPrice.set(d.item, Number(d.unit_price_cents));
+  const runRows: Row[] = run.rows.map((r) => ({
+    Flavor: r.item,
+    "Austin now": r.austinOnHand,
+    "Austin/day": r.austinUse,
+    "Days left": r.austinDaysLeft,
+    "Run today": r.run,
+    "Days after": r.austinDaysAfter,
+    "In Houston": r.houstonOnHand,
+  }));
+  if (runRows.length) {
+    runRows.push({
+      Flavor: "TOTAL",
+      "Austin now": run.austinOnHand,
+      "Austin/day": sum(runRows, "Austin/day"),
+      "Days left": null,
+      "Run today": run.run,
+      "Days after": null,
+      "In Houston": sum(runRows, "In Houston"),
+    });
   }
+  const shortest = run.rows
+    .filter((r) => r.austinDaysLeft != null)
+    .sort((a, b) => a.austinDaysLeft! - b.austinDaysLeft!)[0];
 
   const status = pool.orderNow ? (
     <Badge variant="destructive">Order now</Badge>
@@ -165,22 +195,29 @@ export function TexasPoolSection({
 
   return (
     <div data-testid="texas-pool" className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-sm font-semibold text-foreground">Texas tub pool</h2>
-          {status}
+      {run.rows.length ? (
+        <div data-testid="austin-run" className="flex flex-col gap-2">
+          <h2 className="text-sm font-semibold text-foreground">Run to Austin today</h2>
+          <p className="text-xs text-muted-foreground">
+            Tubs to take from the Houston walk-in so Austin&apos;s freezer is full ({run.capacity}{" "}
+            tubs; Austin has {formatNumber(run.austinOnHand, 1)}) with every flavor on the same days
+            of cover. {run.run} tubs today
+            {shortest ? (
+              <>
+                {" "}· first to run out at Austin: {shortest.item} in{" "}
+                {formatNumber(shortest.austinDaysLeft, 0)} days
+              </>
+            ) : null}
+            . Austin&apos;s order table plans its scheduled run dates; record a run there as that
+            date&apos;s actuals.
+          </p>
+          <DataTable columns={runColumns} data={runRows} pinLeft={["Flavor"]} />
         </div>
-        {writable ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <PoolSettingsSheet settings={settings} />
-            <PoolDeliveryDrawer
-              bases={ACTIVE_BASES}
-              proposed={Object.fromEntries(pool.items.map((i) => [i.item, { austin: i.orderAustin, houston: i.orderHouston }]))}
-              prices={Object.fromEntries(latestPrice)}
-              recorded={deliveries}
-            />
-          </div>
-        ) : null}
+      ) : null}
+
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-sm font-semibold text-foreground">HQ order</h2>
+        {status}
       </div>
       <p className="text-xs text-muted-foreground">
         HQ ships both stores&apos; frozen tubs to the Houston walk-in. Houston count{" "}

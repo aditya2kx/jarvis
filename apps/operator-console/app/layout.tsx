@@ -11,7 +11,7 @@ import { ActionToastProvider } from "@/lib/actions/ActionToast";
 import { ViewAsBanner } from "@/components/access/ViewAsBanner";
 import { getAccess } from "@/lib/access/server";
 import { allowedHrefs } from "@/lib/access/policy";
-import { currentStore } from "@/lib/config/current-store";
+import { currentScope, currentStore } from "@/lib/config/current-store";
 import { StoreGuard } from "@/components/shell/StoreGuard";
 import { ViewportGap } from "@/components/shell/ViewportGap";
 import { PullToRefresh } from "@/components/shell/PullToRefresh";
@@ -61,6 +61,7 @@ export default async function RootLayout({
 }>) {
   const access = await getAccess();
   const store = await currentStore();
+  const scope = await currentScope();
   const hrefs = access.error ? [] : allowedHrefs(access.grant);
   const navHrefs = access.realIsOwner && !access.viewingAs ? [...hrefs, "/access"] : hrefs;
   return (
@@ -86,7 +87,7 @@ export default async function RootLayout({
             <div className="flex h-[calc(100dvh+var(--dvh-gap,0px))] overflow-hidden">
               <Sidebar allowedHrefs={navHrefs} />
               <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-                <Topbar store={store} canViewAs={access.realIsOwner && !access.viewingAs} />
+                <Topbar scope={scope} canViewAs={access.realIsOwner && !access.viewingAs} />
                 {access.viewingAs ? <ViewAsBanner email={access.viewingAs} /> : null}
                 <HealthBanner />
                 <PullToRefresh>

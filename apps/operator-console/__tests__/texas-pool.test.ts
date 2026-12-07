@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  austinRunToday,
   DEFAULT_POOL_SETTINGS,
+  type PoolItemRow,
   poolSettings,
   texasPool,
   type PoolClosing,
@@ -122,5 +124,26 @@ describe("poolSettings", () => {
         { key: "trigger_items", value: "Açaí, Mango" },
       ]),
     ).toEqual({ ...DEFAULT_POOL_SETTINGS, reorderDays: 25, triggerItems: ["Açaí", "Mango"] });
+  });
+});
+
+describe("austinRunToday", () => {
+  const item = (name: string, austin: number, use: number, houston = 50) =>
+    ({ item: name, austinOnHand: austin, austinUse: use, houstonOnHand: houston }) as PoolItemRow;
+
+  it("fills Austin to capacity at even days of cover", () => {
+    const run = austinRunToday([item("Açaí", 20, 1), item("Mango", 5, 0.5)], 60);
+    expect(run.rows.map((r) => r.run)).toEqual([20, 15]);
+    expect(run.run).toBe(35);
+    expect(run.rows[0].austinDaysAfter).toBe(40);
+  });
+
+  it("never takes more than Houston has and skips flavors with no use", () => {
+    const run = austinRunToday([item("Açaí", 0, 1, 3.5), item("Pog", 2, 0)], 100);
+    expect(run.rows.map((r) => r.run)).toEqual([3, 0]);
+  });
+
+  it("runs nothing when Austin is already full", () => {
+    expect(austinRunToday([item("Açaí", 120, 1)], 100).run).toBe(0);
   });
 });

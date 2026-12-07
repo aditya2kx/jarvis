@@ -313,3 +313,55 @@ export function texasPool(input: {
     correctionCents: rows.reduce((s, r) => s + (r.correctionCents ?? 0), 0),
   };
 }
+
+export interface RunRow {
+  item: string;
+  austinOnHand: number;
+  austinUse: number | null;
+  austinDaysLeft: number | null;
+  /** Whole tubs to take from the Houston walk-in today. */
+  run: number;
+  austinDaysAfter: number | null;
+  houstonOnHand: number;
+}
+
+export interface AustinRun {
+  rows: RunRow[];
+  capacity: number;
+  austinOnHand: number;
+  run: number;
+}
+
+/**
+ * A Houston → Austin run today: fill Austin's freezer to capacity so every flavor ends
+ * on the same days of cover (water-fill, like the Order Assistant's capacity cap), never
+ * taking more whole tubs than Houston has.
+ */
+export function austinRunToday(items: PoolItemRow[], capacity: number): AustinRun {
+  const austinOnHand = items.reduce((s, i) => s + i.austinOnHand, 0);
+  const used = items.filter((i) => (i.austinUse ?? 0) > 0);
+  const filled = (days: number) =>
+    used.reduce((s, i) => s + Math.min(Math.max(0, days * i.austinUse! - i.austinOnHand), Math.floor(i.houstonOnHand)), 0);
+  const room = Math.max(0, capacity - austinOnHand);
+  let lo = 0;
+  let hi = 3650;
+  for (let k = 0; k < 60; k++) {
+    const mid = (lo + hi) / 2;
+    if (filled(mid) <= room) lo = mid;
+    else hi = mid;
+  }
+  const rows = items.map((i) => {
+    const u = i.austinUse ?? 0;
+    const run = u > 0 ? Math.min(Math.floor(Math.max(0, lo * u - i.austinOnHand) + 1e-6), Math.floor(i.houstonOnHand)) : 0;
+    return {
+      item: i.item,
+      austinOnHand: i.austinOnHand,
+      austinUse: i.austinUse,
+      austinDaysLeft: u > 0 ? i.austinOnHand / u : null,
+      run,
+      austinDaysAfter: u > 0 ? (i.austinOnHand + run) / u : null,
+      houstonOnHand: i.houstonOnHand,
+    };
+  });
+  return { rows, capacity, austinOnHand, run: rows.reduce((s, r) => s + r.run, 0) };
+}

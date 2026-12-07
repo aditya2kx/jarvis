@@ -11,6 +11,32 @@ export const STORE_DISPLAY: Record<string, string> = {
   houston: "Houston",
 };
 
+/**
+ * Views over several stores, picked in the same switcher. Only the pages listed offer one;
+ * everywhere else the selection reads as the default store. Texas = the frozen-tub pool both
+ * stores draw from (Issue #599).
+ */
+export const REGION_SCOPES = {
+  texas: { label: "Texas", pages: ["/inventory"] },
+} as const;
+export type RegionId = keyof typeof REGION_SCOPES;
+export type StoreScope = StoreId | RegionId;
+
+export function parseScope(raw: unknown): StoreScope {
+  return String(raw) in REGION_SCOPES ? (raw as RegionId) : parseStore(raw);
+}
+
+export function scopeDisplayName(scope: StoreScope): string {
+  return scope in REGION_SCOPES ? REGION_SCOPES[scope as RegionId].label : storeDisplayName(scope);
+}
+
+/** Region scopes the page at `pathname` offers. */
+export function regionsFor(pathname: string): RegionId[] {
+  return (Object.keys(REGION_SCOPES) as RegionId[]).filter((r) =>
+    REGION_SCOPES[r].pages.some((p) => pathname === p || pathname.startsWith(`${p}/`)),
+  );
+}
+
 /** Firestore collection holding each store's pipeline run state (halt breaker, OTP). */
 export const STORE_FIRESTORE_COLLECTION: Record<StoreId, string> = {
   palmetto: process.env.BHAGA_FIRESTORE_COLLECTION ?? "runs",

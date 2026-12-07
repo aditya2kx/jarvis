@@ -13,7 +13,7 @@ import {
 import { ensureOrderRecoFresh } from "@/lib/bhaga/orderReco";
 import { ensureRestockHorizon } from "@/lib/bq/writes";
 import { operatorEmail } from "@/lib/auth/identity";
-import { currentStore } from "@/lib/config/current-store";
+import { currentScope, currentStore } from "@/lib/config/current-store";
 import { FEATURES } from "@/lib/config/features";
 import { storeDisplayName } from "@/lib/config/stores";
 import {
@@ -51,7 +51,9 @@ import {
 import type { OrderRecoStatus } from "@/lib/inventory/orderRecoStatus";
 import { FilterSelect } from "@/components/filters/FilterSelect";
 import { TexasPoolSection } from "@/components/inventory/TexasPoolSection";
-import { loadTexasPool, type TexasPoolView } from "@/lib/inventory/texasPoolData";
+import { PoolDeliveryDrawer } from "@/components/inventory/PoolDeliveryDrawer";
+import { PoolSettingsSheet } from "@/components/inventory/PoolSettingsSheet";
+import { loadTexasPool } from "@/lib/inventory/texasPoolData";
 import { DateRangePicker } from "@/components/filters/DateRangePicker";
 
 function buildEstimateByDate(
@@ -86,6 +88,7 @@ export default async function InventoryPage({
   const denied = await pageDenied("inventory");
   if (denied) return denied;
   const can = await sectionAccess("inventory");
+  if ((await currentScope()) === "texas") return <TexasInventory canPool={can("texas-pool")} />;
   const sp = await searchParams;
   const win = await resolvePageRange(sp.range, sp.from, sp.to);
   const showCustomPicker = wantsCustom(sp.range) || win.preset === "custom";
@@ -106,8 +109,6 @@ export default async function InventoryPage({
   let cadenceHorizon: number | null = null;
   let error: string | undefined;
   let recoStatus: OrderRecoStatus | null = null;
-  let texasPool: TexasPoolView | null = null;
-  let texasPoolError: string | undefined;
   /** Showing stock/burn only, because no delivery date is registered. */
   let stockOnly = false;
   try {
@@ -187,15 +188,6 @@ export default async function InventoryPage({
           "Register a delivery date to get order quantities."
         : "No delivery date registered yet.";
 
-  if (can("texas-pool")) {
-    try {
-      texasPool = await loadTexasPool();
-    } catch (e) {
-      texasPoolError = e instanceof Error ? e.message : String(e);
-      console.error(`texas_pool_unavailable store=${store}: ${texasPoolError}`);
-    }
-  }
-
   const page = (
     <div className="flex min-w-0 max-w-full flex-col gap-4">
       <PageHeader
@@ -247,6 +239,12 @@ export default async function InventoryPage({
             <>
               <OrderRecoStatusBanner />
               <p className="text-sm text-muted-foreground">{nextDeliveryLabel}</p>
+              {can("texas-pool") ? (
+                <p className="text-xs text-muted-foreground">
+                  HQ orders, the Houston walk-in and today&apos;s run to Austin: pick Texas in the
+                  store switcher.
+                </p>
+              ) : null}
               {stockOnly ? (
                 <p className="text-xs text-muted-foreground">
                   Days left = Current Qty ÷ Avg/day, from the latest closing counts — how long
@@ -275,14 +273,6 @@ export default async function InventoryPage({
                 writable={FEATURES.writeRestock}
               />
             </>
-          ) : null}
-
-          {can("texas-pool") ? (
-            texasPool ? (
-              <TexasPoolSection {...texasPool} writable={FEATURES.writeRestock} />
-            ) : (
-              <p className="text-sm text-muted-foreground">Texas tub pool unavailable: {texasPoolError}</p>
-            )
           ) : null}
 
           {can("ordered-actuals") ? (
@@ -323,5 +313,58 @@ export default async function InventoryPage({
     <OrderRecoStatusProvider initialStatus={recoStatus}>{page}</OrderRecoStatusProvider>
   ) : (
     page
+  );
+}
+
+/** Inventory with Texas picked in the store switcher: the frozen-tub pool both stores share. */
+async function TexasInventory({ canPool }: { canPool: boolean }) {
+  let view: Awaited<ReturnType<typeof loadTexasPool>> | null = null;
+  let error: string | undefined;
+  if (canPool) {
+    try {
+      view = await loadTexasPool();
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+      console.error(`texas_pool_unavailable: ${error}`);
+    }
+  }
+  const prices = new Map<string, number>();
+  for (const d of [...(view?.deliveries ?? [])].sort((a, b) => a.delivery_date.localeCompare(b.delivery_date))) {
+    if (d.unit_price_cents != null) prices.set(d.item, Number(d.unit_price_cents));
+  }
+  return (
+    <div className="flex min-w-0 max-w-full flex-col gap-4">
+      <PageHeader
+        title="Inventory / Ordering"
+        subtitle="Texas tub pool · Houston walk-in + Austin"
+        actions={
+          <>
+            {view && FEATURES.writeRestock ? (
+              <>
+                <PoolSettingsSheet settings={view.settings} />
+                <PoolDeliveryDrawer
+                  bases={ACTIVE_BASES}
+                  proposed={Object.fromEntries(
+                    view.pool.items.map((i) => [i.item, { austin: i.orderAustin, houston: i.orderHouston }]),
+                  )}
+                  prices={Object.fromEntries(prices)}
+                  recorded={view.deliveries}
+                />
+              </>
+            ) : null}
+            <ManageAccess page="inventory" />
+          </>
+        }
+      />
+      {!canPool ? (
+        <p className="text-sm text-muted-foreground">
+          You don&apos;t have access to the Texas tub pool — pick Austin or Houston.
+        </p>
+      ) : view ? (
+        <TexasPoolSection {...view} />
+      ) : (
+        <p className="text-sm text-muted-foreground">Data unavailable: {error}</p>
+      )}
+    </div>
   );
 }

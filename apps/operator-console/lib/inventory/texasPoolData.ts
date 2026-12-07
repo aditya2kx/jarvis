@@ -5,15 +5,18 @@ import {
   poolDeliveries,
   poolRuns,
   poolSettingRows,
+  storeConfig,
   type PoolDeliveryRow,
   type RestockActualsRow,
 } from "@/lib/bq/queries";
 import {
   addDays,
+  austinRunToday,
   poolSettings,
   texasPool,
   TEXAS_POOL,
   USE_WINDOW_DAYS,
+  type AustinRun,
   type PoolSettings,
   type TexasPool,
 } from "@/lib/inventory/texasPool";
@@ -23,7 +26,11 @@ export interface TexasPoolView {
   settings: PoolSettings;
   deliveries: PoolDeliveryRow[];
   runs: RestockActualsRow[];
+  run: AustinRun;
 }
+
+/** Austin freezer capacity when `order_reco_max_tubs` is unset — the Order Assistant's default. */
+const DEFAULT_AUSTIN_CAPACITY = 120;
 
 function todayCentral(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
@@ -39,11 +46,12 @@ export async function loadTexasPool(): Promise<TexasPoolView> {
   const poolStart = deliveries.map((d) => d.delivery_date).sort()[0];
   const windowStart = addDays(today, -2 * USE_WINDOW_DAYS);
   const since = poolStart && poolStart < windowStart ? poolStart : windowStart;
-  const [houston, austin, runs, austinStock] = await Promise.all([
+  const [houston, austin, runs, austinStock, austinConfig] = await Promise.all([
     poolClosings("houston", since),
     poolClosings("palmetto", since),
     poolRuns(since),
     inventoryStockLevels("palmetto"),
+    storeConfig("palmetto"),
   ]);
   const settings = poolSettings(settingRows);
   const pool = texasPool({
@@ -65,5 +73,7 @@ export async function loadTexasPool(): Promise<TexasPoolView> {
       austinStock.map((r) => [r.Item, r["Avg per day"] == null ? null : Number(r["Avg per day"])]),
     ),
   });
-  return { pool, settings, deliveries, runs };
+  const capacity = Number(austinConfig.find((c) => c.key === "order_reco_max_tubs")?.value);
+  const run = austinRunToday(pool.items, Number.isFinite(capacity) && capacity > 0 ? capacity : DEFAULT_AUSTIN_CAPACITY);
+  return { pool, settings, deliveries, runs, run };
 }

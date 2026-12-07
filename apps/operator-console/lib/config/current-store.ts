@@ -1,6 +1,6 @@
 import "server-only";
 import { cookies } from "next/headers";
-import { DEFAULT_STORE_ID, parseStore, STORE_COOKIE, type StoreId } from "./stores";
+import { DEFAULT_STORE_ID, parseScope, parseStore, STORE_COOKIE, type StoreId, type StoreScope } from "./stores";
 
 /**
  * The store this request is for: the `oc_store` cookie set by the top-bar store
@@ -10,6 +10,15 @@ import { DEFAULT_STORE_ID, parseStore, STORE_COOKIE, type StoreId } from "./stor
 export async function currentStore(): Promise<StoreId> {
   try {
     return parseStore((await cookies()).get(STORE_COOKIE)?.value);
+  } catch {
+    return DEFAULT_STORE_ID;
+  }
+}
+
+/** The switcher's selection, which may be a region (Texas) rather than one store. */
+export async function currentScope(): Promise<StoreScope> {
+  try {
+    return parseScope((await cookies()).get(STORE_COOKIE)?.value);
   } catch {
     return DEFAULT_STORE_ID;
   }

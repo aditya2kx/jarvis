@@ -2390,8 +2390,9 @@ export interface StoreConfigRow {
   updated_by: string | null;
 }
 
-export function storeConfig(store: string): Promise<StoreConfigRow[]> {
-  return q<StoreConfigRow>(
+export function storeConfig(store: StoreId): Promise<StoreConfigRow[]> {
+  return qStore<StoreConfigRow>(
+    store,
     `SELECT * FROM ${fq("store_config")} WHERE store=@store ORDER BY key`,
     { store },
   );

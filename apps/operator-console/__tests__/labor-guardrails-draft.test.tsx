@@ -147,6 +147,16 @@ describe("labor % cap in the shift draft", () => {
     expect(text).not.toContain("forecast sales");
   });
 
+  it("hard-caps an absolute weekly hours goal when there is no labor cap (a new store)", () => {
+    // Minimum 98h; the solo rule wants 196h; the 150h goal sits between, so a hard cap stops at it.
+    const text = draftText({ cap: null, hard: true, goal: 150 });
+    expect(text).toContain("150h goal");
+    const total = totalHours(text);
+    expect(total).toBeGreaterThan(98);
+    expect(total).toBeLessThanOrEqual(150);
+    expect(text).toMatch(/Cap reached/);
+  });
+
   it("suggests cuts on a published week ADP has over the cap, ready to add to changes", () => {
     // Three people 6:30 AM–8:30 PM every day = 3 × 13.5 paid h × 7 = 283.5h vs the 210h cap.
     const day = (i: number) => shiftCalendarDate(WEEK, "day", i);

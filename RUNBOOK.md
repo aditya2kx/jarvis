@@ -1972,7 +1972,8 @@ draft still schedules the floor and says so. *Follow recent weeks* (`staffing.tr
 40/30/20/10 newest first) scales the 8-week hourly pattern and the sales forecast by the weighted recent
 orders-per-open-day ÷ the 8-week average (closed days ignored); the factor shows in the Staffing-basics
 hint and the **Needed** tooltip. Weeks already saved to ADP are never re-drafted.
-**Hard cap (Issue #596, `staffing.hardCap`, off in versions saved before it):** with a cap set and **Hard cap**
+**Weekly cap mode:** Scheduling rules › Weekly cap has *No cap / % of sales / Fixed hours*. *Fixed hours* (`staffing.capHoursWeek`) is an absolute weekly paid-hours cap for a store with no sales history (Houston, week one); *% of sales* wins when both are set and forecastable. Switching clears the other. The old Labor-page header "Hours goal" control is gone (the goal is still edited on the Home scorecard and remains the fallback ceiling).
+**Hard cap (Issue #596, `staffing.hardCap`, off in versions saved before it):** with a cap set (either mode) and **Hard cap**
 on, the cap is a ceiling on the week's paid hours (ADP + draft). Priority: labor cost → `minPeople` coverage
 (always drafted; the card says *Over cap* when it alone needs more) → day & solo rules → busy hours, only what's
 needed → person rules (soft: targets, min shifts, **At least … hours / week** per person or for everyone via

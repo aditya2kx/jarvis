@@ -33,7 +33,7 @@ function weekLabel(iso: string): string {
   return new Date(y!, m! - 1, d!).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
-const capWord = (cap?: WeekCap | null) => (cap?.kind === "labor" ? "cap" : "goal");
+const capWord = (cap?: WeekCap | null) => (cap?.kind === "goal" ? "goal" : "cap");
 
 const fmtH = (h: number) => `${h < 0 ? "−" : ""}${Math.abs(h).toFixed(1)}h`;
 

@@ -82,6 +82,8 @@ export type StaffingBasics = {
   soloMinMin: number;
   /** Weekly cap on labor cost as a share of forecast net sales; null = the weekly hours goal caps the draft. */
   laborCapPct: number | null;
+  /** A fixed weekly hours cap, for a store with no sales history to take a % of. Used when no labor % cap is set. */
+  capHoursWeek: number | null;
   /**
    * The labor cap is hard (Issue #596): nothing drafts past it except `minPeople` on the floor, and
    * weeks ADP has over it get suggested cuts. Off = day rules and the solo rule are always drafted.
@@ -214,6 +216,7 @@ export const DEFAULT_STAFFING: StaffingBasics = {
   soloMaxOrders: null,
   soloMinMin: 60,
   laborCapPct: null,
+  capHoursWeek: null,
   hardCap: false,
   trendWeights: null,
   openMin: 6 * 60 + 30,
@@ -610,6 +613,10 @@ function parseStaffing(raw: unknown): StaffingBasics {
   if (laborCapPct != null && !(laborCapPct >= 0.05 && laborCapPct <= 1)) {
     throw new Error("Labor cap must be 5–100% of forecast sales");
   }
+  const capHoursWeek = s.capHoursWeek ?? null;
+  if (capHoursWeek != null && !(capHoursWeek >= 1 && capHoursWeek <= 2000)) {
+    throw new Error("Weekly hours cap must be 1–2000");
+  }
   const trendWeights = s.trendWeights ?? null;
   if (
     trendWeights != null &&
@@ -628,6 +635,7 @@ function parseStaffing(raw: unknown): StaffingBasics {
     soloMaxOrders,
     soloMinMin,
     laborCapPct,
+    capHoursWeek,
     hardCap,
     trendWeights: trendWeights?.map(Number) ?? null,
     openMin: s.openMin,

@@ -386,7 +386,7 @@ function trainingSummary(t: TrainingRules): string {
 }
 
 function staffingSummary(s: StaffingBasics): string {
-  return `${s.autoOrdersPerPerson ? "orders/person from history" : `${s.ordersPerPerson} orders/person`} · min ${s.minPeople}${s.soloMaxOrders != null ? ` · alone only ≤${s.soloMaxOrders} orders/h for ≥${s.soloMinMin}m` : ""}${s.laborCapPct != null ? ` · ${s.hardCap ? "hard " : ""}cap ${Math.round(s.laborCapPct * 100)}% of sales` : ""}${s.trendWeights ? ` · trend ${s.trendWeights.join("/")}` : ""} · staffed ${s.prepMin}m before open to ${s.closeoutMin}m after close · ${s.minShiftMin / 60}–${s.maxShiftMin / 60}h shifts · ≤${s.maxWeekHours}h/week each${s.firstMonthWeekHours != null ? ` · ≤${s.firstMonthWeekHours}h/week in first month` : ""}${s.minWeekShifts ? ` · ≥${s.minWeekShifts} shifts/week each` : ""}${s.minWeekHours ? ` · ≥${s.minWeekHours}h/week each` : ""}${s.shiftTimes === "need" ? " · follow the need" : ""}${s.unpaidMealMin ? ` · ${s.unpaidMealMin}m unpaid meal over ${s.mealAfterMin / 60}h` : ""}${trainingSummary(s.training)}`;
+  return `${s.autoOrdersPerPerson ? "orders/person from history" : `${s.ordersPerPerson} orders/person`} · min ${s.minPeople}${s.soloMaxOrders != null ? ` · alone only ≤${s.soloMaxOrders} orders/h for ≥${s.soloMinMin}m` : ""}${s.laborCapPct != null ? ` · ${s.hardCap ? "hard " : ""}cap ${Math.round(s.laborCapPct * 100)}% of sales` : s.capHoursWeek != null ? ` · ${s.hardCap ? "hard " : ""}cap ${s.capHoursWeek}h/week` : ""}${s.trendWeights ? ` · trend ${s.trendWeights.join("/")}` : ""} · staffed ${s.prepMin}m before open to ${s.closeoutMin}m after close · ${s.minShiftMin / 60}–${s.maxShiftMin / 60}h shifts · ≤${s.maxWeekHours}h/week each${s.firstMonthWeekHours != null ? ` · ≤${s.firstMonthWeekHours}h/week in first month` : ""}${s.minWeekShifts ? ` · ≥${s.minWeekShifts} shifts/week each` : ""}${s.minWeekHours ? ` · ≥${s.minWeekHours}h/week each` : ""}${s.shiftTimes === "need" ? " · follow the need" : ""}${s.unpaidMealMin ? ` · ${s.unpaidMealMin}m unpaid meal over ${s.mealAfterMin / 60}h` : ""}${trainingSummary(s.training)}`;
 }
 
 function rulesSummary(v: RulesVersion): string {
@@ -773,6 +773,7 @@ export function ScheduleInputsPanel({
         r.id === id ? { ...r, ...patch } : r,
       ),
     });
+  const capMode = rules.staffing.laborCapPct != null ? "pct" : rules.staffing.capHoursWeek != null ? "hours" : "off";
   const setStaffing = (patch: Partial<StaffingBasics>) =>
     onChange({ ...rules, staffing: { ...rules.staffing, ...patch } });
   const setTraining = (patch: Partial<TrainingRules>) =>
@@ -1012,26 +1013,61 @@ export function ScheduleInputsPanel({
             hint={
               cap && rules.staffing.hardCap
                 ? "Hard cap: the draft never goes past it, except for the minimum on the floor (then the week shows Over cap). Within it, in order: day and solo rules, busy hours, then new-hire training — only what's needed; the rest shows as unused. Weeks ADP already has over the cap get suggested cuts."
-                : "A ceiling, not a target: order-driven shifts stop at it. The staffing minimum and day rules are always drafted, even past it. Without a labor cap, the Weekly hours goal above is the ceiling."
+                : "A ceiling, not a target: order-driven shifts stop at it. The staffing minimum and day rules are always drafted, even past it. Without a cap here, the weekly hours goal from the Home scorecard is the ceiling."
             }
           >
             <div className="flex flex-col gap-2" data-testid="labor-cap">
-              <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                <Switch
-                  checked={rules.staffing.laborCapPct != null}
-                  onCheckedChange={(on) => setStaffing(on ? { laborCapPct: 0.4, hardCap: true } : { laborCapPct: null })}
-                  aria-label="Cap labor at a share of forecast sales"
-                />
-                Cap labor at a share of forecast sales
-              </label>
-              {rules.staffing.laborCapPct != null ? (
+              <div role="radiogroup" aria-label="Weekly cap" className="flex gap-1">
+                {(
+                  [
+                    ["off", "No cap"],
+                    ["pct", "% of sales"],
+                    ["hours", "Fixed hours"],
+                  ] as const
+                ).map(([mode, text]) => (
+                  <Button
+                    key={mode}
+                    type="button"
+                    role="radio"
+                    aria-checked={capMode === mode}
+                    size="sm"
+                    variant={capMode === mode ? "default" : "outline"}
+                    onClick={() =>
+                      setStaffing(
+                        mode === "off"
+                          ? { laborCapPct: null, capHoursWeek: null }
+                          : mode === "pct"
+                            ? { laborCapPct: rules.staffing.laborCapPct ?? 0.4, capHoursWeek: null, hardCap: true }
+                            : {
+                                laborCapPct: null,
+                                capHoursWeek: rules.staffing.capHoursWeek ?? (cap ? Math.round(cap.hours) : 150),
+                                hardCap: true,
+                              },
+                      )
+                    }
+                  >
+                    {text}
+                  </Button>
+                ))}
+              </div>
+              {capMode === "pct" ? (
                 <NumberField
                   label="Labor cost at most"
                   unit="% of forecast net sales"
                   step={1}
                   min={5}
-                  value={Math.round(rules.staffing.laborCapPct * 100)}
+                  value={Math.round((rules.staffing.laborCapPct ?? 0.4) * 100)}
                   onChange={(v) => setStaffing({ laborCapPct: Math.min(100, v) / 100 })}
+                />
+              ) : null}
+              {capMode === "hours" ? (
+                <NumberField
+                  label="Paid hours at most"
+                  unit="hours per week"
+                  step={1}
+                  min={1}
+                  value={rules.staffing.capHoursWeek ?? 150}
+                  onChange={(v) => setStaffing({ capHoursWeek: Math.min(2000, v) })}
                 />
               ) : null}
               {cap ? (
@@ -1041,9 +1077,7 @@ export function ScheduleInputsPanel({
                     onCheckedChange={(on) => setStaffing({ hardCap: on })}
                     aria-label="Hard cap"
                   />
-                  {cap.kind === "goal"
-                    ? "Hard cap on the weekly hours goal — only the minimum on the floor goes past it"
-                    : "Hard cap — only the minimum on the floor goes past it"}
+                  Hard cap — only the minimum on the floor goes past it
                 </label>
               ) : null}
               <p className="text-sm font-medium tabular-nums text-foreground">{cap ? capLabel(cap) : "Not set"}</p>

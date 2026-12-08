@@ -1,3 +1,7 @@
+## 2026-12-07 — Labor: Weekly cap mode toggle (% of sales / Fixed hours), hard cap on either
+
+Scheduling rules › Weekly cap now has a *No cap / % of sales / Fixed hours* toggle; *Fixed hours* (`staffing.capHoursWeek`) lets a new store such as Houston use an absolute weekly paid-hours cap, hard when **Hard cap** is on, and switch to % of sales once it has sales history. The Labor-page header "Hours goal" control was removed (the goal stays on the Home scorecard).
+
 ## 2026-12-07 — Store Tasks: Austin cut over from ClickUp (Issue #605)
 
 Austin's closers saw only one name on ClickUp's "Daily Closing Update" form because that picker lists ClickUp workspace members; ADP names reach Store Tasks (hourly `shared_sync` from `adp_directory_status`), not ClickUp. With ClickUp tasks and messaging switched off, Austin's `cutover_date` is now 2026-12-07 (all 13 ADP Active people are assignable, nicknames linked by `adp_name`). Austin's profile gets `closing_source: store_tasks` and the `bhaga-daily-refresh` job gets `STORE_TASKS_API_URL` + `STORE_TASKS_INTERNAL_TOKEN` so inventory keeps reading closing counts. Open: Austin's Slack channel is not yet in `store-tasks-slack-channels`.

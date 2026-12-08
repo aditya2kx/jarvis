@@ -69,12 +69,14 @@ export function forecastWeek(
 /** The week's ceiling on drafted hours: the labor % cap when set and forecastable, else the hours goal. */
 export type WeekCap =
   | { kind: "labor"; hours: number; pct: number; sales: number }
+  | { kind: "hours"; hours: number }
   | { kind: "goal"; hours: number };
 
 export function weekCap(
   laborCapPct: number | null,
   forecast: { sales: number | null; costPerHour: number | null },
   goalHoursWeek?: number,
+  capHoursWeek?: number | null,
 ): WeekCap | null {
   if (laborCapPct != null && forecast.sales && forecast.costPerHour) {
     return {
@@ -84,13 +86,14 @@ export function weekCap(
       sales: forecast.sales,
     };
   }
+  if (capHoursWeek != null) return { kind: "hours", hours: capHoursWeek };
   return goalHoursWeek != null ? { kind: "goal", hours: goalHoursWeek } : null;
 }
 
 /** "200h cap · 40% of $8.2k forecast sales" or "210h goal". */
 export function capLabel(c: WeekCap): string {
   const h = `${Math.round(c.hours)}h`;
-  return c.kind === "goal"
-    ? `${h} goal`
-    : `${h} cap · ${Math.round(c.pct * 100)}% of $${(c.sales / 1000).toFixed(1)}k forecast sales`;
+  if (c.kind === "goal") return `${h} goal`;
+  if (c.kind === "hours") return `${h} cap · fixed hours`;
+  return `${h} cap · ${Math.round(c.pct * 100)}% of $${(c.sales / 1000).toFixed(1)}k forecast sales`;
 }

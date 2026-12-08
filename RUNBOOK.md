@@ -1972,12 +1972,13 @@ draft still schedules the floor and says so. *Follow recent weeks* (`staffing.tr
 40/30/20/10 newest first) scales the 8-week hourly pattern and the sales forecast by the weighted recent
 orders-per-open-day ÷ the 8-week average (closed days ignored); the factor shows in the Staffing-basics
 hint and the **Needed** tooltip. Weeks already saved to ADP are never re-drafted.
-**Hard cap (Issue #596, `staffing.hardCap`, off in versions saved before it):** with a cap set and **Hard cap**
+**Weekly cap mode:** Scheduling rules › Weekly cap has *No cap / % of sales / Fixed hours*. *Fixed hours* (`staffing.capHoursWeek`) is an absolute weekly paid-hours cap for a store with no sales history (Houston, week one); *% of sales* wins when both are set and forecastable. Switching clears the other. The old Labor-page header "Hours goal" control is gone (the goal is still edited on the Home scorecard and remains the fallback ceiling).
+**Hard cap (Issue #596, `staffing.hardCap`, off in versions saved before it):** with a cap set (either mode) and **Hard cap**
 on, the cap is a ceiling on the week's paid hours (ADP + draft). Priority: labor cost → `minPeople` coverage
 (always drafted; the card says *Over cap* when it alone needs more) → day & solo rules → busy hours, only what's
 needed → person rules (soft: targets, min shifts, **At least … hours / week** per person or for everyone via
 `staffing.minWeekHours` / `min_week_hours`, training; every miss listed under *Person rules not met*) → fairness
-(lowest hours ÷ target, target = `target_week_hours` else max week hours). Unspent cap shows as *Xh of the cap
+(lowest hours ÷ target, target = `target_week_hours` else max week hours). Suggested cuts never take anyone below their **At least … hours / week** minimum; the shortfall stays as hours left over the cap. Unspent cap shows as *Xh of the cap
 unused*. **Orders / person › From history** (`staffing.autoOrdersPerPerson`) uses the p90 of orders in hours one
 person worked fully alone over the last 8 weeks (needs ≥ 20 such hours, else the typed number). When ADP already
 holds more than the cap, **Suggested cuts** lists per-person trims (30 / 60 min off a shift's ends, never below
@@ -3341,11 +3342,14 @@ gcloud logging read 'resource.labels.service_name="store-tasks-api" AND textPayl
   open sheet (photo required / recurring / delete). Named people add a task from the day list
   (**Add** in the header, **Add task** bottom-right on a phone, or **Add a task** at the end of the
   list); the bare shop identity cannot. `PATCH /v1/tasks/<id>` updates a one-day task (manager or creator).
-- **Austin (still on ClickUp):** the same Add / Edit work on today and later. A tick or person
-  set in the app stays unless ClickUp sets one (ClickUp's wins); nothing is reset at day end.
-  Tasks added in the app never go to ClickUp. **Edit task** on a ClickUp task edits its
-  definition here (title, shift, photo rule, delete from today on); ClickUp's own copy is untouched.
-  Shift summaries, missed-task alerts and the inventory count still read ClickUp only.
+- **Austin (cut over 2026-12-07):** ClickUp tasks and messaging are off; Austin days from
+  `cutover_date` are built and ticked here, people come from the hourly ADP directory sync (a
+  ClickUp nickname stays linked through `adp_name`). Closing counts feed inventory because the
+  Austin profile has `"closing_source": "store_tasks"` and the `bhaga-daily-refresh` job carries
+  `STORE_TASKS_API_URL` + `STORE_TASKS_INTERNAL_TOKEN` (set in `deploy.yml`). Austin shift/count
+  Slack posts need its channel added to `store-tasks-slack-channels`
+  (`{"houston": "...", "palmetto": "..."}`); until then Austin alerts are silent.
+  Earlier ClickUp days stay read-only history.
 - **Rotating the internal token:** add a secret version, redeploy (the workflow re-reads it and
   updates the scheduler job header).
 

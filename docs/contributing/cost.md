@@ -10,6 +10,11 @@ checkout being pushed.  You must record build cost manually:
 python3 scripts/pr_cost_ledger.py record-build --pr N --cost-usd X.XX --model sonnet
 ```
 
+**If `capture-build`/`sync` cannot reach the Cursor usage API** (DPoP-bound tokens, Issue #609):
+record the figure with `record-build --source manual --note "APPROXIMATE: <why>"`. `validate`
+accepts an explicitly approximate manual record even when `session_started_at` is set; remove
+that exemption when capture works again.
+
 Before your final push, bind the branch to the PR number and sync:
 ```bash
 python3 scripts/pr_cost_ledger.py bind-pr --branch <branch>

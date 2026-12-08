@@ -90,6 +90,16 @@ describe("capCuts", () => {
     expect(all.cuts.map((c) => c.employee)).toContain("A");
   });
 
+  it("never cuts anyone below their weekly minimum, leaving the rest over the cap", () => {
+    // A at 6h with a 6h minimum: none of A's hours can go, even with a cap of 0.
+    const out = capCuts({ ...base, keep: (who) => (who === "A" ? 6 : 0), capHours: 0, existingHours: 22.5 });
+    expect(out.cuts.map((c) => c.employee)).not.toContain("A");
+    expect(out.leftOverHours).toBeGreaterThan(0);
+    // C at 10.5h with a 9h minimum loses at most 1.5h.
+    const c = capCuts({ ...base, keep: (who) => (who === "C" ? 9 : 0), capHours: 0, existingHours: 22.5 });
+    expect(c.people.find((p) => p.employee === "C")?.after ?? 10.5).toBeGreaterThanOrEqual(9);
+  });
+
   it("never leaves the floor below the minimum and never shortens past the shortest shift", () => {
     const out = capCuts({ ...base, capHours: 0, existingHours: 22.5 });
     const d = base.days[0]!;

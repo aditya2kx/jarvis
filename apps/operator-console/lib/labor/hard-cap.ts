@@ -83,7 +83,9 @@ const STEP = 30;
  * person rule (their own hours target or minimum, not yet over it) are trimmed only once nobody
  * else can be — person rules rank above fairness. Only once no shift can get shorter
  * (`minShiftMin`) is a whole shift deleted, where coverage holds without it, since a delete costs
- * someone a shift. Never drops anyone below the floor. Only shifts after `todayIso` are touched.
+ * someone a shift. Never drops anyone below the floor, nor anyone below their `keep` hours (an
+ * "At least … hours / week" minimum); what that leaves over the cap shows as left over. Only shifts
+ * after `todayIso` are touched.
  */
 export function capCuts(args: {
   capHours: number;
@@ -94,6 +96,8 @@ export function capCuts(args: {
   target: (employee: string) => number;
   /** Hours this person's own rules ask for (target or minimum); null = no rule of their own. */
   held?: (employee: string) => number | null;
+  /** Hours a cut may never take this person below (their weekly minimum); 0 = none. */
+  keep?: (employee: string) => number;
   minShiftMin: number;
   meal?: MealRule;
   todayIso: string;
@@ -109,6 +113,7 @@ export function capCuts(args: {
     d.mins.flatMap((t, i) => (t >= from && t < to ? [i] : []));
   const canDrop = (d: CutDay, idx: number[]) => idx.every((i) => d.cover[i]! - 1 >= d.floor[i]!);
   const quiet = (d: CutDay, idx: number[]) => idx.reduce((a, i) => a + (d.orders[i] ?? 0), 0) / Math.max(1, idx.length);
+  const keeps = (who: string, saved: number) => (hours.get(who) ?? 0) - saved >= (args.keep?.(who) ?? 0) - 0.01;
   const share = (who: string) => (hours.get(who) ?? 0) / Math.max(1, args.target(who));
   const isHeld = (who: string) => {
     const want = args.held?.(who);
@@ -130,7 +135,7 @@ export function capCuts(args: {
           if (to - from < args.minShiftMin) continue;
           const saved = was - paidHours(from, to, args.meal);
           const idx = side === "start" ? range(d, s.startMin, from) : range(d, to, s.endMin);
-          if (saved <= 0 || !canDrop(d, idx)) continue;
+          if (saved <= 0 || !canDrop(d, idx) || !keeps(s.orig.employee, saved)) continue;
           moves.push({ s, from, to, del: false, saved, idx, quiet: quiet(d, idx) });
           trimmed = true;
         }
@@ -138,7 +143,7 @@ export function capCuts(args: {
       }
       if (!trimmed && s.endMin - s.startMin - STEP < args.minShiftMin) {
         const idx = range(d, s.startMin, s.endMin);
-        if (canDrop(d, idx)) moves.push({ s, from: s.startMin, to: s.endMin, del: true, saved: was, idx, quiet: quiet(d, idx) });
+        if (canDrop(d, idx) && keeps(s.orig.employee, was)) moves.push({ s, from: s.startMin, to: s.endMin, del: true, saved: was, idx, quiet: quiet(d, idx) });
       }
     }
     if (!moves.length) break;

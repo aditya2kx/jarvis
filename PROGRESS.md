@@ -2,6 +2,22 @@
 
 Houston's nightly now reads closing counts from the Store Tasks app (`closing_source: store_tasks`; `deploy.yml` gives `bhaga-daily-refresh` the API URL and token). Houston Dec 1–7 are in `bhaga_houston.inventory_closing_daily`; a count sent after midnight stays on the day it counts (Dec 4 had been filed under Dec 5). New **Texas** choice in the store switcher on `/inventory`, with the same order table as Austin and Houston: **Run to Austin** (today's run from the walk-in, filling Austin's freezer evenly by days of cover) and **HQ order** (Houston + Austin as one stock, both stores' Avg/day, one column group per upcoming HQ delivery with its order-by date). HQ deliveries repeat every N weeks (runtime setting, default 4, lead 20 days, 14 days' safety, 2 ahead): next Jan 6, order by Dec 17. Then the pool movements. HQ estimates fit the Houston walk-in (Houston's Capacity, 360 tubs, plus Austin's freezer). Avg/day now skips miscounts — in Houston, which counts whole tubs, any count that rises without a delivery and breaks the run around it (Ube 5 → 3 → 5 → 3 → 3 → 4 → 3 drops the 5 and the 4; migration 106), in Austin one-day blips — leaves runs to Austin out of Houston's use, and keeps Houston's flat days as zero use since it counts whole tubs (migration 104) — Houston's Pog went from 2.0/day (3 days left) to 0.5. Texas has Austin's Restock options (actuals, pin estimates, move/remove date, Current Qty override; migration 105) and a **Days left before** column on every delivery date in all three stores. Pool deliveries, settings and plan edits are append-only (migrations 103, 105).
 
+## 2026-12-07 — Labor: suggested cuts never take anyone below their weekly minimum
+
+Hard-cap suggested cuts trimmed people with an **At least … hours / week** rule last but could still take them below it (a shop manager guaranteed 35h was cut to 26h). The minimum is now a floor for cuts; whatever that leaves over the cap shows as left over instead.
+
+## 2026-12-07 — Labor: Weekly cap mode toggle (% of sales / Fixed hours), hard cap on either
+
+Scheduling rules › Weekly cap now has a *No cap / % of sales / Fixed hours* toggle; *Fixed hours* (`staffing.capHoursWeek`) lets a new store such as Houston use an absolute weekly paid-hours cap, hard when **Hard cap** is on, and switch to % of sales once it has sales history. The Labor-page header "Hours goal" control was removed (the goal stays on the Home scorecard).
+
+## 2026-12-07 — Store Tasks: Austin cut over from ClickUp (Issue #605)
+
+Austin's closers saw only one name on ClickUp's "Daily Closing Update" form because that picker lists ClickUp workspace members; ADP names reach Store Tasks (hourly `shared_sync` from `adp_directory_status`), not ClickUp. With ClickUp tasks and messaging switched off, Austin's `cutover_date` is now 2026-12-07 (all 13 ADP Active people are assignable, nicknames linked by `adp_name`). Austin's profile gets `closing_source: store_tasks` and the `bhaga-daily-refresh` job gets `STORE_TASKS_API_URL` + `STORE_TASKS_INTERNAL_TOKEN` so inventory keeps reading closing counts. Open: Austin's Slack channel is not yet in `store-tasks-slack-channels`.
+
+## 2026-12-07 — ADP shift edits: accept the editor's "Save and close" (Issue #596 follow-up)
+
+The first 42 cuts applied from the console (3 weeks of trims) all failed with `no Publish / Save button after editing the times`: for published shifts ADP's edit form commits with **Save and close**, which `EDIT_COMMIT_RE` did not accept. Failed edits back out without saving, so ADP was unchanged. The button is now accepted; the cuts are re-applied from the tray after deploy.
+
 ## 2026-12-06 — Labor: labor % of forecast sales as a hard cap, with suggested cuts (Issue #596)
 
 Staffing basics › **Hard cap** makes the labor cap a ceiling on the week's paid hours: the minimum on the floor is always drafted (flagged *Over cap* if it alone exceeds the cap), then day & solo rules, then only the busy-hour shifts that are needed, with person rules soft (misses listed) and fairness by hours ÷ target. Orders / person can come **From history** (p90 of fully-solo hours). Weeks already in ADP over the cap get per-person **Suggested cuts** (trims before deletes; people with their own hours target trimmed last), shown on the Coverage timeline and Hours per person chart and staged into the change tray. New **At least … hours / week** rule (per person or everyone). Off in saved versions, so Houston's soft-opening cap is unaffected. First use: Austin, week of Dec 14.

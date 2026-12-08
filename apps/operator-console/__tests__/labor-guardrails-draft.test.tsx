@@ -45,7 +45,7 @@ const trend = (cost: number): TrendDay[] =>
     hours: 30,
   }));
 
-const rules = (laborCapPct: number | null, hardCap = true): ScheduleRules => ({
+const rules = (laborCapPct: number | null, hardCap = true, capHoursWeek: number | null = null): ScheduleRules => ({
   ...DEFAULT_RULES,
   dayRules: [],
   staffing: {
@@ -54,6 +54,7 @@ const rules = (laborCapPct: number | null, hardCap = true): ScheduleRules => ({
     soloMaxOrders: 2,
     soloMinMin: 60,
     laborCapPct,
+    capHoursWeek,
     hardCap,
     trendWeights: [0.4, 0.3, 0.2, 0.1],
     minShiftMin: 240,
@@ -72,6 +73,7 @@ function draftText(opts: {
   hard?: boolean;
   cost?: number;
   goal?: number;
+  hours?: number;
   pushRows?: PushRow[];
   scheduled?: ScheduledShiftInput[];
 }) {
@@ -86,7 +88,7 @@ function draftText(opts: {
       demand={DEMAND}
       trendDays={trend(opts.cost ?? 400)}
       goalHoursWeek={opts.goal}
-      rulesHistory={history(rules(opts.cap, opts.hard))}
+      rulesHistory={history(rules(opts.cap, opts.hard, opts.hours ?? null))}
       activeStaff={STAFF}
       savedPushRows={opts.pushRows}
     />,
@@ -145,6 +147,16 @@ describe("labor % cap in the shift draft", () => {
     const text = draftText({ cap: null, goal: 300 });
     expect(text).toContain("of 300h goal");
     expect(text).not.toContain("forecast sales");
+  });
+
+  it("hard-caps a fixed weekly hours cap when there is no labor % cap (a new store)", () => {
+    // Minimum 98h; the solo rule wants 196h; the 150h cap sits between, so a hard cap stops at it.
+    const text = draftText({ cap: null, hard: true, hours: 150, goal: 300 });
+    expect(text).toContain("150h cap · fixed hours");
+    const total = totalHours(text);
+    expect(total).toBeGreaterThan(98);
+    expect(total).toBeLessThanOrEqual(150);
+    expect(text).toMatch(/Cap reached/);
   });
 
   it("suggests cuts on a published week ADP has over the cap, ready to add to changes", () => {

@@ -1345,7 +1345,7 @@ export function LaborCoveragePanel({
         factor,
         demand: demand && scaleDemand(demand, factor),
         week,
-        cap: weekCap(s.laborCapPct, week, goalHoursWeek),
+        cap: weekCap(s.laborCapPct, week, goalHoursWeek, s.capHoursWeek),
       };
     },
     [demand, trendDays, todayIso, goalHoursWeek],
@@ -1656,7 +1656,7 @@ export function LaborCoveragePanel({
       }
       return counts;
     };
-    const hard = cap?.kind === "labor" && r.staffing.hardCap;
+    const hard = cap != null && r.staffing.hardCap;
     const ordersAt = (iso: string, min: number) => {
       const dow = isoWeekdayMon0(iso);
       const hour = Math.floor(min / 60);
@@ -2025,6 +2025,7 @@ export function LaborCoveragePanel({
                   const a = roster.find((x) => x.employee === who);
                   return a?.targetWeekHours ?? (a?.minWeekHours || null);
                 },
+                keep: (who) => roster.find((x) => x.employee === who)?.minWeekHours ?? 0,
                 minShiftMin: r.staffing.minShiftMin,
                 meal,
                 todayIso,

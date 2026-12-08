@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useConsoleAction } from "@/lib/actions/useConsoleAction";
 import { useOrderRecoRefreshFollowup } from "@/lib/inventory/useOrderRecoRefreshFollowup";
+import type { ActionAck } from "@/lib/actions/types";
 import {
   applyCurrentQtyOverridesAction,
   clearCurrentQtyOverridesAction,
@@ -32,10 +33,15 @@ export function CurrentQtyDrawer({
   open,
   onOpenChange,
   rows,
+  save,
+  reset,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   rows: CurrentQtyRow[];
+  /** Replaces the store save (the Texas pool keeps its own override table). */
+  save?: (payload: { item: string; quantityUnits: number }[]) => Promise<ActionAck>;
+  reset?: (items: string[]) => Promise<ActionAck>;
 }) {
   const bases = useMemo(
     () =>
@@ -88,7 +94,7 @@ export function CurrentQtyDrawer({
     }
     if (!payload.length) return;
 
-    const ack = await run(() => applyCurrentQtyOverridesAction(payload), {
+    const ack = await run(() => (save ?? applyCurrentQtyOverridesAction)(payload), {
       saving: "Saving + recalculating…",
       done: "Current Qty saved — order reco recalculated.",
       queued: "Current Qty saved — recommendation refreshing…",
@@ -104,7 +110,7 @@ export function CurrentQtyDrawer({
   async function handleResetAll() {
     const items = bases.map((r) => r.item);
     if (!items.length) return;
-    const ack = await run(() => clearCurrentQtyOverridesAction(items), {
+    const ack = await run(() => (reset ?? clearCurrentQtyOverridesAction)(items), {
       saving: "Resetting + recalculating…",
       done: "Current Qty reset — order reco recalculated.",
       queued: "Current Qty reset — recommendation refreshing…",

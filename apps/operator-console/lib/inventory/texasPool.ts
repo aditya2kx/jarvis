@@ -114,7 +114,21 @@ export interface HqSlot {
   orderBy: string;
   /** A delivery recorded for this date: its tubs are the order. */
   recorded: boolean;
+  /** Registered by hand (Restock → Register date) rather than from the cadence. */
+  registered: boolean;
 }
+
+/** Operator edits on top of the cadence: registered / removed dates, pinned tubs, Current Qty override. */
+export interface PoolPlan {
+  registered: string[];
+  removed: string[];
+  /** date → item → pinned Order tubs. */
+  pins: Record<string, Record<string, number>>;
+  /** item → pool Current Qty override. */
+  qty: Record<string, number>;
+}
+
+export const NO_PLAN: PoolPlan = { registered: [], removed: [], pins: {}, qty: {} };
 
 export interface TexasPool {
   items: PoolItemRow[];
@@ -139,27 +153,38 @@ const round1 = (n: number) => Math.round(n * 10) / 10;
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 /**
- * Upcoming HQ delivery dates: recorded deliveries from today on, then every
- * `everyWeeks` from the last recorded one — never sooner than an order placed
- * today can land.
+ * Upcoming HQ delivery dates: recorded and registered ones from today on, then every
+ * `everyWeeks` from the last known one — never sooner than an order placed today can
+ * land, and never a removed date.
  */
-export function hqSchedule(deliveryDates: string[], settings: PoolSettings, today: string): HqSlot[] {
+export function hqSchedule(
+  deliveryDates: string[],
+  settings: PoolSettings,
+  today: string,
+  plan: PoolPlan = NO_PLAN,
+): HqSlot[] {
   const step = Math.max(1, Math.round(settings.everyWeeks * 7));
-  const recorded = [...new Set(deliveryDates)].filter((d) => d >= today).sort();
-  const last = [...new Set(deliveryDates)].sort().pop() ?? today;
+  const removed = new Set(plan.removed);
+  const recorded = new Set(deliveryDates.filter((d) => d >= today));
+  const registered = new Set(plan.registered.filter((d) => d >= today && !recorded.has(d) && !removed.has(d)));
+  const fixed = [...new Set([...recorded, ...registered])].sort();
+  const last = [...deliveryDates, ...plan.registered].sort().pop() ?? today;
   const earliest = addDays(today, settings.leadDays);
-  const dates = [...recorded];
+  const dates = [...fixed];
   let next = addDays(last, step);
   while (next < earliest) next = addDays(next, step);
   while (dates.length < settings.ordersAhead) {
-    dates.push(next);
+    if (!removed.has(next) && !dates.includes(next)) dates.push(next);
     next = addDays(next, step);
   }
-  return dates.slice(0, Math.max(settings.ordersAhead, recorded.length)).map((date) => ({
-    date,
-    orderBy: addDays(date, -settings.leadDays),
-    recorded: recorded.includes(date),
-  }));
+  return dates
+    .sort()
+    .map((date) => ({
+      date,
+      orderBy: addDays(date, -settings.leadDays),
+      recorded: recorded.has(date),
+      registered: registered.has(date),
+    }));
 }
 
 export function texasPool(input: {
@@ -169,8 +194,9 @@ export function texasPool(input: {
   deliveries: PoolDelivery[];
   settings: PoolSettings;
   today: string;
+  plan?: PoolPlan;
 }): TexasPool {
-  const { houston, austin, runs, deliveries, settings, today } = input;
+  const { houston, austin, runs, deliveries, settings, today, plan = NO_PLAN } = input;
   const items = ACTIVE_BASES.filter((b) => deliveries.some((d) => d.item === b));
   const poolStart = deliveries.reduce<string | null>((m, d) => (m && m < d.date ? m : d.date), null);
   const stock = (rows: StoreStock[], item: string) => rows.find((r) => r.item === item);
@@ -180,7 +206,7 @@ export function texasPool(input: {
     const a = stock(austin, item);
     const houstonOnHand = h?.qty ?? 0;
     const austinOnHand = a?.qty ?? 0;
-    const onHand = houstonOnHand + austinOnHand;
+    const onHand = plan.qty[item] ?? houstonOnHand + austinOnHand;
     const hu = h?.avgPerDay ?? null;
     const au = a?.avgPerDay ?? null;
     const use = hu == null && au == null ? null : (hu ?? 0) + (au ?? 0);
@@ -224,6 +250,7 @@ export function texasPool(input: {
     deliveries.map((d) => d.date),
     settings,
     today,
+    plan,
   );
   const step = Math.max(1, Math.round(settings.everyWeeks * 7));
   const slotRows: OrderRecoSlotLongRow[] = [];
@@ -239,11 +266,14 @@ export function texasPool(input: {
       const use = r.use ?? 0;
       const start = i === 0 ? r.onHand : prevAfter.get(r.item) ?? 0;
       const onHand = round2(Math.max(0, start - daysBetween(since, slot.date) * use));
+      const pin = plan.pins[slot.date]?.[r.item];
       const orderTubs = slot.recorded
         ? recordedTubs(r.item)
-        : use > 0
-          ? Math.max(0, Math.ceil(coverDays * use - onHand))
-          : 0;
+        : pin != null
+          ? pin
+          : use > 0
+            ? Math.max(0, Math.ceil(coverDays * use - onHand))
+            : 0;
       const after = round2(onHand + orderTubs);
       prevAfter.set(r.item, after);
       if (i === 0 && use > 0) {
@@ -262,7 +292,11 @@ export function texasPool(input: {
         "Order Weight lbs": orderTubs * tubWeightLbs(r.item),
         "After Restock": after,
         "Days Left After Restock": use > 0 ? round1(after / use) : null,
-        Source: slot.recorded ? ("Actuals" as const) : ("Estimated" as const),
+        Source: slot.recorded
+          ? ("Actuals" as const)
+          : pin != null
+            ? ("Manual" as const)
+            : ("Estimated" as const),
         _ord: 0,
       };
     });

@@ -51,7 +51,6 @@ import {
 import type { OrderRecoStatus } from "@/lib/inventory/orderRecoStatus";
 import { FilterSelect } from "@/components/filters/FilterSelect";
 import { TexasPoolSection } from "@/components/inventory/TexasPoolSection";
-import { PoolDeliveryDrawer } from "@/components/inventory/PoolDeliveryDrawer";
 import { PoolSettingsSheet } from "@/components/inventory/PoolSettingsSheet";
 import { loadTexasPool } from "@/lib/inventory/texasPoolData";
 import { DateRangePicker } from "@/components/filters/DateRangePicker";
@@ -328,10 +327,6 @@ async function TexasInventory({ canPool }: { canPool: boolean }) {
       console.error(`texas_pool_unavailable: ${error}`);
     }
   }
-  const prices = new Map<string, number>();
-  for (const d of [...(view?.deliveries ?? [])].sort((a, b) => a.delivery_date.localeCompare(b.delivery_date))) {
-    if (d.unit_price_cents != null) prices.set(d.item, Number(d.unit_price_cents));
-  }
   return (
     <div className="flex min-w-0 max-w-full flex-col gap-4">
       <PageHeader
@@ -342,14 +337,6 @@ async function TexasInventory({ canPool }: { canPool: boolean }) {
             {view && FEATURES.writeRestock ? (
               <>
                 <PoolSettingsSheet settings={view.settings} />
-                <PoolDeliveryDrawer
-                  bases={ACTIVE_BASES}
-                  proposed={Object.fromEntries(
-                    view.pool.items.map((i) => [i.item, { austin: i.nextAustin, houston: i.nextHouston }]),
-                  )}
-                  prices={Object.fromEntries(prices)}
-                  recorded={view.deliveries}
-                />
               </>
             ) : null}
             <ManageAccess page="inventory" />
@@ -361,7 +348,7 @@ async function TexasInventory({ canPool }: { canPool: boolean }) {
           You don&apos;t have access to the Texas tub pool — pick Austin or Houston.
         </p>
       ) : view ? (
-        <TexasPoolSection {...view} />
+        <TexasPoolSection {...view} writable={FEATURES.writeRestock} />
       ) : (
         <p className="text-sm text-muted-foreground">Data unavailable: {error}</p>
       )}

@@ -276,6 +276,8 @@ BigQuery is the **source of truth**. Operator Console reads BQ views. BHAGA Graf
 
 > **Texas tub pool (migration 103, Issue #599):** `inventory_pool_deliveries` (HQ deliveries to the Houston walk-in, tubs invoiced per store, price in cents) and `inventory_pool_settings` (HQ cadence in weeks, lead, safety days, deliveries ahead) are append-only, operator-entered from `/inventory`, and read by the console only from the default dataset for both stores. No cadence, so no freshness target; registered as a no-new-target note in `status.py` (`RUNBOOK.md` § BQ as single source of truth, Texas tub pool).
 
+> **Texas pool plan (migration 105, Issue #599):** `inventory_pool_schedule`, `inventory_pool_pins`, `inventory_pool_qty_overrides` (append-only, default dataset) back the Texas Restock drawer: registered/removed delivery dates, pinned tubs, Current Qty override.
+
 > **Avg/day miscounts and transfers (migration 104, Issue #599):** `vw_inventory_order_assistant` and `vw_inventory_usage_day_audit` skip one-day miscounts (tag `miscount` / `after miscount`), net tubs sent to the supplied store (`store_config supplies_store`) out of the day's drop, and keep zero-use days for stores with `usage_count_whole_tubs = true`.
 
 > **Operator Console Accounting category history (migration 102, Issue #593):** `plaid_category_edit_log` is the append-only before/after of every category rule, taxonomy node and transaction override edit (console or `skills/plaid_api/category_changes.py`). Written only when someone edits a category, so it has no freshness cadence; registered as a no-new-target note in `status.py` (`RUNBOOK.md` § Plaid, category history).

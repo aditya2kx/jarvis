@@ -20,6 +20,9 @@ import {
   ensureRestockHorizon,
   recordPoolDelivery,
   setPoolSetting,
+  setPoolDateStatus,
+  setPoolPins,
+  setPoolQty,
   type PoolDeliveryLine,
   type RestockAction,
   type UsageDayOverrideMode,
@@ -36,6 +39,7 @@ import { okAck, failAck, type ActionAck } from "@/lib/actions/types";
 import { FEATURES } from "@/lib/config/features";
 import { CADENCE_WEEKDAYS, MAX_HORIZON } from "@/lib/inventory/restockHorizon";
 import { actionDenied } from "@/lib/access/server";
+import { poolDeliveries } from "@/lib/bq/queries";
 
 const QUEUED = ["order-reco"];
 
@@ -448,6 +452,147 @@ export async function setPoolSettingsAction(changes: Partial<PoolSettings>): Pro
     for (const [key, value] of writes) await setPoolSetting(TEXAS_POOL, key, value, by);
     revalidatePath("/inventory");
     return okAck({ message: "Saved." });
+  } catch (e) {
+    return failAck(e);
+  }
+}
+
+const POOL_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function poolDate(d: string, label = "Pick a delivery date."): string {
+  if (!POOL_DATE.test(d)) throw new Error(label);
+  return d;
+}
+
+function poolItem(item: string): string {
+  if (!(ACTIVE_BASES as readonly string[]).includes(item)) throw new Error(`Unknown flavor: ${item}`);
+  return item;
+}
+
+/** Zero rows hide a recorded date's lines: poolDeliveries keeps only tubs > 0. */
+function zeroed(rows: { item: string }[]): PoolDeliveryLine[] {
+  return rows.map((r) => ({ item: r.item, austinTubs: 0, houstonTubs: 0, unitPriceCents: 0 }));
+}
+
+/** Restock → Register date only: an HQ delivery expected on this date, tubs estimated. */
+export async function registerPoolDateAction(date: string): Promise<ActionAck> {
+  const denied = await actionDenied("registerPoolDateAction");
+  if (denied) return denied;
+  try {
+    await setPoolDateStatus(TEXAS_POOL, [poolDate(date)], "planned", await operatorEmail());
+    revalidatePath("/inventory");
+    return okAck({ message: "Date registered." });
+  } catch (e) {
+    return failAck(e);
+  }
+}
+
+/** Restock → Move date: planned dates move as they are; recorded deliveries move with their lines. */
+export async function movePoolDateAction(from: string, to: string): Promise<ActionAck> {
+  const denied = await actionDenied("movePoolDateAction");
+  if (denied) return denied;
+  try {
+    poolDate(from, "Pick the current date.");
+    poolDate(to, "Pick the new delivery date.");
+    if (from === to) throw new Error("The new date is the same.");
+    const by = await operatorEmail();
+    const lines = (await poolDeliveries(TEXAS_POOL)).filter((d) => d.delivery_date === from);
+    if (lines.length) {
+      await recordPoolDelivery(
+        TEXAS_POOL,
+        to,
+        lines.map((l) => ({
+          item: l.item,
+          austinTubs: Number(l.austin_tubs),
+          houstonTubs: Number(l.houston_tubs),
+          unitPriceCents: Number(l.unit_price_cents ?? 0),
+        })),
+        lines[0].note ?? "",
+        by,
+      );
+      await recordPoolDelivery(TEXAS_POOL, from, zeroed(lines), "", by);
+    }
+    await setPoolDateStatus(TEXAS_POOL, [from], "removed", by);
+    if (!lines.length) await setPoolDateStatus(TEXAS_POOL, [to], "planned", by);
+    revalidatePath("/inventory");
+    return okAck({ message: "Moved." });
+  } catch (e) {
+    return failAck(e);
+  }
+}
+
+/** Restock → Remove date: drops the date and any recorded lines for it. */
+export async function removePoolDateAction(date: string): Promise<ActionAck> {
+  const denied = await actionDenied("removePoolDateAction");
+  if (denied) return denied;
+  try {
+    poolDate(date);
+    const by = await operatorEmail();
+    const lines = (await poolDeliveries(TEXAS_POOL)).filter((d) => d.delivery_date === date);
+    if (lines.length) await recordPoolDelivery(TEXAS_POOL, date, zeroed(lines), "", by);
+    await setPoolDateStatus(TEXAS_POOL, [date], "removed", by);
+    revalidatePath("/inventory");
+    return okAck({ message: "Removed." });
+  } catch (e) {
+    return failAck(e);
+  }
+}
+
+/** Restock → Reset to estimated: clears recorded lines and pins; the date stays on the schedule. */
+export async function resetPoolDateAction(date: string): Promise<ActionAck> {
+  const denied = await actionDenied("resetPoolDateAction");
+  if (denied) return denied;
+  try {
+    poolDate(date);
+    const by = await operatorEmail();
+    const lines = (await poolDeliveries(TEXAS_POOL)).filter((d) => d.delivery_date === date);
+    if (lines.length) await recordPoolDelivery(TEXAS_POOL, date, zeroed(lines), "", by);
+    await setPoolPins(TEXAS_POOL, date, ACTIVE_BASES.map((item) => ({ item, tubs: null })), by);
+    await setPoolDateStatus(TEXAS_POOL, [date], "planned", by);
+    revalidatePath("/inventory");
+    return okAck({ message: "Reset to estimated." });
+  } catch (e) {
+    return failAck(e);
+  }
+}
+
+/** Order tubs on an estimated HQ delivery: Manual rows are pinned, Estimated rows are cleared. */
+export async function setPoolPinsAction(
+  date: string,
+  rows: { item: string; tubs: number | null }[],
+): Promise<ActionAck> {
+  const denied = await actionDenied("setPoolPinsAction");
+  if (denied) return denied;
+  try {
+    poolDate(date);
+    for (const r of rows) {
+      poolItem(r.item);
+      if (r.tubs != null && !(Number.isInteger(r.tubs) && r.tubs >= 0)) {
+        throw new Error(`${r.item}: enter a whole number of tubs.`);
+      }
+    }
+    await setPoolPins(TEXAS_POOL, date, rows, await operatorEmail());
+    revalidatePath("/inventory");
+    return okAck({ message: "Pins saved." });
+  } catch (e) {
+    return failAck(e);
+  }
+}
+
+/** Current Qty for the pool (Houston + Austin), until the next closing; null resets a base. */
+export async function setPoolQtyAction(rows: { item: string; qty: number | null }[]): Promise<ActionAck> {
+  const denied = await actionDenied("setPoolQtyAction");
+  if (denied) return denied;
+  try {
+    for (const r of rows) {
+      poolItem(r.item);
+      if (r.qty != null && !(Number.isFinite(r.qty) && r.qty >= 0)) {
+        throw new Error(`${r.item}: enter 0 or more.`);
+      }
+    }
+    await setPoolQty(TEXAS_POOL, rows, await operatorEmail());
+    revalidatePath("/inventory");
+    return okAck({ message: "Current Qty saved." });
   } catch (e) {
     return failAck(e);
   }

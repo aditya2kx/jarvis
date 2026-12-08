@@ -31,6 +31,12 @@ export const MUTATING_ACTIONS = [
   { name: "retryOrderRecoAction", page: "inventory", heavy: "order-reco", access: ["inventory:order-reco"] },
   { name: "recordPoolDeliveryAction", page: "inventory", heavy: null, access: ["inventory:texas-pool"] },
   { name: "setPoolSettingsAction", page: "inventory", heavy: null, access: ["inventory:texas-pool"] },
+  { name: "registerPoolDateAction", page: "inventory", heavy: null, access: ["inventory:texas-pool"] },
+  { name: "movePoolDateAction", page: "inventory", heavy: null, access: ["inventory:texas-pool"] },
+  { name: "removePoolDateAction", page: "inventory", heavy: null, access: ["inventory:texas-pool"] },
+  { name: "resetPoolDateAction", page: "inventory", heavy: null, access: ["inventory:texas-pool"] },
+  { name: "setPoolPinsAction", page: "inventory", heavy: null, access: ["inventory:texas-pool"] },
+  { name: "setPoolQtyAction", page: "inventory", heavy: null, access: ["inventory:texas-pool"] },
   // Payroll
   { name: "addTrainingShiftAction", page: "payroll", heavy: null, access: ["payroll:tip-exemptions"] },
   { name: "addRecognitionBonusAction", page: "payroll", heavy: null, access: ["payroll:recognition"] },

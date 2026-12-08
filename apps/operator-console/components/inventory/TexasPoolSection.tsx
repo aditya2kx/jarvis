@@ -1,16 +1,26 @@
 "use client";
 
+import { useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { CurrentQtyDrawer } from "@/components/inventory/CurrentQtyDrawer";
+import { PoolRestockDrawer, type PoolRestockAction, type PoolSlotInfo } from "@/components/inventory/PoolRestockDrawer";
+import { setPoolQtyAction } from "@/app/inventory/actions";
 import { DataTable } from "@/components/tables/DataTable";
 import { InfoNote } from "@/components/shell/InfoNote";
 import { OrderRecoTable } from "@/components/inventory/OrderRecoTable";
+import { useConsoleAction } from "@/lib/actions/useConsoleAction";
 import { formatCents, formatDate } from "@/lib/format";
 import type { PoolDeliveryRow, RestockActualsRow } from "@/lib/bq/queries";
 import { pivotOrderRecoSlots } from "@/lib/inventory/orderRecoPivot";
 import type { AustinRun, PoolSettings, TexasPool } from "@/lib/inventory/texasPool";
 
 type Row = Record<string, string | number | null>;
+
+const savePoolQty = (payload: { item: string; quantityUnits: number }[]) =>
+  setPoolQtyAction(payload.map((r) => ({ item: r.item, qty: r.quantityUnits })));
+const resetPoolQty = (items: string[]) => setPoolQtyAction(items.map((item) => ({ item, qty: null })));
 
 const qty = { kind: "number" as const, digits: 1 };
 const whole = { kind: "number" as const, digits: 0 };
@@ -53,13 +63,51 @@ export function TexasPoolSection({
   deliveries,
   runs,
   run,
+  manualQtyItems,
+  writable,
 }: {
+  manualQtyItems: string[];
+  writable: boolean;
   pool: TexasPool;
   settings: PoolSettings;
   deliveries: PoolDeliveryRow[];
   runs: RestockActualsRow[];
   run: AustinRun;
 }) {
+  const [restock, setRestock] = useState<{ action: PoolRestockAction; date: string } | null>(null);
+  const [qtyOpen, setQtyOpen] = useState(false);
+  // Gate: client files that call *Action must import useConsoleAction.
+  useConsoleAction();
+  const slotInfo = useMemo<PoolSlotInfo[]>(
+    () =>
+      pool.slots.map((sl) => {
+        const rows = pool.slotRows.filter((r) => r.delivery_date === sl.date && r.Item !== "TOTAL");
+        return {
+          date: sl.date,
+          recorded: sl.recorded,
+          tubs: Object.fromEntries(
+            rows.map((r) => [r.Item, { tubs: Number(r["Order Tubs"] ?? 0), source: r.Source ?? "Estimated" }]),
+          ),
+          split: Object.fromEntries(
+            rows.map((r) => {
+              const it = pool.items.find((i) => i.item === r.Item);
+              const tubs = Number(r["Order Tubs"] ?? 0);
+              const austin = it?.use && it.use > 0 ? Math.round((tubs * (it.austinUse ?? 0)) / it.use) : 0;
+              return [r.Item, { austin, houston: tubs - austin }];
+            }),
+          ),
+        };
+      }),
+    [pool],
+  );
+  const prices = useMemo(() => {
+    const out: Record<string, number> = {};
+    for (const d of [...deliveries].sort((a, b) => a.delivery_date.localeCompare(b.delivery_date))) {
+      if (d.unit_price_cents != null) out[d.item] = Number(d.unit_price_cents);
+    }
+    return out;
+  }, [deliveries]);
+
   if (pool.items.length === 0) {
     return (
       <p className="text-sm text-muted-foreground">
@@ -121,6 +169,13 @@ export function TexasPoolSection({
 
   return (
     <div data-testid="texas-pool" className="flex flex-col gap-6">
+      {writable ? (
+        <div className="flex justify-end">
+          <Button size="sm" className="min-h-11 sm:min-h-8" onClick={() => setRestock({ action: "add-actuals", date: next?.date ?? "" })}>
+            Restock…
+          </Button>
+        </div>
+      ) : null}
       <section data-testid="austin-run" className="flex flex-col gap-2">
         <h2 className="text-sm font-semibold text-foreground">Run to Austin</h2>
         <p className="text-xs text-muted-foreground">
@@ -162,8 +217,35 @@ export function TexasPoolSection({
           slotNotes={Object.fromEntries(
             pool.slots.filter((s) => !s.recorded).map((s) => [s.date, `order by ${formatDate(s.orderBy)}`]),
           )}
-          writable={false}
+          manualQtyItems={manualQtyItems}
+          writable={writable}
+          onEditDate={(d) =>
+            setRestock({ action: pool.slots.find((s) => s.date === d)?.recorded ? "add-actuals" : "edit-estimates", date: d })
+          }
+          onEditQty={() => setQtyOpen(true)}
         />
+        {writable ? (
+          <>
+            <PoolRestockDrawer
+              open={restock != null}
+              onOpenChange={(o) => {
+                if (!o) setRestock(null);
+              }}
+              initial={restock ?? { action: "add-actuals", date: "" }}
+              bases={bases}
+              slots={slotInfo}
+              recorded={deliveries}
+              prices={prices}
+            />
+            <CurrentQtyDrawer
+              open={qtyOpen}
+              onOpenChange={setQtyOpen}
+              rows={pool.items.map((i) => ({ item: i.item, currentQty: i.onHand }))}
+              save={savePoolQty}
+              reset={resetPoolQty}
+            />
+          </>
+        ) : null}
         <InfoNote summary="How the pool numbers work">
           Current Qty and Avg/day add up the two stores&apos; order tables, so a bad day fixed in
           either store&apos;s Base usage by day fixes it here too. Houston&apos;s Avg/day leaves out

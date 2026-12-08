@@ -490,6 +490,49 @@ export async function recordPoolDelivery(
   );
 }
 
+export async function setPoolDateStatus(
+  pool: string,
+  dates: string[],
+  status: "planned" | "removed",
+  by: string,
+): Promise<void> {
+  await mutate(
+    `INSERT INTO ${fq("inventory_pool_schedule")} (pool, delivery_date, status, recorded_by, recorded_at)
+     SELECT @pool, d, @status, @by, CURRENT_TIMESTAMP() FROM UNNEST(@dates) AS d`,
+    { pool, dates, status, by },
+    { dates: ['DATE'] },
+  );
+}
+
+/** Pin (or, with tubs null, unpin) Order tubs per base on one estimated HQ delivery. */
+export async function setPoolPins(
+  pool: string,
+  deliveryDate: string,
+  pins: { item: string; tubs: number | null }[],
+  by: string,
+): Promise<void> {
+  await mutate(
+    `INSERT INTO ${fq("inventory_pool_pins")} (pool, delivery_date, item, tubs, recorded_by, recorded_at)
+     SELECT @pool, @date, p.item, p.tubs, @by, CURRENT_TIMESTAMP() FROM UNNEST(@pins) AS p`,
+    { pool, date: dateParam(deliveryDate), pins, by },
+    { pins: [{ item: "STRING", tubs: "FLOAT64" }] },
+  );
+}
+
+/** Override the pool's Current Qty per base (qty null resets it). */
+export async function setPoolQty(
+  pool: string,
+  rows: { item: string; qty: number | null }[],
+  by: string,
+): Promise<void> {
+  await mutate(
+    `INSERT INTO ${fq("inventory_pool_qty_overrides")} (pool, item, qty, recorded_by, recorded_at)
+     SELECT @pool, r.item, r.qty, @by, CURRENT_TIMESTAMP() FROM UNNEST(@rows) AS r`,
+    { pool, rows, by },
+    { rows: [{ item: "STRING", qty: "FLOAT64" }] },
+  );
+}
+
 export async function setPoolSetting(pool: string, key: string, value: string, by: string): Promise<void> {
   await mutate(
     `INSERT INTO ${fq("inventory_pool_settings")} (pool, key, value, recorded_by, recorded_at)

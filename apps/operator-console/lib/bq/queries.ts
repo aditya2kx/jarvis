@@ -2673,6 +2673,7 @@ export interface InventoryStockRow {
   "Current Qty": number;
   "Avg per day": number;
   "Days left": number | null;
+  reported_date?: string | null;
   _ord: number;
 }
 
@@ -2696,6 +2697,7 @@ export function inventoryStockLevels(store: StoreId): Promise<InventoryStockRow[
        current_qty AS \`Current Qty\`,
        avg_daily_usage AS \`Avg per day\`,
        days_left AS \`Days left\`,
+       CAST(reported_date AS STRING) AS reported_date,
        0 AS _ord
      FROM ${fq("vw_inventory_order_assistant")}
      WHERE store = @store AND category = 'base'
@@ -2857,6 +2859,39 @@ export function poolSettingRows(pool: string): Promise<{ key: string; value: str
      QUALIFY ROW_NUMBER() OVER (PARTITION BY key ORDER BY recorded_at DESC) = 1`,
     { pool },
   );
+}
+
+export interface PoolPlanRows {
+  schedule: { delivery_date: string; status: string }[];
+  pins: { delivery_date: string; item: string; tubs: number }[];
+  qty: { item: string; qty: number; recorded_date: string }[];
+}
+
+/** Registered / removed HQ dates, manual pins and the Current Qty override, latest row per key. */
+export async function poolPlan(pool: string): Promise<PoolPlanRows> {
+  const [schedule, pins, qty] = await Promise.all([
+    q<{ delivery_date: string; status: string }>(
+      `SELECT CAST(delivery_date AS STRING) AS delivery_date, status
+       FROM ${fq("inventory_pool_schedule")} WHERE pool = @pool
+       QUALIFY ROW_NUMBER() OVER (PARTITION BY delivery_date ORDER BY recorded_at DESC) = 1`,
+      { pool },
+    ),
+    q<{ delivery_date: string; item: string; tubs: number }>(
+      `SELECT CAST(delivery_date AS STRING) AS delivery_date, item, tubs
+       FROM ${fq("inventory_pool_pins")} WHERE pool = @pool
+       QUALIFY ROW_NUMBER() OVER (PARTITION BY delivery_date, item ORDER BY recorded_at DESC) = 1
+         AND tubs IS NOT NULL`,
+      { pool },
+    ),
+    q<{ item: string; qty: number; recorded_date: string }>(
+      `SELECT item, qty, CAST(DATE(recorded_at, 'America/Chicago') AS STRING) AS recorded_date
+       FROM ${fq("inventory_pool_qty_overrides")} WHERE pool = @pool
+       QUALIFY ROW_NUMBER() OVER (PARTITION BY item ORDER BY recorded_at DESC) = 1
+         AND qty IS NOT NULL`,
+      { pool },
+    ),
+  ]);
+  return { schedule, pins, qty };
 }
 
 /** Houston → Austin runs: Austin's restock actuals, delivered on or before today. */

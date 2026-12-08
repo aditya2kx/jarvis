@@ -2693,6 +2693,12 @@ fallback while the BQ table is being seeded. After seeding, Sheet config becomes
 > by both stores (always the default dataset): a correction is a new row and the latest per key wins.
 > Read the history with `SELECT * FROM bhaga.inventory_pool_deliveries ORDER BY recorded_at DESC`.
 >
+> **Texas Restock (migration 105)** — the HQ order table has the same options as Austin's: toolbar **Restock…**
+> (add/update actuals, edit estimates = pin tubs per base, move, remove, reset a date) and an editable **Current Qty**
+> override (expires once either store files a newer closing). Every delivery group also shows **Days left before**
+> (on hand ÷ Avg/day) next to **Left after**. Plan tables `inventory_pool_schedule|pins|qty_overrides` are append-only
+> and live in the default dataset. Not ported: Austin's capacity cap and CSV/photo import (the pool has no capacity).
+>
 > **Avg/day and miscounts (migration 104)** — in every store, a count that jumps or dips by a tub and is
 > back the next closing (3 → 5 → 3) is tagged **miscount** in Base usage by day and skipped. Houston's
 > `store_config` has `usage_count_whole_tubs = true` (a flat day is real zero use, and use is measured

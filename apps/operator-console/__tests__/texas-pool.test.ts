@@ -3,6 +3,7 @@ import {
   austinRunToday,
   DEFAULT_POOL_SETTINGS,
   hqSchedule,
+  NO_PLAN,
   type PoolItemRow,
   poolSettings,
   texasPool,
@@ -87,9 +88,34 @@ describe("hqSchedule", () => {
   it("keeps a recorded upcoming delivery and plans on from it", () => {
     const slots = hqSchedule(["2026-11-11", "2026-12-20"], DEFAULT_POOL_SETTINGS, "2026-12-07");
     expect(slots).toEqual([
-      { date: "2026-12-20", orderBy: "2026-11-30", recorded: true },
-      { date: "2027-01-17", orderBy: "2026-12-28", recorded: false },
+      { date: "2026-12-20", orderBy: "2026-11-30", recorded: true, registered: false },
+      { date: "2027-01-17", orderBy: "2026-12-28", recorded: false, registered: false },
     ]);
+  });
+});
+
+describe("operator plan", () => {
+  it("registers, removes and keeps dates off the cadence", () => {
+    const plan = { ...NO_PLAN, registered: ["2027-01-10"], removed: ["2027-01-06"] };
+    const slots = hqSchedule(["2026-11-11"], DEFAULT_POOL_SETTINGS, "2026-12-07", plan);
+    expect(slots.map((x) => [x.date, x.registered])).toEqual([
+      ["2027-01-10", true],
+      ["2027-02-07", false],
+    ]);
+  });
+
+  it("pins Order tubs as Manual and chains the next delivery from it", () => {
+    const plan = { ...NO_PLAN, pins: { "2027-01-06": { Açaí: 300 } } };
+    const acai = texasPool({ ...base, plan }).slotRows.filter((r) => r.Item === "Açaí");
+    expect(acai[0]).toMatchObject({ "Order Tubs": 300, Source: "Manual", "After Restock": 300 });
+    // 300 − 28 days × 4 = 188 on hand for the next one; it needs 168 → no order.
+    expect(acai[1]).toMatchObject({ "On Hand at Restock": 188, "Order Tubs": 0, Source: "Estimated" });
+  });
+
+  it("uses the Current Qty override for the pool", () => {
+    const acai = texasPool({ ...base, plan: { ...NO_PLAN, qty: { Açaí: 40 } } }).items[0];
+    expect(acai.onHand).toBe(40);
+    expect(acai.daysLeft).toBe(10);
   });
 });
 

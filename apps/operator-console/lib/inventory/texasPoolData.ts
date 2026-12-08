@@ -2,10 +2,12 @@ import "server-only";
 import {
   inventoryStockLevels,
   poolDeliveries,
+  poolPlan,
   poolRuns,
   poolSettingRows,
   storeConfig,
   type InventoryStockRow,
+  type PoolPlanRows,
   type PoolDeliveryRow,
   type RestockActualsRow,
 } from "@/lib/bq/queries";
@@ -13,6 +15,7 @@ import {
   austinRunToday,
   poolSettings,
   texasPool,
+  type PoolPlan,
   TEXAS_POOL,
   type AustinRun,
   type PoolSettings,
@@ -26,6 +29,9 @@ export interface TexasPoolView {
   deliveries: PoolDeliveryRow[];
   runs: RestockActualsRow[];
   run: AustinRun;
+  plan: PoolPlan;
+  /** Bases whose Current Qty is an override not yet replaced by a closing. */
+  manualQtyItems: string[];
 }
 
 /** Austin freezer capacity when `order_reco_max_tubs` is unset — the Order Assistant's default. */
@@ -33,6 +39,21 @@ const DEFAULT_AUSTIN_CAPACITY = 120;
 
 function todayCentral(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
+}
+
+/** Latest closing date across both stores: an override saved on or after it is still in force. */
+function planFrom(rows: PoolPlanRows, latestClosing: string): PoolPlan {
+  const pins: PoolPlan["pins"] = {};
+  for (const p of rows.pins) (pins[p.delivery_date] ??= {})[p.item] = Number(p.tubs);
+  const status = (st: string) => rows.schedule.filter((x) => x.status === st).map((x) => x.delivery_date);
+  return {
+    registered: status("planned"),
+    removed: status("removed"),
+    pins,
+    qty: Object.fromEntries(
+      rows.qty.filter((q) => q.recorded_date >= latestClosing).map((q) => [q.item, Number(q.qty)]),
+    ),
+  };
 }
 
 function storeStock(rows: InventoryStockRow[]): StoreStock[] {
@@ -46,9 +67,10 @@ function storeStock(rows: InventoryStockRow[]): StoreStock[] {
 /** The Texas pool from both stores' datasets, whichever store the console is showing. */
 export async function loadTexasPool(): Promise<TexasPoolView> {
   const today = todayCentral();
-  const [deliveries, settingRows] = await Promise.all([
+  const [deliveries, settingRows, planRows] = await Promise.all([
     poolDeliveries(TEXAS_POOL),
     poolSettingRows(TEXAS_POOL),
+    poolPlan(TEXAS_POOL),
   ]);
   const poolStart = deliveries.map((d) => d.delivery_date).sort()[0] ?? today;
   const [houston, austin, runs, austinConfig] = await Promise.all([
@@ -58,6 +80,8 @@ export async function loadTexasPool(): Promise<TexasPoolView> {
     storeConfig("palmetto"),
   ]);
   const settings = poolSettings(settingRows);
+  const latestClosing = [...houston, ...austin].map((r) => r.reported_date ?? "").sort().pop() ?? "";
+  const plan = planFrom(planRows, latestClosing);
   const pool = texasPool({
     houston: storeStock(houston),
     austin: storeStock(austin),
@@ -71,6 +95,7 @@ export async function loadTexasPool(): Promise<TexasPoolView> {
     })),
     settings,
     today,
+    plan,
   });
   const capacity = Number(austinConfig.find((c) => c.key === "order_reco_max_tubs")?.value);
   const run = austinRunToday(
@@ -78,5 +103,5 @@ export async function loadTexasPool(): Promise<TexasPoolView> {
     Number.isFinite(capacity) && capacity > 0 ? capacity : DEFAULT_AUSTIN_CAPACITY,
     today,
   );
-  return { pool, settings, deliveries, runs, run };
+  return { pool, settings, deliveries, runs, run, plan, manualQtyItems: Object.keys(plan.qty) };
 }

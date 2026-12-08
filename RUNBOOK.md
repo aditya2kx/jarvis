@@ -1978,7 +1978,7 @@ on, the cap is a ceiling on the week's paid hours (ADP + draft). Priority: labor
 (always drafted; the card says *Over cap* when it alone needs more) → day & solo rules → busy hours, only what's
 needed → person rules (soft: targets, min shifts, **At least … hours / week** per person or for everyone via
 `staffing.minWeekHours` / `min_week_hours`, training; every miss listed under *Person rules not met*) → fairness
-(lowest hours ÷ target, target = `target_week_hours` else max week hours). Unspent cap shows as *Xh of the cap
+(lowest hours ÷ target, target = `target_week_hours` else max week hours). Suggested cuts never take anyone below their **At least … hours / week** minimum; the shortfall stays as hours left over the cap. Unspent cap shows as *Xh of the cap
 unused*. **Orders / person › From history** (`staffing.autoOrdersPerPerson`) uses the p90 of orders in hours one
 person worked fully alone over the last 8 weeks (needs ≥ 20 such hours, else the typed number). When ADP already
 holds more than the cap, **Suggested cuts** lists per-person trims (30 / 60 min off a shift's ends, never below

@@ -498,9 +498,8 @@ export async function setPoolDateStatus(
 ): Promise<void> {
   await mutate(
     `INSERT INTO ${fq("inventory_pool_schedule")} (pool, delivery_date, status, recorded_by, recorded_at)
-     SELECT @pool, d, @status, @by, CURRENT_TIMESTAMP() FROM UNNEST(@dates) AS d`,
+     SELECT @pool, DATE(d), @status, @by, CURRENT_TIMESTAMP() FROM UNNEST(@dates) AS d`,
     { pool, dates, status, by },
-    { dates: ['DATE'] },
   );
 }
 

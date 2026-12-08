@@ -13,7 +13,7 @@ The `grafana-bq-reader` SA and Grafana Cloud org stay for that dashboard.
 
 | Script | Why it is still here |
 |---|---|
-| `capture_screenshot.py` | GitHub release PNG upload (`upload_screenshot`, `_get_github_token`) used by `apps/operator-console/scripts/capture_evidence.py` |
+| `capture_screenshot.py` | GitHub release PNG upload (`upload_screenshot`, `_get_github_token`) used by `apps/operator-console/scripts/capture_evidence.py`. A release holds at most 1000 assets; when `evidence-screenshots` is full, uploads roll over to `evidence-screenshots-2`, `-3`, … (created on demand). |
 | `deploy.py --delete-bhaga-analytics` | Idempotent DELETE of uid `bhaga-analytics-v1` |
 
 BHAGA `dashboard.json`, `verify_panels.py`, `compare_panels.py`, and

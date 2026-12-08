@@ -535,6 +535,20 @@ class TestPrCostLedger(unittest.TestCase):
         self.assertFalse(ok)
         self.assertTrue(any("parallel chat" in i.lower() for i in issues))
 
+    def test_validate_accepts_approximate_manual_build_with_session_started(self):
+        """Usage API unreachable (Issue #609): an approximate manual record passes the scope rule; an exact-looking one does not."""
+        pr = 97
+        L.set_meta(pr, title="t", requirement="r", session_started_at="2026-06-01T00:00:00Z")
+        L.record_build_session(pr, ts="2026-06-01T12:00:00Z", tokens=100, cost_usd=0.1, model="m",
+                               source="manual", mark_approximate=True)
+        ok, issues = L.validate(pr, require_build=True)
+        self.assertFalse(any("conversation-scoped" in i for i in issues), issues)
+        rec = L.load_record(pr)
+        rec["build"]["approximate"] = False
+        L.save_record(rec)
+        ok, issues = L.validate(pr, require_build=True)
+        self.assertTrue(any("conversation-scoped" in i for i in issues))
+
     def test_capture_build_hard_fails_on_zero(self):
         """capture-build must raise SystemExit if the window yields $0 cost."""
         L.set_meta(200, title="t", requirement="r", branch="feat/zero")

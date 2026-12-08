@@ -2025,6 +2025,7 @@ export function LaborCoveragePanel({
                   const a = roster.find((x) => x.employee === who);
                   return a?.targetWeekHours ?? (a?.minWeekHours || null);
                 },
+                keep: (who) => roster.find((x) => x.employee === who)?.minWeekHours ?? 0,
                 minShiftMin: r.staffing.minShiftMin,
                 meal,
                 todayIso,

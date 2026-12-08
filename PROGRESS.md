@@ -1,3 +1,7 @@
+## 2026-12-07 — Labor: suggested cuts never take anyone below their weekly minimum
+
+Hard-cap suggested cuts trimmed people with an **At least … hours / week** rule last but could still take them below it (a shop manager guaranteed 35h was cut to 26h). The minimum is now a floor for cuts; whatever that leaves over the cap shows as left over instead.
+
 ## 2026-12-07 — Labor: Weekly cap mode toggle (% of sales / Fixed hours), hard cap on either
 
 Scheduling rules › Weekly cap now has a *No cap / % of sales / Fixed hours* toggle; *Fixed hours* (`staffing.capHoursWeek`) lets a new store such as Houston use an absolute weekly paid-hours cap, hard when **Hard cap** is on, and switch to % of sales once it has sales history. The Labor-page header "Hours goal" control was removed (the goal stays on the Home scorecard).

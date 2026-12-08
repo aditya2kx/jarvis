@@ -121,8 +121,10 @@ nightly inventory (BHAGA) ──GET /internal/stores/<s>/closing-counts──▶
   work alike. A task has the people doing it, store tags, an optional due date, points, photos and
   notes, an optional priority (Urgent / High / Normal / Low, ClickUp's four), and Duplicate; it
   stays open until ticked, and Start marks it In progress (`started_by`) on the way; Undo on a tick goes
-  back to In progress if it had been started. The list narrows by who is doing it and by priority (`FilterSelect`),
-  beside All / Mine / Unassigned, and sorts urgent first within each person's group. It can repeat with the store tasks' picker
+  back to In progress if it had been started.   The list narrows by who is doing it, by priority, and by last updated (`FilterSelect`, same
+  windows as the store day list: last 1 / 3 / 7 days or custom), beside All / Mine / Unassigned,
+  and sorts urgent first within each person's group. Open rows show an Updated line; Hide done off
+  still pairs with the Updated filter so recently finished work stays findable. It can repeat with the store tasks' picker
   (`Repeat.tsx`) and schedule rules (`Tasks._schedule`, `model.due_on`): ticking a repeating task
   adds a fresh open copy (`repeat_of`) due on the schedule's next day after the later of its due
   date and today, and undoing the tick takes that copy back unless someone has noted, changed or

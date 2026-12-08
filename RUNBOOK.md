@@ -3246,6 +3246,7 @@ curl -sS -X POST "$URL/telemetry" -H "X-Garage-Token: $GARAGE_ADMIN_TOKEN" \
 
 Design, access rules, ClickUp cutover and Slack setup: [`cloud/store_tasks/README.md`](cloud/store_tasks/README.md).
 Day-list select/bulk and last-updated filter (incl. manager `POST /v1/tasks/photo-rule`) are documented there.
+Leadership / project lists (`/p/<id>`) use the same Updated windows (1 / 3 / 7 days or custom) beside Anyone / priority.
 
 | What | Where |
 |---|---|

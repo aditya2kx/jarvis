@@ -1,3 +1,7 @@
+## 2026-12-08 — Store Tasks: Updated filter on Leadership (projects)
+
+#591 put Updated (last 1/3/7 days or custom) on the store day list; Leadership `/p/leadership` still had only Anyone + priority. Same filter + Updated meta line now live on project lists; `updated_at` is stamped on create, note and photo too (filter falls back to `created_at`).
+
 ## 2026-12-07 — Labor: suggested cuts never take anyone below their weekly minimum
 
 Hard-cap suggested cuts trimmed people with an **At least … hours / week** rule last but could still take them below it (a shop manager guaranteed 35h was cut to 26h). The minimum is now a floor for cuts; whatever that leaves over the cap shows as left over instead.

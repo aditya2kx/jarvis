@@ -210,7 +210,7 @@ class Tracker:
             if fields.get("repeat") and not fields["due"]:
                 fields["due"] = next_due(fields["repeat"], self.today() - datetime.timedelta(days=1))
             made.append({"id": f"a{uuid.uuid4().hex[:12]}", "project": pid, **fields, "status": "open",
-                         "order": order + n, "created_by": me, "created_at": stamp,
+                         "order": order + n, "created_by": me, "created_at": stamp, "updated_at": stamp,
                          "done_by": None, "done_at": None, "notes": [], "log": []})
         self.docs.set_many(st.TRACKER_ITEMS, made)
         return made
@@ -262,7 +262,7 @@ class Tracker:
             return None
         copy = {k: item.get(k) for k in ("project", "title", "detail", "owners", "tags", "repeat", "priority", "order", "created_by")}
         doc = {**copy, "id": f"a{uuid.uuid4().hex[:12]}", "due": nxt, "status": "open", "created_at": stamp,
-               "done_by": None, "done_at": None, "notes": [], "log": [], "repeat_of": item["id"]}
+               "updated_at": stamp, "done_by": None, "done_at": None, "notes": [], "log": [], "repeat_of": item["id"]}
         self.docs.set(st.TRACKER_ITEMS, doc["id"], doc)
         return doc["id"]
 
@@ -278,16 +278,20 @@ class Tracker:
         text = (text or "").strip()[:MAX_NOTE]
         if not text:
             raise svc.Invalid("write an update")
+        stamp = at or self.tasks.now().isoformat()
         item["notes"] = (item.get("notes") or []) + [
-            {"id": f"n{uuid.uuid4().hex[:10]}", "by": by or me, "at": at or self.tasks.now().isoformat(), "text": text}]
+            {"id": f"n{uuid.uuid4().hex[:10]}", "by": by or me, "at": stamp, "text": text}]
+        item["updated_at"] = stamp
         self.docs.set(st.TRACKER_ITEMS, item_id, item)
         return item
 
     def add_photo(self, pid: str, email: str, item_id: str, data: bytes, content_type: str) -> dict:
         _, me, item = self._item(pid, email, item_id)
+        stamp = self.tasks.now().isoformat()
         path = self.tasks._photo(PHOTO_ROOT, f"{pid}/{item_id}", data, content_type)
         self.tasks.photos.put(path, data, content_type)
-        item["photos"] = (item.get("photos") or []) + [{"path": path, "by": me, "at": self.tasks.now().isoformat()}]
+        item["photos"] = (item.get("photos") or []) + [{"path": path, "by": me, "at": stamp}]
+        item["updated_at"] = stamp
         self.docs.set(st.TRACKER_ITEMS, item_id, item)
         return item
 
@@ -299,6 +303,7 @@ class Tracker:
         if me not in (photo["by"], *p["admins"]):
             raise auth.AuthError("only the person who added it or who runs this project can remove it", 403)
         item["photos"] = [x for x in item["photos"] if x["path"] != path]
+        item["updated_at"] = self.tasks.now().isoformat()
         self.docs.set(st.TRACKER_ITEMS, item_id, item)
         return item
 

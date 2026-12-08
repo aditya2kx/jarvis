@@ -65,6 +65,8 @@ describe("forecastWeek + weekCap", () => {
   it("falls back to the weekly hours goal without a cap or without history", () => {
     expect(weekCap(null, { sales: 8000, costPerHour: 16 }, 210)).toEqual({ kind: "goal", hours: 210 });
     expect(weekCap(0.4, { sales: null, costPerHour: null }, 210)).toEqual({ kind: "goal", hours: 210 });
+    expect(weekCap(null, { sales: 8000, costPerHour: 16 }, 210, 150)).toEqual({ kind: "hours", hours: 150 });
+    expect(capLabel({ kind: "hours", hours: 150 })).toBe("150h cap · fixed hours");
     expect(capLabel({ kind: "goal", hours: 210 })).toBe("210h goal");
     expect(weekCap(0.4, { sales: null, costPerHour: null })).toBeNull();
   });

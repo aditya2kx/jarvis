@@ -1345,7 +1345,7 @@ export function LaborCoveragePanel({
         factor,
         demand: demand && scaleDemand(demand, factor),
         week,
-        cap: weekCap(s.laborCapPct, week, goalHoursWeek),
+        cap: weekCap(s.laborCapPct, week, goalHoursWeek, s.capHoursWeek),
       };
     },
     [demand, trendDays, todayIso, goalHoursWeek],

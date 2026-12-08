@@ -83,3 +83,19 @@ describe("NumberField mid-edit (Weekly cap)", () => {
     expect(input.value).toBe("40");
   });
 });
+
+describe("Weekly cap mode (% of sales / fixed hours)", () => {
+  it("switches to a hard fixed-hours cap and clears the % cap", () => {
+    const onChange = openPanel();
+    fireEvent.click(screen.getByRole("radio", { name: "Fixed hours" }));
+    const next = onChange.mock.calls.at(-1)?.[0] as ScheduleRules;
+    expect(next.staffing).toMatchObject({ laborCapPct: null, capHoursWeek: 180, hardCap: true });
+  });
+
+  it("switches back to a % cap and clears the fixed hours", () => {
+    const onChange = openPanel();
+    fireEvent.click(screen.getByRole("radio", { name: "No cap" }));
+    const off = onChange.mock.calls.at(-1)?.[0] as ScheduleRules;
+    expect(off.staffing).toMatchObject({ laborCapPct: null, capHoursWeek: null });
+  });
+});

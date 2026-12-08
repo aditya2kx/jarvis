@@ -1,3 +1,7 @@
+## 2026-12-07 — Labor: Weekly cap mode toggle (% of sales / Fixed hours), hard cap on either
+
+Scheduling rules › Weekly cap now has a *No cap / % of sales / Fixed hours* toggle; *Fixed hours* (`staffing.capHoursWeek`) lets a new store such as Houston use an absolute weekly paid-hours cap, hard when **Hard cap** is on, and switch to % of sales once it has sales history. The Labor-page header "Hours goal" control was removed (the goal stays on the Home scorecard).
+
 ## 2026-12-07 — ADP shift edits: accept the editor's "Save and close" (Issue #596 follow-up)
 
 The first 42 cuts applied from the console (3 weeks of trims) all failed with `no Publish / Save button after editing the times`: for published shifts ADP's edit form commits with **Save and close**, which `EDIT_COMMIT_RE` did not accept. Failed edits back out without saving, so ADP was unchanged. The button is now accepted; the cuts are re-applied from the tray after deploy.

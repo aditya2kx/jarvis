@@ -46,7 +46,6 @@ import type { PushRow } from "@/lib/labor/schedule-push";
 import { LaborHoursChart } from "@/components/labor/LaborHoursChart";
 import { LaborWagesChart } from "@/components/labor/LaborWagesChart";
 import { SuggestedHoursProvider } from "@/components/labor/SuggestedHoursContext";
-import { LaborWeeklyHoursGoal } from "@/components/labor/LaborWeeklyHoursGoal";
 import { LaborConcurrentChart } from "@/components/labor/LaborConcurrentChart";
 import { LaborCoveragePanel } from "@/components/labor/LaborCoveragePanel";
 import { PunchGapsPanel } from "@/components/labor/PunchGapsPanel";
@@ -789,7 +788,6 @@ export default async function LaborPage({
         }
         actions={
           <>
-            {can("labor-hours") ? <LaborWeeklyHoursGoal current={goalLaborHoursWeek} /> : null}
             <SyncAdpButton
               lastScrapedAt={hoursScrapedAt}
               targetDate={clockedHoursTargetDate({

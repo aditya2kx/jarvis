@@ -4,6 +4,8 @@
   "display_name": "Austin",
   "closed_dates": ["2026-10-31", "2026-11-01", "2026-11-26"],
   "_doc_closed_dates": "Days the store did not trade (no Square sales expected): not raw holes for the deploy gap planner, not gaps for the nightly Square scrape window. 10-31/11-01 per the 2026-10-29 ClickUp team notice; 11-26 Thanksgiving.",
+  "closing_source": "store_tasks",
+  "_doc_closing_source": "Austin closes in the Store Tasks app from 2026-12-07 (ClickUp tasks + messaging disabled); the nightly inventory job reads closing counts from the Store Tasks API, not the ClickUp form. Issue #605.",
   "payroll_reconcile_minute": 35,
   "legal_entity": "",
   "google_account_key": "palmetto",

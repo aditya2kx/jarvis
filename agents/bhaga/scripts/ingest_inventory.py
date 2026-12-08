@@ -145,6 +145,10 @@ def rows_from_task(task: dict, store: str, *, run_id: str) -> list[dict]:
         field_name = (field.get("name") or "").strip()
         if field_name not in FIELD_REGISTRY:
             continue
+        # Store Tasks names its sections: "Mango" under Fruit is boxes of fruit, not tubs.
+        section = (field.get("section") or "").strip().lower()
+        if section and section != "bases":
+            continue
 
         category, unit = FIELD_REGISTRY[field_name]
         field_id = field.get("id") or field_name  # fallback to name if id absent

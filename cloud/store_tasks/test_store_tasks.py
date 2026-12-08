@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import io
 import json
+import urllib.parse
 import pathlib
 
 import pytest
@@ -696,11 +697,37 @@ def test_closing_count_feeds_inventory_in_clickup_shape(env):
     out = env.client.get("/internal/stores/palmetto/closing-counts",
                          headers={"Authorization": f"Bearer {INTERNAL}"}).get_json()["tasks"]
     assert len(out) == 1 and out[0]["name"].startswith("Form Submission - #2026-11-19T20:15:00")
-    assert out[0]["custom_fields"] == [{"id": FIELD, "name": "Açaí", "value": "39"}]
+    assert out[0]["custom_fields"] == [{"id": FIELD, "name": "Açaí", "section": None, "value": "39"}]
     assert len(env.tasks.count("palmetto", datetime.date(2026, 11, 19))["revisions"]) == 1
     rows = rows_from_task(out[0], "palmetto", run_id="test")  # the nightly inventory parser, unchanged
     assert [(r["field_id"], r["submitted_date"], r["source_task_id"]) for r in rows] == [
         (FIELD, "2026-11-19", "st-palmetto_2026-11-19")]
+
+
+def test_closing_counts_feed_carries_clickup_counts_and_sections(env):
+    """Austin's nightly reads this feed from its cutover: ClickUp-mirrored counts keep their
+    ClickUp task id (no duplicate rows), and the Fruit section's "Mango" is not a base."""
+    cfg = env.tasks.store("palmetto")
+    env.tasks.put_store(dataclasses.replace(cfg, count_items=[
+        {"id": "b-mango", "name": "Mango", "kind": "text", "section": "Bases"},
+        {"id": "f-mango", "name": "Mango", "kind": "text", "section": "Fruit"}]))
+    ci.write_counts(env.tasks, [{
+        "id": "palmetto_2026-11-18", "store": "palmetto", "date": "2026-11-18", "source": "clickup",
+        "clickup_id": "cu7", "items": {"b-mango": "9+100%", "f-mango": "3 palettes"},
+        "submitted_at": "2026-11-18T20:10:00-06:00"}])
+    env.tasks.docs.set(st.COUNTS, "palmetto_2026-11-17", {
+        "id": "palmetto_2026-11-17", "store": "palmetto", "date": "2026-11-17", "source": "app",
+        "items": {"b-mango": "10+50%", "f-mango": "2"}, "submitted_at": "2026-11-17T23:00:00+00:00"})
+    h = {"Authorization": f"Bearer {INTERNAL}"}
+    out = env.client.get("/internal/stores/palmetto/closing-counts", headers=h).get_json()["tasks"]
+    assert [t["id"] for t in out] == ["st-palmetto_2026-11-17", "cu7"]
+    rows = [r for t in out for r in rows_from_task(t, "palmetto", run_id="test")]
+    assert [(r["source_task_id"], r["field_id"], r["quantity_units"]) for r in rows] == [
+        ("st-palmetto_2026-11-17", "b-mango", 10.5), ("cu7", "b-mango", 10.0)]
+    # 20:10 CST on the 18th is after 01:00 UTC on the 19th: compared as times, not strings.
+    since = urllib.parse.quote("2026-11-19T01:00:00+00:00")
+    later = env.client.get(f"/internal/stores/palmetto/closing-counts?since={since}", headers=h).get_json()["tasks"]
+    assert [t["id"] for t in later] == ["cu7"]
 
 
 def test_closing_count_sent_after_midnight_stays_on_its_day(env):

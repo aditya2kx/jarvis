@@ -3346,7 +3346,9 @@ gcloud logging read 'resource.labels.service_name="store-tasks-api" AND textPayl
   `cutover_date` are built and ticked here, people come from the hourly ADP directory sync (a
   ClickUp nickname stays linked through `adp_name`). Closing counts feed inventory because the
   Austin profile has `"closing_source": "store_tasks"` and the `bhaga-daily-refresh` job carries
-  `STORE_TASKS_API_URL` + `STORE_TASKS_INTERNAL_TOKEN` (set in `deploy.yml`). Austin shift/count
+  `STORE_TASKS_API_URL` + `STORE_TASKS_INTERNAL_TOKEN` (set in `deploy.yml`). The feed also returns
+  counts mirrored from ClickUp (under their ClickUp task id) — without that, Austin's 2026-12-07
+  count (sent in ClickUp) was fetched as 0 tasks and had to be backfilled (#599). Austin shift/count
   Slack posts need its channel added to `store-tasks-slack-channels`
   (`{"houston": "...", "palmetto": "..."}`); until then Austin alerts are silent.
   Earlier ClickUp days stay read-only history.

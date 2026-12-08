@@ -150,7 +150,11 @@ nightly inventory (BHAGA) ──GET /internal/stores/<s>/closing-counts──▶
   `agents/bhaga/scripts/ingest_inventory.py` parses it unchanged. Switch a store with the
   profile key `"closing_source": "store_tasks"` (default `clickup`). On a day ClickUp still runs,
   a count sent here is kept as `source: "tryout"`: shown, never returned by `closing-counts`, and
-  replaced (with its photos) by the count the crew sends in ClickUp.
+  replaced (with its photos) by the count the crew sends in ClickUp. Counts mirrored from ClickUp
+  are returned too, under their ClickUp task id, so a store switching mid-week loses no day and
+  duplicates no row (Austin's 2026-12-07 count came in through ClickUp). Each field carries its
+  form `section`; the ingest keeps only `Bases` (the Fruit section's "Mango" is boxes, not tubs).
+  Bases are entered as `tubs + %` (e.g. `38+20%` → 38.2 tubs: whole tubs plus the open tub's fill).
 - **Events.** `task.completed`, `task.reopened`, `task.created`, `shift.incomplete`,
   `count.submitted` on Pub/Sub. A failed publish is logged and never fails the tick.
 

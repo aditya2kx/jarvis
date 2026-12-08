@@ -27,6 +27,7 @@ export interface TexasPoolView {
   deliveries: PoolDeliveryRow[];
   runs: RestockActualsRow[];
   run: AustinRun;
+  today: string;
 }
 
 /** Austin freezer capacity when `order_reco_max_tubs` is unset — the Order Assistant's default. */
@@ -75,5 +76,5 @@ export async function loadTexasPool(): Promise<TexasPoolView> {
   });
   const capacity = Number(austinConfig.find((c) => c.key === "order_reco_max_tubs")?.value);
   const run = austinRunToday(pool.items, Number.isFinite(capacity) && capacity > 0 ? capacity : DEFAULT_AUSTIN_CAPACITY);
-  return { pool, settings, deliveries, runs, run };
+  return { pool, settings, deliveries, runs, run, today };
 }

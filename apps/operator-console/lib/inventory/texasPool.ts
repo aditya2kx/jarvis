@@ -10,6 +10,11 @@ import { ACTIVE_BASES } from "@/lib/restock/parse";
 
 export const TEXAS_POOL = "texas";
 
+/** Per-tub weight, as in sp_refresh_order_reco (migration 081). */
+export function tubWeightLbs(item: string): number {
+  return item === "Açaí" ? 18 : 20;
+}
+
 export type PoolStore = "houston" | "palmetto";
 
 export interface PoolClosing {
@@ -100,7 +105,11 @@ export interface PoolItemRow {
   use: number | null;
   daysOfCover: number | null;
   trigger: boolean;
+  /** Pool stock left when an order placed today lands (HQ lead time from now). */
+  onHandAtArrival: number;
   orderTubs: number;
+  afterRestock: number;
+  daysAfter: number | null;
   orderHouston: number;
   orderAustin: number;
   delivered: number;
@@ -251,9 +260,9 @@ export function texasPool(input: {
     let orderTubs = 0;
     let orderHouston = 0;
     let orderAustin = 0;
+    const onHandAtArrival = use && use > 0 ? Math.max(0, onHand - settings.leadDays * use) : onHand;
     if (use && use > 0) {
-      const atArrival = Math.max(0, onHand - settings.leadDays * use);
-      orderTubs = Math.max(0, Math.ceil(settings.targetDays * use - atArrival));
+      orderTubs = Math.max(0, Math.ceil(settings.targetDays * use - onHandAtArrival));
       orderAustin = Math.round((orderTubs * (au ?? 0)) / use);
       orderHouston = orderTubs - orderAustin;
     }
@@ -283,7 +292,10 @@ export function texasPool(input: {
       use,
       daysOfCover,
       trigger,
+      onHandAtArrival,
       orderTubs,
+      afterRestock: onHandAtArrival + orderTubs,
+      daysAfter: use && use > 0 ? (onHandAtArrival + orderTubs) / use : null,
       orderHouston,
       orderAustin,
       delivered,

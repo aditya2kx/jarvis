@@ -78,6 +78,9 @@ describe("texasPool", () => {
     const acai = pool.items[0];
     // use 4/day: on hand 89 − 20 days × 4 = 9 left at arrival; 45 × 4 − 9 = 171.
     expect(acai.orderTubs).toBe(171);
+    expect(acai.onHandAtArrival).toBe(9);
+    expect(acai.afterRestock).toBe(180);
+    expect(acai.daysAfter).toBe(45);
     expect(acai.orderAustin).toBe(128);
     expect(acai.orderHouston).toBe(43);
   });

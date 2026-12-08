@@ -2677,14 +2677,16 @@ void + re-issue triples; unnamed KDS tickets in the same second), so they load v
 Pipeline reads `store_config` via `core.store_config.get_config(store, key)` — BQ first, Sheet as
 fallback while the BQ table is being seeded. After seeding, Sheet config becomes display-only.
 
-> **Texas tub pool (migrations 103–104, Issue #599)** — HQ ships both stores' frozen tubs to the
+> **Texas tub pool (migrations 103–106, Issue #599)** — HQ ships both stores' frozen tubs to the
 > Houston walk-in; Houston → Austin runs stay Austin restock actuals (`bhaga.inventory_restock_orders`).
 > Pick **Texas** in the store switcher on `/inventory` (offered on that page only; elsewhere it reads
 > as Austin). Both tables are the store order table: **Run to Austin** (today's run from the walk-in,
 > filling Austin's freezer — `order_reco_max_tubs` in Austin's `store_config` — evenly by days of
 > cover, capped at what Houston holds) and **HQ order** (Current Qty = Houston + Austin, Avg/day =
 > both stores' Order Assistant Avg/day, one column group per upcoming HQ delivery with its order-by
-> date). Then who pays for what (next order split by use, delivered vs invoiced) and the movements.
+> date), then the pool movements. HQ estimates are trimmed to fit the Houston walk-in: Houston's
+> **Capacity** (`order_reco_max_tubs` in Houston's `store_config`, 360; default 360 if unset) plus the
+> tubs in Austin's freezer, water-filled by days of cover like Austin's cap. Pins and actuals are not trimmed.
 > HQ deliveries repeat every `hq_every_weeks` from the last recorded one, no sooner than
 > `hq_lead_days` from today; each covers the days to the next plus `hq_safety_days`;
 > `hq_orders_ahead` deliveries are planned. **Record HQ delivery…** writes
@@ -2697,10 +2699,14 @@ fallback while the BQ table is being seeded. After seeding, Sheet config becomes
 > (add/update actuals, edit estimates = pin tubs per base, move, remove, reset a date) and an editable **Current Qty**
 > override (expires once either store files a newer closing). Every delivery group also shows **Days left before**
 > (on hand ÷ Avg/day) next to **Left after**. Plan tables `inventory_pool_schedule|pins|qty_overrides` are append-only
-> and live in the default dataset. Not ported: Austin's capacity cap and CSV/photo import (the pool has no capacity).
+> and live in the default dataset. Not ported: CSV/photo import.
 >
-> **Avg/day and miscounts (migration 104)** — in every store, a count that jumps or dips by a tub and is
-> back the next closing (3 → 5 → 3) is tagged **miscount** in Base usage by day and skipped. Houston's
+> **Avg/day and miscounts (migrations 104, 106)** — in a partial-tub store (Austin), a count that jumps
+> or dips by a tub and is back the next closing (3 → 5 → 3) is tagged **miscount** in Base usage by day
+> and skipped. In a whole-tub store (Houston) stock only rises on a delivery (its restock Actuals, or the
+> HQ pool deliveries for the walk-in), so between deliveries the longest non-increasing run of counts is
+> kept and every other count is a miscount (JS UDF `inventory_kept_counts`; Ube 5 → 3 → 5 → 3 → 3 → 4 → 3
+> drops the 5 and the 4). Migration 106 is a `-- jarvis:script` file (the UDF body has semicolons). Houston's
 > `store_config` has `usage_count_whole_tubs = true` (a flat day is real zero use, and use is measured
 > across a skipped miscount) and `supplies_store = palmetto` (runs to Austin are not Houston use).
 > Migrations run on deploy for the Austin dataset only — apply them to `bhaga_houston` with

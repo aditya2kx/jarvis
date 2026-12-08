@@ -1,5 +1,6 @@
 import { ACTIVE_BASES } from "@/lib/restock/parse";
 import type { OrderRecoSlotLongRow } from "@/lib/inventory/orderRecoPivot";
+import { waterFillDate } from "@/lib/inventory/waterFill";
 
 /**
  * Texas frozen-tub pool (Issue #599). HQ ships frozen tubs for both stores to the
@@ -26,13 +27,6 @@ export interface StoreStock {
   item: string;
   qty: number;
   avgPerDay: number | null;
-}
-
-/** A Houston → Austin run: leaves the Houston count, lands in Austin's. */
-export interface PoolRun {
-  date: string;
-  item: string;
-  tubs: number;
 }
 
 export interface PoolDelivery {
@@ -70,6 +64,9 @@ export const DEFAULT_POOL_SETTINGS: PoolSettings = {
 
 export const MAX_ORDERS_AHEAD = 4;
 
+/** Houston walk-in tubs when Houston's capacity is unset. */
+export const DEFAULT_WALK_IN_TUBS = 360;
+
 export function poolSettings(rows: { key: string; value: string }[]): PoolSettings {
   const byKey = new Map(rows.map((r) => [r.key, r.value]));
   const num = (key: keyof PoolSettings) => {
@@ -93,19 +90,6 @@ export interface PoolItemRow {
   austinUse: number | null;
   use: number | null;
   daysLeft: number | null;
-  /** Next HQ delivery's order, split by each store's share of use. */
-  nextHouston: number;
-  nextAustin: number;
-  delivered: number;
-  invoicedHouston: number;
-  invoicedAustin: number;
-  /** Houston's share of what was delivered, by Avg/day. */
-  fairHouston: number | null;
-  /** fairHouston − invoicedHouston: tubs Houston should pay Austin for (negative: the reverse). */
-  correctionTubs: number | null;
-  correctionCents: number | null;
-  /** Austin's paid-for tubs still in the Houston walk-in. */
-  austinShareLeft: number;
 }
 
 export interface HqSlot {
@@ -135,8 +119,10 @@ export interface TexasPool {
   slots: HqSlot[];
   /** Order-table rows for the HQ deliveries, in the store order table's long format. */
   slotRows: OrderRecoSlotLongRow[];
+  walkInMaxTubs: number;
+  /** HQ deliveries whose estimate was trimmed to fit the walk-in. */
+  cappedDates: string[];
   orderNow: boolean;
-  correctionCents: number;
 }
 
 function daysBetween(a: string, b: string): number {
@@ -190,15 +176,15 @@ export function hqSchedule(
 export function texasPool(input: {
   houston: StoreStock[];
   austin: StoreStock[];
-  runs: PoolRun[];
   deliveries: PoolDelivery[];
   settings: PoolSettings;
   today: string;
   plan?: PoolPlan;
+  /** Houston's capacity (its order_reco_max_tubs): HQ estimates are trimmed to fit. */
+  walkInMaxTubs?: number;
 }): TexasPool {
-  const { houston, austin, runs, deliveries, settings, today, plan = NO_PLAN } = input;
+  const { houston, austin, deliveries, settings, today, plan = NO_PLAN, walkInMaxTubs = DEFAULT_WALK_IN_TUBS } = input;
   const items = ACTIVE_BASES.filter((b) => deliveries.some((d) => d.item === b));
-  const poolStart = deliveries.reduce<string | null>((m, d) => (m && m < d.date ? m : d.date), null);
   const stock = (rows: StoreStock[], item: string) => rows.find((r) => r.item === item);
 
   const rows: PoolItemRow[] = items.map((item) => {
@@ -211,20 +197,6 @@ export function texasPool(input: {
     const au = a?.avgPerDay ?? null;
     const use = hu == null && au == null ? null : (hu ?? 0) + (au ?? 0);
 
-    const mine = deliveries.filter((d) => d.item === item);
-    const invoicedHouston = mine.reduce((s, d) => s + d.houstonTubs, 0);
-    const invoicedAustin = mine.reduce((s, d) => s + d.austinTubs, 0);
-    const delivered = invoicedHouston + invoicedAustin;
-    const price = mine.map((d) => d.unitPriceCents).filter((p): p is number => p != null).pop() ?? null;
-    const fairHouston = use && use > 0 && hu != null ? round1((delivered * hu) / use) : null;
-    const correctionTubs = fairHouston == null ? null : round1(fairHouston - invoicedHouston);
-    const correctionCents =
-      correctionTubs == null || price == null ? null : Math.round(correctionTubs * price);
-
-    const ran = runs
-      .filter((r) => r.item === item && poolStart != null && r.date >= poolStart)
-      .reduce((s, r) => s + r.tubs, 0);
-
     return {
       item,
       houstonOnHand,
@@ -234,15 +206,6 @@ export function texasPool(input: {
       austinUse: au,
       use,
       daysLeft: use && use > 0 ? onHand / use : null,
-      nextHouston: 0,
-      nextAustin: 0,
-      delivered,
-      invoicedHouston,
-      invoicedAustin,
-      fairHouston,
-      correctionTubs,
-      correctionCents,
-      austinShareLeft: invoicedAustin - ran,
     };
   });
 
@@ -255,6 +218,8 @@ export function texasPool(input: {
   const step = Math.max(1, Math.round(settings.everyWeeks * 7));
   const slotRows: OrderRecoSlotLongRow[] = [];
   const prevAfter = new Map<string, number>();
+  const cappedDates: string[] = [];
+  const austinFreezer = rows.reduce((a, r) => a + r.austinOnHand, 0);
   slots.forEach((slot, i) => {
     const since = i === 0 ? today : slots[i - 1].date;
     const coverDays = (i + 1 < slots.length ? daysBetween(slot.date, slots[i + 1].date) : step) + settings.safetyDays;
@@ -262,24 +227,42 @@ export function texasPool(input: {
       deliveries
         .filter((d) => d.date === slot.date && d.item === item)
         .reduce((s, d) => s + d.austinTubs + d.houstonTubs, 0);
-    const out = rows.map((r) => {
-      const use = r.use ?? 0;
+    const onHandAt = rows.map((r) => {
       const start = i === 0 ? r.onHand : prevAfter.get(r.item) ?? 0;
-      const onHand = round2(Math.max(0, start - daysBetween(since, slot.date) * use));
-      const pin = plan.pins[slot.date]?.[r.item];
-      const orderTubs = slot.recorded
-        ? recordedTubs(r.item)
-        : pin != null
-          ? pin
-          : use > 0
-            ? Math.max(0, Math.ceil(coverDays * use - onHand))
-            : 0;
+      return round2(Math.max(0, start - daysBetween(since, slot.date) * (r.use ?? 0)));
+    });
+    const pins = plan.pins[slot.date] ?? {};
+    const orders = rows.map((r, k) => {
+      const use = r.use ?? 0;
+      if (slot.recorded) return recordedTubs(r.item);
+      if (pins[r.item] != null) return pins[r.item];
+      return use > 0 ? Math.max(0, Math.ceil(coverDays * use - onHandAt[k])) : 0;
+    });
+    // Austin's tubs sit in Austin's freezer (runs keep it topped up), so the walk-in
+    // holds the rest of the pool; an estimate that would overfill it is water-filled
+    // into the room left, like Austin's capacity cap.
+    const capacity = walkInMaxTubs + austinFreezer;
+    const capped =
+      !slot.recorded &&
+      onHandAt.reduce((a, n) => a + n, 0) + orders.reduce((a, n) => a + n, 0) > capacity;
+    if (capped) {
+      const fill = waterFillDate(
+        rows.map((r, k) => ({ item: r.item, onHand: onHandAt[k], avgPerDay: r.use ?? 0 })),
+        capacity,
+        pins,
+      );
+      rows.forEach((r, k) => {
+        orders[k] = Math.min(orders[k], fill[r.item] ?? 0);
+      });
+    }
+    if (capped) cappedDates.push(slot.date);
+    const out = rows.map((r, k) => {
+      const use = r.use ?? 0;
+      const onHand = onHandAt[k];
+      const pin = pins[r.item];
+      const orderTubs = orders[k];
       const after = round2(onHand + orderTubs);
       prevAfter.set(r.item, after);
-      if (i === 0 && use > 0) {
-        r.nextAustin = Math.round((orderTubs * (r.austinUse ?? 0)) / use);
-        r.nextHouston = orderTubs - r.nextAustin;
-      }
       return {
         Item: r.item,
         Slot: i + 1,
@@ -307,8 +290,9 @@ export function texasPool(input: {
     items: rows,
     slots,
     slotRows,
+    walkInMaxTubs,
+    cappedDates,
     orderNow: slots[0] != null && !slots[0].recorded && slots[0].orderBy <= today,
-    correctionCents: rows.reduce((s, r) => s + (r.correctionCents ?? 0), 0),
   };
 }
 

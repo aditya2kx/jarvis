@@ -13,6 +13,7 @@ import {
 } from "@/lib/bq/queries";
 import {
   austinRunToday,
+  DEFAULT_WALK_IN_TUBS,
   poolSettings,
   texasPool,
   type PoolPlan,
@@ -56,6 +57,11 @@ function planFrom(rows: PoolPlanRows, latestClosing: string): PoolPlan {
   };
 }
 
+function maxTubs(config: { key: string; value: string }[]): number | null {
+  const n = Number(config.find((c) => c.key === "order_reco_max_tubs")?.value);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
 function storeStock(rows: InventoryStockRow[]): StoreStock[] {
   return rows.map((r) => ({
     item: r.Item,
@@ -73,19 +79,20 @@ export async function loadTexasPool(): Promise<TexasPoolView> {
     poolPlan(TEXAS_POOL),
   ]);
   const poolStart = deliveries.map((d) => d.delivery_date).sort()[0] ?? today;
-  const [houston, austin, runs, austinConfig] = await Promise.all([
+  const [houston, austin, runs, austinConfig, houstonConfig] = await Promise.all([
     inventoryStockLevels("houston"),
     inventoryStockLevels("palmetto"),
     poolRuns(poolStart),
     storeConfig("palmetto"),
+    storeConfig("houston"),
   ]);
+  const walkIn = maxTubs(houstonConfig);
   const settings = poolSettings(settingRows);
   const latestClosing = [...houston, ...austin].map((r) => r.reported_date ?? "").sort().pop() ?? "";
   const plan = planFrom(planRows, latestClosing);
   const pool = texasPool({
     houston: storeStock(houston),
     austin: storeStock(austin),
-    runs: runs.map((r) => ({ date: r.delivery_date, item: r.item, tubs: Number(r.quantity_tubs ?? 0) })),
     deliveries: deliveries.map((d) => ({
       date: d.delivery_date,
       item: d.item,
@@ -96,12 +103,8 @@ export async function loadTexasPool(): Promise<TexasPoolView> {
     settings,
     today,
     plan,
+    walkInMaxTubs: walkIn ?? DEFAULT_WALK_IN_TUBS,
   });
-  const capacity = Number(austinConfig.find((c) => c.key === "order_reco_max_tubs")?.value);
-  const run = austinRunToday(
-    pool.items,
-    Number.isFinite(capacity) && capacity > 0 ? capacity : DEFAULT_AUSTIN_CAPACITY,
-    today,
-  );
+  const run = austinRunToday(pool.items, maxTubs(austinConfig) ?? DEFAULT_AUSTIN_CAPACITY, today);
   return { pool, settings, deliveries, runs, run, plan, manualQtyItems: Object.keys(plan.qty) };
 }

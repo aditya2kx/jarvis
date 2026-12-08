@@ -20,10 +20,6 @@ const delivery: PoolDelivery = {
 
 const base = {
   deliveries: [delivery],
-  runs: [
-    { date: "2026-11-14", item: "Açaí", tubs: 14 },
-    { date: "2026-11-27", item: "Açaí", tubs: 18 },
-  ],
   houston: [{ item: "Açaí", qty: 75, avgPerDay: 1 }],
   austin: [{ item: "Açaí", qty: 14, avgPerDay: 3 }],
   settings: DEFAULT_POOL_SETTINGS,
@@ -52,8 +48,7 @@ describe("texasPool", () => {
     expect(acai[1]).toMatchObject({ "On Hand at Restock": 56, "Order Tubs": 112, "After Restock": 168, Source: "Estimated" });
     const total = pool.slotRows.find((r) => r.Item === "TOTAL" && r.Slot === 1)!;
     expect(total["Order Weight lbs"]).toBe(168 * 18 + 5 * 50);
-    expect(pool.items[0].nextAustin).toBe(126);
-    expect(pool.items[0].nextHouston).toBe(42);
+    expect(pool.cappedDates).toEqual([]);
     expect(pool.orderNow).toBe(false);
   });
 
@@ -63,13 +58,23 @@ describe("texasPool", () => {
     expect(pool.orderNow).toBe(true);
   });
 
-  it("tracks Austin's tubs left in Houston and the split correction", () => {
-    const acai = texasPool(base).items[0];
-    expect(acai.austinShareLeft).toBe(53);
-    // 113 delivered × 1/4 Houston use = 28.3 fair vs 28 invoiced.
-    expect(acai.fairHouston).toBe(28.3);
-    expect(acai.correctionTubs).toBe(0.3);
-    expect(acai.correctionCents).toBe(2700);
+  it("trims an estimate that would overfill the Houston walk-in", () => {
+    const pool = texasPool({ ...base, walkInMaxTubs: 100 });
+    // The pool may hold the walk-in's 100 plus the 14 in Austin's freezer, not the 168 wanted.
+    expect(pool.slotRows.find((r) => r.Item === "Açaí" && r.Slot === 1)).toMatchObject({
+      "Order Tubs": 114,
+      "After Restock": 114,
+    });
+    expect(pool.cappedDates).toContain("2027-01-06");
+  });
+
+  it("keeps recorded and pinned tubs over the walk-in cap", () => {
+    const pool = texasPool({
+      ...base,
+      walkInMaxTubs: 100,
+      plan: { ...NO_PLAN, pins: { "2027-01-06": { "Açaí": 150 } } },
+    });
+    expect(pool.slotRows.find((r) => r.Item === "Açaí" && r.Slot === 1)).toMatchObject({ "Order Tubs": 150, Source: "Manual" });
   });
 
   it("orders nothing for a base with no use", () => {

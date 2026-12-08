@@ -64,7 +64,7 @@ export function OrderRecoTable({
   const manualQtySet = useMemo(() => new Set(manualQtyItems), [manualQtyItems]);
   const [openDate, setOpenDate] = useState<string | null>(null);
   const [qtyOpen, setQtyOpen] = useState(false);
-  const startQty = onEditQty ?? (() => setQtyOpen(true));
+  const startQty = useMemo(() => onEditQty ?? (() => setQtyOpen(true)), [onEditQty]);
   const startDate = onEditDate ?? setOpenDate;
 
   const drawerRows: EstimateTubRow[] = useMemo(() => {

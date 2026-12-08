@@ -11,7 +11,7 @@ import { DataTable } from "@/components/tables/DataTable";
 import { InfoNote } from "@/components/shell/InfoNote";
 import { OrderRecoTable } from "@/components/inventory/OrderRecoTable";
 import { useConsoleAction } from "@/lib/actions/useConsoleAction";
-import { formatCents, formatDate } from "@/lib/format";
+import { formatDate } from "@/lib/format";
 import type { PoolDeliveryRow, RestockActualsRow } from "@/lib/bq/queries";
 import { pivotOrderRecoSlots } from "@/lib/inventory/orderRecoPivot";
 import type { AustinRun, PoolSettings, TexasPool } from "@/lib/inventory/texasPool";
@@ -22,26 +22,7 @@ const savePoolQty = (payload: { item: string; quantityUnits: number }[]) =>
   setPoolQtyAction(payload.map((r) => ({ item: r.item, qty: r.quantityUnits })));
 const resetPoolQty = (items: string[]) => setPoolQtyAction(items.map((item) => ({ item, qty: null })));
 
-const qty = { kind: "number" as const, digits: 1 };
 const whole = { kind: "number" as const, digits: 0 };
-const perDay = { kind: "number" as const, digits: 2 };
-
-const splitColumns: ColumnDef<Row>[] = [
-  { accessorKey: "Item", header: "Item" },
-  { accessorKey: "Houston qty", header: "Houston qty", meta: { format: qty } },
-  { accessorKey: "Austin qty", header: "Austin qty", meta: { format: qty } },
-  { accessorKey: "Houston/day", header: "Houston/day", meta: { format: perDay } },
-  { accessorKey: "Austin/day", header: "Austin/day", meta: { format: perDay } },
-  { accessorKey: "Next Houston", header: "Next order: Houston", meta: { format: whole } },
-  { accessorKey: "Next Austin", header: "Next order: Austin", meta: { format: whole } },
-  { accessorKey: "Delivered", header: "Delivered", meta: { format: whole } },
-  { accessorKey: "Invoiced Houston", header: "Invoiced Houston", meta: { format: whole } },
-  { accessorKey: "Invoiced Austin", header: "Invoiced Austin", meta: { format: whole } },
-  { accessorKey: "Houston by use", header: "Houston by use", meta: { format: qty } },
-  { accessorKey: "Correction tubs", header: "Correction (tubs)", meta: { format: qty } },
-  { accessorKey: "Correction", header: "Correction ($)", meta: { format: { kind: "cents" } } },
-  { accessorKey: "Austin's left", header: "Austin's left in Houston", meta: { format: qty } },
-];
 
 function movementColumns(bases: readonly string[]): ColumnDef<Row>[] {
   return [
@@ -50,11 +31,6 @@ function movementColumns(bases: readonly string[]): ColumnDef<Row>[] {
     ...bases.map((b) => ({ accessorKey: b, header: b, meta: { format: whole } })),
     { accessorKey: "TOTAL", header: "TOTAL", meta: { format: whole } },
   ];
-}
-
-function sum(rows: Row[], key: string): number | null {
-  const vals = rows.map((r) => r[key]).filter((v): v is number => typeof v === "number");
-  return vals.length ? vals.reduce((a, b) => a + b, 0) : null;
 }
 
 export function TexasPoolSection({
@@ -119,37 +95,6 @@ export function TexasPoolSection({
   const hqDates = pool.slots.map((s) => s.date);
   const next = pool.slots[0];
 
-  const splitData: Row[] = [...pool.items]
-    .sort((a, b) => b.onHand - a.onHand)
-    .map((i) => ({
-      Item: i.item,
-      "Houston qty": i.houstonOnHand,
-      "Austin qty": i.austinOnHand,
-      "Houston/day": i.houstonUse,
-      "Austin/day": i.austinUse,
-      "Next Houston": i.nextHouston,
-      "Next Austin": i.nextAustin,
-      Delivered: i.delivered,
-      "Invoiced Houston": i.invoicedHouston,
-      "Invoiced Austin": i.invoicedAustin,
-      "Houston by use": i.fairHouston,
-      "Correction tubs": i.correctionTubs,
-      Correction: i.correctionCents,
-      "Austin's left": i.austinShareLeft,
-    }));
-  const splitRows: Row[] = [
-    ...splitData,
-    {
-      Item: "TOTAL",
-      ...Object.fromEntries(
-        splitColumns.slice(1).map((c) => {
-          const key = (c as { accessorKey: string }).accessorKey;
-          return [key, sum(splitData, key)];
-        }),
-      ),
-    },
-  ];
-
   const movements = new Map<string, Row>();
   const move = (date: string, label: string, item: string, n: number) => {
     if (!bases.includes(item)) return;
@@ -207,7 +152,8 @@ export function TexasPoolSection({
         <p className="text-xs text-muted-foreground">
           Both stores as one stock: Current Qty = Houston walk-in + Austin, Avg/day = both
           stores&apos; Avg/day from their order tables. HQ delivers every {settings.everyWeeks}{" "}
-          weeks; each delivery covers the days to the next one plus {settings.safetyDays} days.
+          weeks; each delivery covers the days to the next one plus{" "}
+          {`${settings.safetyDays} days, within the walk-in's ${pool.walkInMaxTubs} tubs (Houston's Capacity).`}
         </p>
         <OrderRecoTable
           dates={hqDates}
@@ -215,7 +161,12 @@ export function TexasPoolSection({
           rows={pivotOrderRecoSlots(hqDates, pool.slotRows)}
           slotPrefix="HQ delivery"
           slotNotes={Object.fromEntries(
-            pool.slots.filter((s) => !s.recorded).map((s) => [s.date, `order by ${formatDate(s.orderBy)}`]),
+            pool.slots
+              .filter((s) => !s.recorded)
+              .map((s) => [
+                s.date,
+                `order by ${formatDate(s.orderBy)}${pool.cappedDates.includes(s.date) ? ` · fits walk-in ${pool.walkInMaxTubs}` : ""}`,
+              ]),
           )}
           manualQtyItems={manualQtyItems}
           writable={writable}
@@ -249,25 +200,16 @@ export function TexasPoolSection({
         <InfoNote summary="How the pool numbers work">
           Current Qty and Avg/day add up the two stores&apos; order tables, so a bad day fixed in
           either store&apos;s Base usage by day fixes it here too. Houston&apos;s Avg/day leaves out
-          tubs sent to Austin, and one-day miscounts are skipped in both stores. Upcoming HQ
+          tubs sent to Austin, and miscounts are skipped: in Houston, which counts whole tubs, any
+          count that rises without a delivery and doesn&apos;t fit the counts around it. Upcoming HQ
           deliveries are every {settings.everyWeeks} weeks from the last one recorded, no sooner
-          than {settings.leadDays} days (HQ lead time) from today; order by = delivery −{" "}
-          {settings.leadDays} days. On hand = what&apos;s left when it lands; Order tubs tops each
-          base up to cover until the next delivery plus {settings.safetyDays} days. Order weight:
+          than {settings.leadDays} days (HQ lead time) from today; order by = delivery{" "}
+          {`− ${settings.leadDays} days`}. On hand = what&apos;s left when it lands; Order tubs tops each
+          base up to cover until the next delivery plus {settings.safetyDays} days; if that would
+          overfill the walk-in ({`${pool.walkInMaxTubs} tubs`}, not counting Austin&apos;s freezer),
+          the room left goes to the bases with the fewest days of cover. Order weight:
           Açaí 18 lbs a tub, other bases 20, plus 50 lbs a pallet (40 tubs) in TOTAL.
         </InfoNote>
-      </section>
-
-      <section className="flex flex-col gap-2">
-        <h2 className="text-sm font-semibold text-foreground">Who pays for what</h2>
-        <p className="text-xs text-muted-foreground">
-          Each store&apos;s stock and use, the next HQ order split by share of use (how each store
-          is invoiced), and the tubs delivered so far as invoiced against each store&apos;s share.
-          Correction &gt; 0: Houston owes Austin for that many tubs (net{" "}
-          {formatCents(pool.correctionCents)}). Austin&apos;s left = Austin&apos;s invoiced tubs less
-          runs.
-        </p>
-        <DataTable columns={splitColumns} data={splitRows} pinLeft={["Item"]} />
       </section>
 
       <section className="flex flex-col gap-2">

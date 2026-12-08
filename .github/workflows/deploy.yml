@@ -97,7 +97,8 @@ jobs:
             --region ${{ env.REGION }} \
             --project ${{ env.PROJECT_ID }} \
             --memory 4Gi \
-            --update-env-vars BHAGA_SESSION_PERSIST=1,BHAGA_DATASTORE=bigquery
+            --update-env-vars BHAGA_SESSION_PERSIST=1,BHAGA_DATASTORE=bigquery,STORE_TASKS_API_URL=https://store-tasks-4yl5izovxq-uc.a.run.app \
+            --update-secrets STORE_TASKS_INTERNAL_TOKEN=store-tasks-internal-token:latest
 
       - name: Deploy webhook (Cloud Run Service)
         if: ${{ !inputs.rollback_sha }}

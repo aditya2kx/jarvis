@@ -1,3 +1,7 @@
+## 2026-12-07 — Store Tasks: Austin cut over from ClickUp (Issue #605)
+
+Austin's closers saw only one name on ClickUp's "Daily Closing Update" form because that picker lists ClickUp workspace members; ADP names reach Store Tasks (hourly `shared_sync` from `adp_directory_status`), not ClickUp. With ClickUp tasks and messaging switched off, Austin's `cutover_date` is now 2026-12-07 (all 13 ADP Active people are assignable, nicknames linked by `adp_name`). Austin's profile gets `closing_source: store_tasks` and the `bhaga-daily-refresh` job gets `STORE_TASKS_API_URL` + `STORE_TASKS_INTERNAL_TOKEN` so inventory keeps reading closing counts. Open: Austin's Slack channel is not yet in `store-tasks-slack-channels`.
+
 ## 2026-12-07 — ADP shift edits: accept the editor's "Save and close" (Issue #596 follow-up)
 
 The first 42 cuts applied from the console (3 weeks of trims) all failed with `no Publish / Save button after editing the times`: for published shifts ADP's edit form commits with **Save and close**, which `EDIT_COMMIT_RE` did not accept. Failed edits back out without saving, so ADP was unchanged. The button is now accepted; the cuts are re-applied from the tray after deploy.

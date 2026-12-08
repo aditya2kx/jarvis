@@ -1279,6 +1279,7 @@ def test_a_project_is_apart_from_the_store_and_seen_only_by_its_members(env):
         {"title": "Order QR codes", "owners": ["m2"], "tags": ["Houston", "Mars"], "due": "2026-11-25"}]})
     item = made.get_json()["items"][0]
     assert (item["tags"], item["due"], item["status"], item["created_by"]) == (["Houston"], "2026-11-25", "open", "m2")
+    assert item["updated_at"] == item["created_at"]
     bad = c.post("/v1/projects/leads/items", json={"items": [{"title": "x", "owners": [env.boss["id"]]}]}, headers=lee)
     assert bad.status_code == 400
 
@@ -1287,8 +1288,10 @@ def test_a_project_is_apart_from_the_store_and_seen_only_by_its_members(env):
                    headers=lee).get_json()
     assert (done["status"], done["done_by"], done["title"]) == ("done", "cu77", "Order 20 QR codes")
     assert done["log"][-1]["was"] == {"title": "Order QR codes", "status": "open"}
+    assert done["updated_at"] > item["updated_at"]
     noted = c.post(f"/v1/projects/leads/items/{item['id']}/notes", json={"text": "Arrived"}, headers=sam).get_json()
     assert [(n["by"], n["text"]) for n in noted["notes"]] == [("m2", "Arrived")]
+    assert noted["updated_at"] >= done["updated_at"]
 
     # Only its admin changes who is on it; Google sign-in follows, and the admin always stays.
     assert c.put("/v1/projects/leads/members", json={"members": []}, headers=sam).status_code == 403

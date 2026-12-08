@@ -246,6 +246,8 @@ export interface TrackerItem extends TrackerDraft {
   status: "open" | "in_progress" | "done";
   created_by: string;
   created_at: string;
+  /** Last edit, tick, note or photo. Falls back to created_at in the Updated filter. */
+  updated_at?: string | null;
   done_by: string | null;
   done_at: string | null;
   started_by?: string | null;

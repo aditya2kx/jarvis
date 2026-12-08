@@ -1,0 +1,3 @@
+Leadership Updated filter e2e (mock API :8092 + Vite :5176)
+filter7d old_visible=False fresh_visible=True
+E2E OK

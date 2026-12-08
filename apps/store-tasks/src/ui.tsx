@@ -189,7 +189,7 @@ export const updatedLabel = (iso: string | null | undefined, today: string) => {
   return day === today ? `Updated ${time(iso)}` : `Updated ${dayLabel(day)} · ${time(iso)}`;
 };
 
-/** Day-list Updated filter: rolling last N days, or a Chicago calendar From/To (inclusive). */
+/** Updated filter (store day + projects): rolling last N days, or Chicago calendar From/To (inclusive). */
 export function updatedWithinOk(
   updatedAt: string | null | undefined,
   window: "any" | "1" | "3" | "7" | "custom",

@@ -9,7 +9,7 @@ import { AddPhotos, PhotoGrid } from "./Photos";
 import { ProjectSwitch, usePlaces } from "./Projects";
 import { RepeatFields, repeatLabel } from "./Repeat";
 import { setWhere, track } from "./steps";
-import { Avatar, Button, cx, dayLabel, Field, firstName, Input, inputClass, Notice, Sheet, time, useWide } from "./ui";
+import { Avatar, Button, cx, dayLabel, Field, firstName, Input, inputClass, Notice, Sheet, time, updatedLabel, updatedWithinOk, useWide } from "./ui";
 
 const said = (e: unknown, offline: string) => (isOffline(e) ? offline : (e as Error).message);
 const when = (iso: string) =>
@@ -48,6 +48,18 @@ type PriorityPick = "any" | Priority | "none";
 const FILTERS = ["all", "mine", "unassigned"] as const;
 type Filter = (typeof FILTERS)[number];
 const FILTER_LABEL: Record<Filter, string> = { all: "All", mine: "Mine", unassigned: "Unassigned" };
+/** Same windows as the store day list — last N days or a custom Chicago From/To. */
+const UPDATED = ["any", "1", "3", "7", "custom"] as const;
+type UpdatedWindow = (typeof UPDATED)[number];
+const UPDATED_LABEL: Record<UpdatedWindow, string> = {
+  any: "Updated · any time",
+  "1": "Updated · last day",
+  "3": "Updated · last 3 days",
+  "7": "Updated · last 7 days",
+  custom: "Updated · custom…",
+};
+/** Prefer last change; fall back to created so older items without updated_at still filter. */
+const touchedAt = (i: TrackerItem) => i.updated_at || i.created_at;
 
 /** A private project: the same list, detail and people picker as a store's day, apart from the stores. */
 export function ProjectScreen({ id, signInError }: { id: string; signInError: string }) {
@@ -59,6 +71,9 @@ export function ProjectScreen({ id, signInError }: { id: string; signInError: st
   const [hideDone, setHideDone] = useState(true);
   const [who, setWho] = useState("anyone");
   const [priority, setPriority] = useState<PriorityPick>("any");
+  const [updatedWithin, setUpdatedWithin] = useState<UpdatedWindow>("any");
+  const [customFrom, setCustomFrom] = useState("");
+  const [customTo, setCustomTo] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [picking, setPicking] = useState<TrackerItem | null>(null);
   const [adding, setAdding] = useState<TrackerDraft[] | null>(null);
@@ -90,6 +105,9 @@ export function ProjectScreen({ id, signInError }: { id: string; signInError: st
   }, [id, signInError]);
   useEffect(load, [load]);
   useEffect(() => setWhere({ screen: `Project · ${FILTER_LABEL[filter]}`, task_id: open ?? undefined }), [filter, open]);
+  useEffect(() => {
+    track("action", `updated ${updatedWithin}${hideDone ? "" : " + show done"}`);
+  }, [updatedWithin, hideDone]);
 
   const put = (item: TrackerItem) => setData((d) => d && { ...d, items: d.items.map((i) => (i.id === item.id ? item : i)) });
   const save = async (item: TrackerItem, patch: Partial<TrackerDraft>, offline: string) => {
@@ -139,8 +157,11 @@ export function ProjectScreen({ id, signInError }: { id: string; signInError: st
   const me = data.me;
   const words = searchWords(query);
   const found = (i: TrackerItem) => matchesWords(words, i.title, i.detail);
+  const updatedOk = (i: TrackerItem) => updatedWithinOk(touchedAt(i), updatedWithin, customFrom, customTo);
   const narrowed = (i: TrackerItem) =>
-    (who === "anyone" || i.owners.includes(who)) && (priority === "any" || (priority === "none" ? !i.priority : i.priority === priority));
+    (who === "anyone" || i.owners.includes(who)) &&
+    (priority === "any" || (priority === "none" ? !i.priority : i.priority === priority)) &&
+    updatedOk(i);
   const inFilter = (i: TrackerItem, f: Filter) => narrowed(i) && (f === "all" || (f === "mine" ? i.owners.includes(me) : !i.owners.length));
   const visible = (i: TrackerItem) => !hideDone || i.status !== "done" || justDone.has(i.id);
   const counts = Object.fromEntries(FILTERS.map((f) => [f, data.items.filter((i) => found(i) && visible(i) && inFilter(i, f)).length])) as Record<Filter, number>;
@@ -201,6 +222,24 @@ export function ProjectScreen({ id, signInError }: { id: string; signInError: st
               onChange={setPriority}
               options={[{ id: "any", label: "Any priority" }, ...PRIORITIES.map((p) => ({ id: p, label: PRIORITY[p].label })), { id: "none", label: "No priority" }]}
             />
+            <FilterSelect
+              label="Updated"
+              value={updatedWithin}
+              options={UPDATED.map((id) => ({ id, label: UPDATED_LABEL[id] }))}
+              onChange={setUpdatedWithin}
+            />
+            {updatedWithin === "custom" && (
+              <span className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                <label className="flex items-center gap-1">
+                  From
+                  <input type="date" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} className="min-h-9 rounded-lg border border-border bg-card px-2" />
+                </label>
+                <label className="flex items-center gap-1">
+                  To
+                  <input type="date" value={customTo} onChange={(e) => setCustomTo(e.target.value)} className="min-h-9 rounded-lg border border-border bg-card px-2" />
+                </label>
+              </span>
+            )}
           </FilterBar>
           <p className="mb-2 text-sm text-muted-foreground">
             {left} left · {seenBy}
@@ -361,6 +400,7 @@ function ProjectRow({ item, names, selected, onToggle, onOpen, onAssign }: RowPr
             </span>
           )}
           {done && item.done_at && <span className={cx(meta, "text-success")}>{[firstName(names.get(item.done_by ?? "")), when(item.done_at)].filter(Boolean).join(" · ")}</span>}
+          {!done && touchedAt(item) && <span className="text-muted-foreground">{updatedLabel(touchedAt(item), today())}</span>}
           {item.priority && (
             <span className={cx(meta, "font-medium", PRIORITY[item.priority].tone)}>
               <Flag className="size-3.5 fill-current" />

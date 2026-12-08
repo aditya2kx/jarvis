@@ -1317,6 +1317,7 @@ def test_a_project_is_apart_from_the_store_and_seen_only_by_its_members(env):
         {"title": "Order QR codes", "owners": ["m2"], "tags": ["Houston", "Mars"], "due": "2026-11-25"}]})
     item = made.get_json()["items"][0]
     assert (item["tags"], item["due"], item["status"], item["created_by"]) == (["Houston"], "2026-11-25", "open", "m2")
+    assert item["updated_at"] == item["created_at"]
     bad = c.post("/v1/projects/leads/items", json={"items": [{"title": "x", "owners": [env.boss["id"]]}]}, headers=lee)
     assert bad.status_code == 400
 
@@ -1325,8 +1326,23 @@ def test_a_project_is_apart_from_the_store_and_seen_only_by_its_members(env):
                    headers=lee).get_json()
     assert (done["status"], done["done_by"], done["title"]) == ("done", "cu77", "Order 20 QR codes")
     assert done["log"][-1]["was"] == {"title": "Order QR codes", "status": "open"}
+    assert done["updated_at"] > item["updated_at"]
     noted = c.post(f"/v1/projects/leads/items/{item['id']}/notes", json={"text": "Arrived"}, headers=sam).get_json()
     assert [(n["by"], n["text"]) for n in noted["notes"]] == [("m2", "Arrived")]
+    assert noted["updated_at"] >= done["updated_at"]
+
+    env.clock.at += datetime.timedelta(hours=1)
+    photoed = c.post(
+        f"/v1/projects/leads/items/{item['id']}/photo",
+        data={"photo": (io.BytesIO(JPEG), "shot.jpg", "image/jpeg")},
+        headers=sam,
+        content_type="multipart/form-data",
+    ).get_json()
+    assert photoed["updated_at"] > noted["updated_at"]
+    path = photoed["photos"][0]["path"]
+    env.clock.at += datetime.timedelta(minutes=5)
+    cleared = c.delete(f"/v1/projects/leads/items/{item['id']}/photos/{path}", headers=sam).get_json()
+    assert cleared["updated_at"] > photoed["updated_at"] and cleared["photos"] == []
 
     # Only its admin changes who is on it; Google sign-in follows, and the admin always stays.
     assert c.put("/v1/projects/leads/members", json={"members": []}, headers=sam).status_code == 403
@@ -1445,6 +1461,7 @@ def test_a_repeating_project_task_comes_back_due_on_its_next_day(env):
     nxt = env.tasks.docs.get(st.TRACKER_ITEMS, done["next_id"])
     assert (nxt["title"], nxt["due"], nxt["status"], nxt["owners"], nxt["priority"], nxt["repeat_of"]) == (
         "Weekly 1:1s", "2026-11-30", "open", ["cu77"], "high", item["id"])
+    assert nxt["updated_at"] == nxt["created_at"]
     # Undoing the tick takes back the untouched copy, so there is never a duplicate.
     c.patch(f"/v1/projects/leads/items/{item['id']}", json={"status": "open"}, headers=lee)
     assert env.tasks.docs.get(st.TRACKER_ITEMS, nxt["id"]) is None

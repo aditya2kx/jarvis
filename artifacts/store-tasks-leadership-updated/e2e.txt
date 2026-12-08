@@ -1,0 +1,5 @@
+Leadership Updated filter e2e (mock API :8092 + Vite :5176)
+filter7d old_visible=False fresh_visible=True
+filterCustom old_visible=False fresh_visible=True
+open_row_updated_labels=['Updated 9:00 AM\nHigh\nDue Mon, Dec 21', 'Updated 9:00 AM']
+E2E OK

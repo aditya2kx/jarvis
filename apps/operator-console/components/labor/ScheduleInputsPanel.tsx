@@ -1010,7 +1010,7 @@ export function ScheduleInputsPanel({
           <Section
             title="Weekly cap"
             hint={
-              rules.staffing.laborCapPct != null && rules.staffing.hardCap
+              cap && rules.staffing.hardCap
                 ? "Hard cap: the draft never goes past it, except for the minimum on the floor (then the week shows Over cap). Within it, in order: day and solo rules, busy hours, then new-hire training — only what's needed; the rest shows as unused. Weeks ADP already has over the cap get suggested cuts."
                 : "A ceiling, not a target: order-driven shifts stop at it. The staffing minimum and day rules are always drafted, even past it. Without a labor cap, the Weekly hours goal above is the ceiling."
             }
@@ -1034,14 +1034,16 @@ export function ScheduleInputsPanel({
                   onChange={(v) => setStaffing({ laborCapPct: Math.min(100, v) / 100 })}
                 />
               ) : null}
-              {rules.staffing.laborCapPct != null ? (
+              {cap ? (
                 <label className="flex items-center gap-2 text-xs text-muted-foreground">
                   <Switch
                     checked={rules.staffing.hardCap}
                     onCheckedChange={(on) => setStaffing({ hardCap: on })}
                     aria-label="Hard cap"
                   />
-                  Hard cap — only the minimum on the floor goes past it
+                  {cap.kind === "goal"
+                    ? "Hard cap on the weekly hours goal — only the minimum on the floor goes past it"
+                    : "Hard cap — only the minimum on the floor goes past it"}
                 </label>
               ) : null}
               <p className="text-sm font-medium tabular-nums text-foreground">{cap ? capLabel(cap) : "Not set"}</p>

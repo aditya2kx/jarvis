@@ -1656,7 +1656,7 @@ export function LaborCoveragePanel({
       }
       return counts;
     };
-    const hard = cap?.kind === "labor" && r.staffing.hardCap;
+    const hard = cap != null && r.staffing.hardCap;
     const ordersAt = (iso: string, min: number) => {
       const dow = isoWeekdayMon0(iso);
       const hour = Math.floor(min / 60);

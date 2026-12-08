@@ -3303,11 +3303,14 @@ gcloud logging read 'resource.labels.service_name="store-tasks-api" AND textPayl
   open sheet (photo required / recurring / delete). Named people add a task from the day list
   (**Add** in the header, **Add task** bottom-right on a phone, or **Add a task** at the end of the
   list); the bare shop identity cannot. `PATCH /v1/tasks/<id>` updates a one-day task (manager or creator).
-- **Austin (still on ClickUp):** the same Add / Edit work on today and later. A tick or person
-  set in the app stays unless ClickUp sets one (ClickUp's wins); nothing is reset at day end.
-  Tasks added in the app never go to ClickUp. **Edit task** on a ClickUp task edits its
-  definition here (title, shift, photo rule, delete from today on); ClickUp's own copy is untouched.
-  Shift summaries, missed-task alerts and the inventory count still read ClickUp only.
+- **Austin (cut over 2026-12-07):** ClickUp tasks and messaging are off; Austin days from
+  `cutover_date` are built and ticked here, people come from the hourly ADP directory sync (a
+  ClickUp nickname stays linked through `adp_name`). Closing counts feed inventory because the
+  Austin profile has `"closing_source": "store_tasks"` and the `bhaga-daily-refresh` job carries
+  `STORE_TASKS_API_URL` + `STORE_TASKS_INTERNAL_TOKEN` (set in `deploy.yml`). Austin shift/count
+  Slack posts need its channel added to `store-tasks-slack-channels`
+  (`{"houston": "...", "palmetto": "..."}`); until then Austin alerts are silent.
+  Earlier ClickUp days stay read-only history.
 - **Rotating the internal token:** add a secret version, redeploy (the workflow re-reads it and
   updates the scheduler job header).
 

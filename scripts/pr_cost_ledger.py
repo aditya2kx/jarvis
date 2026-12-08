@@ -905,8 +905,12 @@ def validate(pr: int, *, require_build: bool = False) -> tuple[bool, list[str]]:
             )
     # A Cursor agent (Cloud or an Agents Window chat on the Mac worker) is billed
     # per bc-id by cloud_agent.record_cost — already scoped to exactly one chat.
+    # An explicitly approximate manual record (record-build) is the documented fallback when the
+    # Cursor usage API is unreachable (DPoP tokens, Issue #609); a typed-in figure cannot
+    # double-count a parallel chat, so it satisfies this rule. Remove once capture-build works.
+    manual_approx = b.get("source") == "manual" and bool(b.get("approximate"))
     if (rec.get("session_started_at") and b.get("attribution_mode") != "conversation"
-            and b.get("source") not in AGENT_SCOPED_BUILD_SOURCES):
+            and b.get("source") not in AGENT_SCOPED_BUILD_SOURCES and not manual_approx):
         problems.append(
             "session_started_at is set but build was not conversation-scoped — "
             f"run `pr_cost_ledger.py sync --pr {pr}` after binding the chat"

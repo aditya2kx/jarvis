@@ -1,11 +1,13 @@
 import { ACTIVE_BASES } from "@/lib/restock/parse";
+import type { OrderRecoSlotLongRow } from "@/lib/inventory/orderRecoPivot";
 
 /**
  * Texas frozen-tub pool (Issue #599). HQ ships frozen tubs for both stores to the
  * Houston walk-in; Houston → Austin runs (Austin's restock actuals) move Austin's
  * share. Houston's closing count therefore includes tubs Austin has paid for and
- * not yet collected, so the pool is planned as one stock: Houston + Austin on hand,
- * drawn down by both stores' measured use.
+ * not yet collected, so the pool is planned as one stock: Houston + Austin Current
+ * Qty, drawn down by both stores' Avg/day — the same figures as each store's order
+ * table (Houston's Avg/day is already net of the runs, migration 104).
  */
 
 export const TEXAS_POOL = "texas";
@@ -15,13 +17,15 @@ export function tubWeightLbs(item: string): number {
   return item === "Açaí" ? 18 : 20;
 }
 
-export type PoolStore = "houston" | "palmetto";
+/** TOTAL weight adds a 50 lb pallet per 40 tubs, as in sp_refresh_order_reco. */
+function totalWeightLbs(tubs: number, weight: number): number {
+  return weight + 50 * Math.ceil(tubs / 40);
+}
 
-export interface PoolClosing {
-  store: PoolStore;
-  date: string;
+export interface StoreStock {
   item: string;
   qty: number;
+  avgPerDay: number | null;
 }
 
 /** A Houston → Austin run: leaves the Houston count, lands in Austin's. */
@@ -40,59 +44,44 @@ export interface PoolDelivery {
 }
 
 export interface PoolSettings {
-  reorderDays: number;
+  /** HQ delivers every this many weeks, counted from the last recorded delivery. */
+  everyWeeks: number;
+  /** Days from placing an HQ order to it landing in the walk-in. */
   leadDays: number;
-  targetDays: number;
-  triggerItems: string[];
+  /** Cover each delivery leaves beyond the next one. */
+  safetyDays: number;
+  /** Upcoming HQ deliveries planned. */
+  ordersAhead: number;
 }
 
 export const POOL_SETTING_KEYS = {
-  reorderDays: "reorder_days_of_cover",
+  everyWeeks: "hq_every_weeks",
   leadDays: "hq_lead_days",
-  targetDays: "order_target_days",
-  triggerItems: "trigger_items",
+  safetyDays: "hq_safety_days",
+  ordersAhead: "hq_orders_ahead",
 } as const;
 
 export const DEFAULT_POOL_SETTINGS: PoolSettings = {
-  reorderDays: 20,
+  everyWeeks: 4,
   leadDays: 20,
-  targetDays: 45,
-  triggerItems: ["Açaí", "Coconut", "Tropical", "Mango", "Pitaya"],
+  safetyDays: 14,
+  ordersAhead: 2,
 };
 
-/** Days of closings each store's use is measured over. */
-export const USE_WINDOW_DAYS = 14;
+export const MAX_ORDERS_AHEAD = 4;
 
 export function poolSettings(rows: { key: string; value: string }[]): PoolSettings {
   const byKey = new Map(rows.map((r) => [r.key, r.value]));
-  const num = (key: string, fallback: number) => {
-    const n = Number(byKey.get(key));
-    return Number.isFinite(n) && n > 0 ? n : fallback;
+  const num = (key: keyof PoolSettings) => {
+    const n = Number(byKey.get(POOL_SETTING_KEYS[key]));
+    return Number.isFinite(n) && n > 0 ? n : DEFAULT_POOL_SETTINGS[key];
   };
-  const items = byKey.get(POOL_SETTING_KEYS.triggerItems);
   return {
-    reorderDays: num(POOL_SETTING_KEYS.reorderDays, DEFAULT_POOL_SETTINGS.reorderDays),
-    leadDays: num(POOL_SETTING_KEYS.leadDays, DEFAULT_POOL_SETTINGS.leadDays),
-    targetDays: num(POOL_SETTING_KEYS.targetDays, DEFAULT_POOL_SETTINGS.targetDays),
-    triggerItems: items
-      ? items.split(",").map((s) => s.trim()).filter(Boolean)
-      : DEFAULT_POOL_SETTINGS.triggerItems,
+    everyWeeks: num("everyWeeks"),
+    leadDays: num("leadDays"),
+    safetyDays: num("safetyDays"),
+    ordersAhead: Math.min(MAX_ORDERS_AHEAD, Math.round(num("ordersAhead"))),
   };
-}
-
-export interface StoreUse {
-  /** Tubs per day, or null with fewer than two closings in the window. */
-  perDay: number | null;
-  from: string | null;
-  to: string | null;
-}
-
-export interface RiseFlag {
-  store: PoolStore;
-  date: string;
-  item: string;
-  /** Tubs the count rose by beyond what deliveries and runs explain. */
-  rise: number;
 }
 
 export interface PoolItemRow {
@@ -103,53 +92,37 @@ export interface PoolItemRow {
   houstonUse: number | null;
   austinUse: number | null;
   use: number | null;
-  daysOfCover: number | null;
-  trigger: boolean;
-  /** Pool stock left when an order placed today lands (HQ lead time from now). */
-  onHandAtArrival: number;
-  orderTubs: number;
-  afterRestock: number;
-  daysAfter: number | null;
-  orderHouston: number;
-  orderAustin: number;
+  daysLeft: number | null;
+  /** Next HQ delivery's order, split by each store's share of use. */
+  nextHouston: number;
+  nextAustin: number;
   delivered: number;
   invoicedHouston: number;
   invoicedAustin: number;
-  /** Houston's share of what was delivered, by measured use. */
+  /** Houston's share of what was delivered, by Avg/day. */
   fairHouston: number | null;
   /** fairHouston − invoicedHouston: tubs Houston should pay Austin for (negative: the reverse). */
   correctionTubs: number | null;
   correctionCents: number | null;
   /** Austin's paid-for tubs still in the Houston walk-in. */
   austinShareLeft: number;
-  /** Houston's count less Austin's tubs; negative once Houston is drawing on them. */
-  houstonShareLeft: number;
+}
+
+export interface HqSlot {
+  date: string;
+  /** Last day to place the order with HQ. */
+  orderBy: string;
+  /** A delivery recorded for this date: its tubs are the order. */
+  recorded: boolean;
 }
 
 export interface TexasPool {
   items: PoolItemRow[];
-  houstonAsOf: string | null;
-  austinAsOf: string | null;
-  /** Day the first trigger item reaches reorder cover (which already includes HQ lead time and margin). */
-  orderBy: string | null;
+  slots: HqSlot[];
+  /** Order-table rows for the HQ deliveries, in the store order table's long format. */
+  slotRows: OrderRecoSlotLongRow[];
   orderNow: boolean;
-  flags: RiseFlag[];
   correctionCents: number;
-}
-
-type Flow = Map<string, Map<string, number>>;
-
-function addFlow(flow: Flow, date: string, item: string, tubs: number) {
-  if (!flow.has(item)) flow.set(item, new Map());
-  const byDate = flow.get(item)!;
-  byDate.set(date, (byDate.get(date) ?? 0) + tubs);
-}
-
-/** Net tubs in (+) / out (−) of a store for item on dates in (after, upTo]. */
-function netFlow(flow: Flow, item: string, after: string, upTo: string): number {
-  let sum = 0;
-  for (const [d, t] of flow.get(item) ?? []) if (d > after && d <= upTo) sum += t;
-  return sum;
 }
 
 function daysBetween(a: string, b: string): number {
@@ -163,109 +136,54 @@ export function addDays(date: string, n: number): string {
 }
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
-
-function storeSeries(closings: PoolClosing[], store: PoolStore) {
-  const byItem = new Map<string, { date: string; qty: number }[]>();
-  for (const c of closings) {
-    if (c.store !== store) continue;
-    if (!byItem.has(c.item)) byItem.set(c.item, []);
-    byItem.get(c.item)!.push({ date: c.date, qty: c.qty });
-  }
-  for (const s of byItem.values()) s.sort((a, b) => a.date.localeCompare(b.date));
-  return byItem;
-}
+const round2 = (n: number) => Math.round(n * 100) / 100;
 
 /**
- * Use over the last USE_WINDOW_DAYS of closings: (first count + tubs in − tubs out −
- * last count) ÷ days. Measured end to end, so the day a run lands on doesn't matter and
- * Houston's whole-tub counts (flat for days, then a step down) aren't read as zero use.
- * Austin passes its Order Assistant Avg/day instead: its counts have one-day miscounts
- * that the Order Assistant's outlier filter and per-day overrides already handle.
+ * Upcoming HQ delivery dates: recorded deliveries from today on, then every
+ * `everyWeeks` from the last recorded one — never sooner than an order placed
+ * today can land.
  */
-function useOver(series: { date: string; qty: number }[] | undefined, flow: Flow, item: string): StoreUse {
-  if (!series || series.length < 2) return { perDay: null, from: null, to: null };
-  const last = series[series.length - 1];
-  const windowStart = addDays(last.date, -USE_WINDOW_DAYS);
-  const first = series.find((s) => s.date >= windowStart)!;
-  const days = daysBetween(first.date, last.date);
-  if (days <= 0) return { perDay: null, from: null, to: null };
-  const used = first.qty + netFlow(flow, item, first.date, last.date) - last.qty;
-  return { perDay: Math.max(0, used) / days, from: first.date, to: last.date };
-}
-
-function rises(
-  series: Map<string, { date: string; qty: number }[]>,
-  flow: Flow,
-  store: PoolStore,
-): RiseFlag[] {
-  const out: RiseFlag[] = [];
-  for (const [item, s] of series) {
-    for (let i = 1; i < s.length; i++) {
-      const expected = s[i - 1].qty + netFlow(flow, item, s[i - 1].date, s[i].date);
-      const rise = s[i].qty - expected;
-      if (rise >= 1) out.push({ store, date: s[i].date, item, rise: round1(rise) });
-    }
+export function hqSchedule(deliveryDates: string[], settings: PoolSettings, today: string): HqSlot[] {
+  const step = Math.max(1, Math.round(settings.everyWeeks * 7));
+  const recorded = [...new Set(deliveryDates)].filter((d) => d >= today).sort();
+  const last = [...new Set(deliveryDates)].sort().pop() ?? today;
+  const earliest = addDays(today, settings.leadDays);
+  const dates = [...recorded];
+  let next = addDays(last, step);
+  while (next < earliest) next = addDays(next, step);
+  while (dates.length < settings.ordersAhead) {
+    dates.push(next);
+    next = addDays(next, step);
   }
-  return out;
+  return dates.slice(0, Math.max(settings.ordersAhead, recorded.length)).map((date) => ({
+    date,
+    orderBy: addDays(date, -settings.leadDays),
+    recorded: recorded.includes(date),
+  }));
 }
 
 export function texasPool(input: {
-  closings: PoolClosing[];
+  houston: StoreStock[];
+  austin: StoreStock[];
   runs: PoolRun[];
   deliveries: PoolDelivery[];
   settings: PoolSettings;
   today: string;
-  /** Austin's Order Assistant Avg/day per base; a base missing here falls back to drawdown. */
-  austinAvgPerDay?: Record<string, number | null>;
 }): TexasPool {
-  const { closings, runs, deliveries, settings, today, austinAvgPerDay = {} } = input;
+  const { houston, austin, runs, deliveries, settings, today } = input;
   const items = ACTIVE_BASES.filter((b) => deliveries.some((d) => d.item === b));
   const poolStart = deliveries.reduce<string | null>((m, d) => (m && m < d.date ? m : d.date), null);
+  const stock = (rows: StoreStock[], item: string) => rows.find((r) => r.item === item);
 
-  const houstonFlow: Flow = new Map();
-  const austinFlow: Flow = new Map();
-  for (const d of deliveries) addFlow(houstonFlow, d.date, d.item, d.austinTubs + d.houstonTubs);
-  for (const r of runs) {
-    addFlow(houstonFlow, r.date, r.item, -r.tubs);
-    addFlow(austinFlow, r.date, r.item, r.tubs);
-  }
-
-  const houston = storeSeries(closings, "houston");
-  const austin = storeSeries(closings, "palmetto");
-  const latest = (s: Map<string, { date: string }[]>) =>
-    [...s.values()].reduce<string | null>((m, v) => {
-      const d = v[v.length - 1]?.date ?? null;
-      return d && (!m || d > m) ? d : m;
-    }, null);
-  const houstonAsOf = latest(houston);
-  const austinAsOf = latest(austin);
-
-  const orderBys: string[] = [];
   const rows: PoolItemRow[] = items.map((item) => {
-    const h = houston.get(item);
-    const a = austin.get(item);
-    const houstonOnHand = h?.[h.length - 1]?.qty ?? 0;
-    const austinOnHand = a?.[a.length - 1]?.qty ?? 0;
+    const h = stock(houston, item);
+    const a = stock(austin, item);
+    const houstonOnHand = h?.qty ?? 0;
+    const austinOnHand = a?.qty ?? 0;
     const onHand = houstonOnHand + austinOnHand;
-    const hu = useOver(h, houstonFlow, item).perDay;
-    const au = austinAvgPerDay[item] ?? useOver(a, austinFlow, item).perDay;
+    const hu = h?.avgPerDay ?? null;
+    const au = a?.avgPerDay ?? null;
     const use = hu == null && au == null ? null : (hu ?? 0) + (au ?? 0);
-    const daysOfCover = use && use > 0 ? onHand / use : null;
-    const trigger = settings.triggerItems.includes(item);
-    if (trigger && daysOfCover != null) {
-      const asOf = [houstonAsOf, austinAsOf].filter(Boolean).sort().pop() ?? today;
-      orderBys.push(addDays(asOf, Math.floor(daysOfCover - settings.reorderDays)));
-    }
-
-    let orderTubs = 0;
-    let orderHouston = 0;
-    let orderAustin = 0;
-    const onHandAtArrival = use && use > 0 ? Math.max(0, onHand - settings.leadDays * use) : onHand;
-    if (use && use > 0) {
-      orderTubs = Math.max(0, Math.ceil(settings.targetDays * use - onHandAtArrival));
-      orderAustin = Math.round((orderTubs * (au ?? 0)) / use);
-      orderHouston = orderTubs - orderAustin;
-    }
 
     const mine = deliveries.filter((d) => d.item === item);
     const invoicedHouston = mine.reduce((s, d) => s + d.houstonTubs, 0);
@@ -280,7 +198,6 @@ export function texasPool(input: {
     const ran = runs
       .filter((r) => r.item === item && poolStart != null && r.date >= poolStart)
       .reduce((s, r) => s + r.tubs, 0);
-    const austinShareLeft = invoicedAustin - ran;
 
     return {
       item,
@@ -290,66 +207,119 @@ export function texasPool(input: {
       houstonUse: hu,
       austinUse: au,
       use,
-      daysOfCover,
-      trigger,
-      onHandAtArrival,
-      orderTubs,
-      afterRestock: onHandAtArrival + orderTubs,
-      daysAfter: use && use > 0 ? (onHandAtArrival + orderTubs) / use : null,
-      orderHouston,
-      orderAustin,
+      daysLeft: use && use > 0 ? onHand / use : null,
+      nextHouston: 0,
+      nextAustin: 0,
       delivered,
       invoicedHouston,
       invoicedAustin,
       fairHouston,
       correctionTubs,
       correctionCents,
-      austinShareLeft,
-      houstonShareLeft: round1(houstonOnHand - austinShareLeft),
+      austinShareLeft: invoicedAustin - ran,
     };
   });
 
-  const inPool = (f: RiseFlag) => items.includes(f.item as (typeof items)[number]) && (!poolStart || f.date > poolStart);
-  const orderBy = orderBys.sort()[0] ?? null;
-  const flags = [...rises(houston, houstonFlow, "houston"), ...rises(austin, austinFlow, "palmetto")]
-    .filter(inPool)
-    .sort((x, y) => y.date.localeCompare(x.date) || x.item.localeCompare(y.item));
+  const slots = hqSchedule(
+    deliveries.map((d) => d.date),
+    settings,
+    today,
+  );
+  const step = Math.max(1, Math.round(settings.everyWeeks * 7));
+  const slotRows: OrderRecoSlotLongRow[] = [];
+  const prevAfter = new Map<string, number>();
+  slots.forEach((slot, i) => {
+    const since = i === 0 ? today : slots[i - 1].date;
+    const coverDays = (i + 1 < slots.length ? daysBetween(slot.date, slots[i + 1].date) : step) + settings.safetyDays;
+    const recordedTubs = (item: string) =>
+      deliveries
+        .filter((d) => d.date === slot.date && d.item === item)
+        .reduce((s, d) => s + d.austinTubs + d.houstonTubs, 0);
+    const out = rows.map((r) => {
+      const use = r.use ?? 0;
+      const start = i === 0 ? r.onHand : prevAfter.get(r.item) ?? 0;
+      const onHand = round2(Math.max(0, start - daysBetween(since, slot.date) * use));
+      const orderTubs = slot.recorded
+        ? recordedTubs(r.item)
+        : use > 0
+          ? Math.max(0, Math.ceil(coverDays * use - onHand))
+          : 0;
+      const after = round2(onHand + orderTubs);
+      prevAfter.set(r.item, after);
+      if (i === 0 && use > 0) {
+        r.nextAustin = Math.round((orderTubs * (r.austinUse ?? 0)) / use);
+        r.nextHouston = orderTubs - r.nextAustin;
+      }
+      return {
+        Item: r.item,
+        Slot: i + 1,
+        delivery_date: slot.date,
+        "Current Qty": round2(r.onHand),
+        "Avg per day": round2(use),
+        "Days left": r.daysLeft == null ? null : round1(r.daysLeft),
+        "On Hand at Restock": onHand,
+        "Order Tubs": orderTubs,
+        "Order Weight lbs": orderTubs * tubWeightLbs(r.item),
+        "After Restock": after,
+        "Days Left After Restock": use > 0 ? round1(after / use) : null,
+        Source: slot.recorded ? ("Actuals" as const) : ("Estimated" as const),
+        _ord: 0,
+      };
+    });
+    slotRows.push(...out, totalRow(out, slot.date, i + 1, slot.recorded));
+  });
 
   return {
     items: rows,
-    houstonAsOf,
-    austinAsOf,
-    orderBy,
-    orderNow: orderBy != null && orderBy <= today,
-    flags,
+    slots,
+    slotRows,
+    orderNow: slots[0] != null && !slots[0].recorded && slots[0].orderBy <= today,
     correctionCents: rows.reduce((s, r) => s + (r.correctionCents ?? 0), 0),
   };
 }
 
-export interface RunRow {
-  item: string;
-  austinOnHand: number;
-  austinUse: number | null;
-  austinDaysLeft: number | null;
-  /** Whole tubs to take from the Houston walk-in today. */
-  run: number;
-  austinDaysAfter: number | null;
-  houstonOnHand: number;
+function totalRow(
+  rows: OrderRecoSlotLongRow[],
+  date: string,
+  slot: number,
+  recorded: boolean,
+): OrderRecoSlotLongRow {
+  const sum = (k: keyof OrderRecoSlotLongRow) => rows.reduce((s, r) => s + Number(r[k] ?? 0), 0);
+  const qty = sum("Current Qty");
+  const use = sum("Avg per day");
+  const tubs = sum("Order Tubs");
+  const after = sum("After Restock");
+  return {
+    Item: "TOTAL",
+    Slot: slot,
+    delivery_date: date,
+    "Current Qty": round2(qty),
+    "Avg per day": round2(use),
+    "Days left": use > 0 ? round1(qty / use) : null,
+    "On Hand at Restock": round2(sum("On Hand at Restock")),
+    "Order Tubs": tubs,
+    "Order Weight lbs": totalWeightLbs(tubs, sum("Order Weight lbs")),
+    "After Restock": round2(after),
+    "Days Left After Restock": use > 0 ? round1(after / use) : null,
+    Source: recorded ? "Actuals" : "Estimated",
+    _ord: 1,
+  };
 }
 
 export interface AustinRun {
-  rows: RunRow[];
+  date: string;
   capacity: number;
-  austinOnHand: number;
+  /** Order-table rows for the run, in the store order table's long format. */
+  slotRows: OrderRecoSlotLongRow[];
   run: number;
 }
 
 /**
- * A Houston → Austin run today: fill Austin's freezer to capacity so every flavor ends
+ * A Houston → Austin run today: fill Austin's freezer to capacity so every base ends
  * on the same days of cover (water-fill, like the Order Assistant's capacity cap), never
  * taking more whole tubs than Houston has.
  */
-export function austinRunToday(items: PoolItemRow[], capacity: number): AustinRun {
+export function austinRunToday(items: PoolItemRow[], capacity: number, today: string): AustinRun {
   const austinOnHand = items.reduce((s, i) => s + i.austinOnHand, 0);
   const used = items.filter((i) => (i.austinUse ?? 0) > 0);
   const filled = (days: number) =>
@@ -362,18 +332,26 @@ export function austinRunToday(items: PoolItemRow[], capacity: number): AustinRu
     if (filled(mid) <= room) lo = mid;
     else hi = mid;
   }
-  const rows = items.map((i) => {
+  const rows: OrderRecoSlotLongRow[] = items.map((i) => {
     const u = i.austinUse ?? 0;
     const run = u > 0 ? Math.min(Math.floor(Math.max(0, lo * u - i.austinOnHand) + 1e-6), Math.floor(i.houstonOnHand)) : 0;
+    const after = round2(i.austinOnHand + run);
     return {
-      item: i.item,
-      austinOnHand: i.austinOnHand,
-      austinUse: i.austinUse,
-      austinDaysLeft: u > 0 ? i.austinOnHand / u : null,
-      run,
-      austinDaysAfter: u > 0 ? (i.austinOnHand + run) / u : null,
-      houstonOnHand: i.houstonOnHand,
+      Item: i.item,
+      Slot: 1,
+      delivery_date: today,
+      "Current Qty": round2(i.austinOnHand),
+      "Avg per day": round2(u),
+      "Days left": u > 0 ? round1(i.austinOnHand / u) : null,
+      "On Hand at Restock": round2(i.austinOnHand),
+      "Order Tubs": run,
+      "Order Weight lbs": run * tubWeightLbs(i.item),
+      "After Restock": after,
+      "Days Left After Restock": u > 0 ? round1(after / u) : null,
+      Source: "Estimated" as const,
+      _ord: 0,
     };
   });
-  return { rows, capacity, austinOnHand, run: rows.reduce((s, r) => s + r.run, 0) };
+  const total = totalRow(rows, today, 1, false);
+  return { date: today, capacity, slotRows: [...rows, total], run: Number(total["Order Tubs"]) };
 }

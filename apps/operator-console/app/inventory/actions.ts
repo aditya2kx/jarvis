@@ -31,7 +31,7 @@ import {
 } from "@/lib/bhaga/orderReco";
 import type { OrderRecoChange, OrderRecoStatus } from "@/lib/inventory/orderRecoStatus";
 import { ACTIVE_BASES, type RestockRow } from "@/lib/restock/parse";
-import { POOL_SETTING_KEYS, TEXAS_POOL, type PoolSettings } from "@/lib/inventory/texasPool";
+import { MAX_ORDERS_AHEAD, POOL_SETTING_KEYS, TEXAS_POOL, type PoolSettings } from "@/lib/inventory/texasPool";
 import { okAck, failAck, type ActionAck } from "@/lib/actions/types";
 import { FEATURES } from "@/lib/config/features";
 import { CADENCE_WEEKDAYS, MAX_HORIZON } from "@/lib/inventory/restockHorizon";
@@ -430,17 +430,19 @@ export async function setPoolSettingsAction(changes: Partial<PoolSettings>): Pro
   const denied = await actionDenied("setPoolSettingsAction");
   if (denied) return denied;
   try {
+    const limits: Record<keyof PoolSettings, number> = {
+      everyWeeks: 26,
+      leadDays: 90,
+      safetyDays: 90,
+      ordersAhead: MAX_ORDERS_AHEAD,
+    };
     const writes: [string, string][] = [];
-    for (const k of ["reorderDays", "leadDays", "targetDays"] as const) {
+    for (const k of Object.keys(limits) as (keyof PoolSettings)[]) {
       const v = changes[k];
       if (v === undefined) continue;
-      if (!Number.isFinite(v) || v <= 0 || v > 365) throw new Error("Days must be between 1 and 365.");
+      if (!Number.isFinite(v) || v <= 0 || v > limits[k]) throw new Error(`${k} must be between 1 and ${limits[k]}.`);
+      if (k === "ordersAhead" && !Number.isInteger(v)) throw new Error("Deliveries ahead must be a whole number.");
       writes.push([POOL_SETTING_KEYS[k], String(v)]);
-    }
-    if (changes.triggerItems) {
-      const bad = changes.triggerItems.filter((i) => !(ACTIVE_BASES as readonly string[]).includes(i));
-      if (bad.length || changes.triggerItems.length === 0) throw new Error("Pick at least one known flavor.");
-      writes.push([POOL_SETTING_KEYS.triggerItems, changes.triggerItems.join(",")]);
     }
     const by = await operatorEmail();
     for (const [key, value] of writes) await setPoolSetting(TEXAS_POOL, key, value, by);

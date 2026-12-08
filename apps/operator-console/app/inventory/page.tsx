@@ -345,7 +345,7 @@ async function TexasInventory({ canPool }: { canPool: boolean }) {
                 <PoolDeliveryDrawer
                   bases={ACTIVE_BASES}
                   proposed={Object.fromEntries(
-                    view.pool.items.map((i) => [i.item, { austin: i.orderAustin, houston: i.orderHouston }]),
+                    view.pool.items.map((i) => [i.item, { austin: i.nextAustin, houston: i.nextHouston }]),
                   )}
                   prices={Object.fromEntries(prices)}
                   recorded={view.deliveries}

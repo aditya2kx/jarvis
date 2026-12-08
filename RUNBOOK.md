@@ -2677,19 +2677,28 @@ void + re-issue triples; unnamed KDS tickets in the same second), so they load v
 Pipeline reads `store_config` via `core.store_config.get_config(store, key)` — BQ first, Sheet as
 fallback while the BQ table is being seeded. After seeding, Sheet config becomes display-only.
 
-> **Texas tub pool (migration 103, Issue #599)** — HQ ships both stores' frozen tubs to the Houston
-> walk-in; Houston → Austin runs stay Austin restock actuals (`bhaga.inventory_restock_orders`).
+> **Texas tub pool (migrations 103–104, Issue #599)** — HQ ships both stores' frozen tubs to the
+> Houston walk-in; Houston → Austin runs stay Austin restock actuals (`bhaga.inventory_restock_orders`).
 > Pick **Texas** in the store switcher on `/inventory` (offered on that page only; elsewhere it reads
-> as Austin). It shows **Run to Austin today** — tubs to take from the walk-in so Austin's freezer is
-> full (`order_reco_max_tubs` in Austin's `store_config`) with every flavor on the same days of cover,
-> capped at what Houston holds — then on hand (Houston + Austin counts), use per store (Houston: 14-day drawdown of its counts net of deliveries and runs;
-> Austin: its Order Assistant Avg/day), days of cover, the order-by date, the order to place today
-> split by use, who pays for what against the invoiced split, and counts that rose with no delivery.
-> **Record HQ delivery…** writes `bhaga.inventory_pool_deliveries`; the settings button writes
-> `bhaga.inventory_pool_settings` (`reorder_days_of_cover` 20, `hq_lead_days` 20,
-> `order_target_days` 45, `trigger_items`). Both tables are append-only and shared by both stores
-> (always the default dataset): a correction is a new row and the latest per key wins. Read the
-> history with `SELECT * FROM bhaga.inventory_pool_deliveries ORDER BY recorded_at DESC`.
+> as Austin). Both tables are the store order table: **Run to Austin** (today's run from the walk-in,
+> filling Austin's freezer — `order_reco_max_tubs` in Austin's `store_config` — evenly by days of
+> cover, capped at what Houston holds) and **HQ order** (Current Qty = Houston + Austin, Avg/day =
+> both stores' Order Assistant Avg/day, one column group per upcoming HQ delivery with its order-by
+> date). Then who pays for what (next order split by use, delivered vs invoiced) and the movements.
+> HQ deliveries repeat every `hq_every_weeks` from the last recorded one, no sooner than
+> `hq_lead_days` from today; each covers the days to the next plus `hq_safety_days`;
+> `hq_orders_ahead` deliveries are planned. **Record HQ delivery…** writes
+> `bhaga.inventory_pool_deliveries`; the **HQ: every N wks** button writes
+> `bhaga.inventory_pool_settings` (defaults 4 weeks, 20, 14, 2). Both tables are append-only and shared
+> by both stores (always the default dataset): a correction is a new row and the latest per key wins.
+> Read the history with `SELECT * FROM bhaga.inventory_pool_deliveries ORDER BY recorded_at DESC`.
+>
+> **Avg/day and miscounts (migration 104)** — in every store, a count that jumps or dips by a tub and is
+> back the next closing (3 → 5 → 3) is tagged **miscount** in Base usage by day and skipped. Houston's
+> `store_config` has `usage_count_whole_tubs = true` (a flat day is real zero use, and use is measured
+> across a skipped miscount) and `supplies_store = palmetto` (runs to Austin are not Houston use).
+> Migrations run on deploy for the Austin dataset only — apply them to `bhaga_houston` with
+> `BHAGA_BQ_DATASET=bhaga_houston` and the same `ensure_schema` call.
 
 > **`order_reco_max_tubs` (default `120`, Issue #137)** — the freezer capacity ceiling for the
 > dual-date Order Recommendation (Grafana panels 81/82). Change it with

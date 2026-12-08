@@ -21,6 +21,8 @@ import { DAYS_LEFT_THRESHOLDS } from "@/lib/inventory/daysLeft";
 import { formatDate, formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
+const NO_NOTES: Record<string, string> = {};
+
 /**
  * Dual-date reco table with Order Tubs click → batch estimate drawer (Issue #225)
  * and Current Qty click → batch override Sheet (Issue #240; an override lasts
@@ -34,6 +36,8 @@ export function OrderRecoTable({
   manualQtyItems = [],
   maxTubs,
   writable,
+  slotPrefix = "Delivery",
+  slotNotes = NO_NOTES,
 }: {
   dates: string[];
   estimatedDates: string[];
@@ -42,6 +46,10 @@ export function OrderRecoTable({
   manualQtyItems?: string[];
   maxTubs?: number;
   writable: boolean;
+  /** Group header word before each date ("Delivery Dec 11"). */
+  slotPrefix?: string;
+  /** Extra header text per date, after the date. */
+  slotNotes?: Record<string, string>;
 }) {
   const estimatedSet = useMemo(
     () => new Set(estimatedDates.map((d) => normalizeDeliveryDate(d))),
@@ -185,7 +193,9 @@ export function OrderRecoTable({
       // still says which delivery it means once "On hand" has scrolled out of view.
       cols.push({
         id: `delivery-${slot}`,
-        header: `Delivery ${dateLabel}${isEstimated ? " (estimated)" : ""}`,
+        header: `${slotPrefix} ${dateLabel}${isEstimated ? " (estimated)" : ""}${
+          slotNotes[date] ? ` · ${slotNotes[date]}` : ""
+        }`,
         columns: [
           {
             accessorKey: `On Hand ${slot}`,
@@ -282,7 +292,7 @@ export function OrderRecoTable({
     });
 
     return cols;
-  }, [dates, estimatedSet, manualQtySet, writable]);
+  }, [dates, estimatedSet, manualQtySet, writable, slotPrefix, slotNotes]);
 
   return (
     <>

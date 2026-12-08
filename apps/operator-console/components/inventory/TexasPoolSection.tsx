@@ -4,52 +4,26 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { Badge } from "@/components/ui/badge";
 import { DataTable } from "@/components/tables/DataTable";
 import { InfoNote } from "@/components/shell/InfoNote";
+import { OrderRecoTable } from "@/components/inventory/OrderRecoTable";
 import { formatCents, formatDate } from "@/lib/format";
 import type { PoolDeliveryRow, RestockActualsRow } from "@/lib/bq/queries";
-import { DAYS_LEFT_THRESHOLDS } from "@/lib/inventory/daysLeft";
-import {
-  addDays,
-  tubWeightLbs,
-  type AustinRun,
-  type PoolSettings,
-  type TexasPool,
-} from "@/lib/inventory/texasPool";
+import { pivotOrderRecoSlots } from "@/lib/inventory/orderRecoPivot";
+import type { AustinRun, PoolSettings, TexasPool } from "@/lib/inventory/texasPool";
 
 type Row = Record<string, string | number | null>;
 
 const qty = { kind: "number" as const, digits: 1 };
 const whole = { kind: "number" as const, digits: 0 };
-const days = { kind: "number" as const, digits: 1, thresholds: DAYS_LEFT_THRESHOLDS };
-
-// Same columns, order, formats and colours as the store order table (OrderRecoTable):
-// Item · Current Qty · Avg/day · Days left, then one dated group per delivery.
-function deliveryColumns(group: string, extra: ColumnDef<Row>[] = []): ColumnDef<Row>[] {
-  return [
-    { accessorKey: "Item", header: "Item" },
-    { accessorKey: "Current Qty", header: "Current Qty", meta: { format: qty } },
-    { accessorKey: "Avg per day", header: "Avg/day", meta: { format: { kind: "number", digits: 2 } } },
-    { accessorKey: "Days left", header: "Days left", meta: { format: days } },
-    {
-      id: "delivery",
-      header: group,
-      columns: [
-        { accessorKey: "On hand", header: "On hand", meta: { format: qty } },
-        { accessorKey: "Order tubs", header: "Order tubs", meta: { format: whole } },
-        { accessorKey: "Order weight", header: "Order weight (lbs)", meta: { format: whole } },
-        { accessorKey: "After restock", header: "After restock", meta: { format: qty } },
-        { accessorKey: "Days left after", header: "Days left after", meta: { format: days } },
-        ...extra,
-      ],
-    },
-  ];
-}
+const perDay = { kind: "number" as const, digits: 2 };
 
 const splitColumns: ColumnDef<Row>[] = [
   { accessorKey: "Item", header: "Item" },
   { accessorKey: "Houston qty", header: "Houston qty", meta: { format: qty } },
   { accessorKey: "Austin qty", header: "Austin qty", meta: { format: qty } },
-  { accessorKey: "Houston/day", header: "Houston/day", meta: { format: { kind: "number", digits: 2 } } },
-  { accessorKey: "Austin/day", header: "Austin/day", meta: { format: { kind: "number", digits: 2 } } },
+  { accessorKey: "Houston/day", header: "Houston/day", meta: { format: perDay } },
+  { accessorKey: "Austin/day", header: "Austin/day", meta: { format: perDay } },
+  { accessorKey: "Next Houston", header: "Next order: Houston", meta: { format: whole } },
+  { accessorKey: "Next Austin", header: "Next order: Austin", meta: { format: whole } },
   { accessorKey: "Delivered", header: "Delivered", meta: { format: whole } },
   { accessorKey: "Invoiced Houston", header: "Invoiced Houston", meta: { format: whole } },
   { accessorKey: "Invoiced Austin", header: "Invoiced Austin", meta: { format: whole } },
@@ -73,76 +47,40 @@ function sum(rows: Row[], key: string): number | null {
   return vals.length ? vals.reduce((a, b) => a + b, 0) : null;
 }
 
-/** Biggest stock first, TOTAL last — the store order table's order. */
-function withTotal(rows: Row[], keys: string[]): Row[] {
-  const sorted = [...rows].sort((a, b) => Number(b["Current Qty"] ?? 0) - Number(a["Current Qty"] ?? 0));
-  if (!sorted.length) return sorted;
-  const total: Row = { Item: "TOTAL", ...Object.fromEntries(keys.map((k) => [k, sum(rows, k)])) };
-  const use = Number(total["Avg per day"] ?? 0);
-  if (use > 0 && "Days left" in rows[0]) {
-    total["Days left"] = Number(total["Current Qty"] ?? 0) / use;
-    total["Days left after"] = Number(total["After restock"] ?? 0) / use;
-  }
-  return [...sorted, total];
-}
-
 export function TexasPoolSection({
   pool,
   settings,
   deliveries,
   runs,
   run,
-  today,
 }: {
   pool: TexasPool;
   settings: PoolSettings;
   deliveries: PoolDeliveryRow[];
   runs: RestockActualsRow[];
   run: AustinRun;
-  today: string;
 }) {
+  if (pool.items.length === 0) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        No HQ delivery recorded yet — record one to start the pool.
+      </p>
+    );
+  }
   const bases = pool.items.map((i) => i.item);
+  const hqDates = pool.slots.map((s) => s.date);
+  const next = pool.slots[0];
 
-  const runRows = withTotal(
-    run.rows.map((r) => ({
-      Item: r.item,
-      "Current Qty": r.austinOnHand,
-      "Avg per day": r.austinUse,
-      "Days left": r.austinDaysLeft,
-      "On hand": r.austinOnHand,
-      "Order tubs": r.run,
-      "Order weight": r.run * tubWeightLbs(r.item),
-      "After restock": r.austinOnHand + r.run,
-      "Days left after": r.austinDaysAfter,
-    })),
-    ["Current Qty", "Avg per day", "On hand", "Order tubs", "Order weight", "After restock"],
-  );
-
-  const hqRows = withTotal(
-    pool.items.map((i) => ({
+  const splitData: Row[] = [...pool.items]
+    .sort((a, b) => b.onHand - a.onHand)
+    .map((i) => ({
       Item: i.item,
-      "Current Qty": i.onHand,
-      "Avg per day": i.use,
-      "Days left": i.daysOfCover,
-      "On hand": i.onHandAtArrival,
-      "Order tubs": i.orderTubs,
-      "Order weight": i.orderTubs * tubWeightLbs(i.item),
-      "After restock": i.afterRestock,
-      "Days left after": i.daysAfter,
-      Houston: i.orderHouston,
-      Austin: i.orderAustin,
-    })),
-    ["Current Qty", "Avg per day", "On hand", "Order tubs", "Order weight", "After restock", "Houston", "Austin"],
-  );
-
-  const splitRows = withTotal(
-    pool.items.map((i) => ({
-      Item: i.item,
-      "Current Qty": i.onHand,
       "Houston qty": i.houstonOnHand,
       "Austin qty": i.austinOnHand,
       "Houston/day": i.houstonUse,
       "Austin/day": i.austinUse,
+      "Next Houston": i.nextHouston,
+      "Next Austin": i.nextAustin,
       Delivered: i.delivered,
       "Invoiced Houston": i.invoicedHouston,
       "Invoiced Austin": i.invoicedAustin,
@@ -150,12 +88,19 @@ export function TexasPoolSection({
       "Correction tubs": i.correctionTubs,
       Correction: i.correctionCents,
       "Austin's left": i.austinShareLeft,
-    })),
-    [
-      "Houston qty", "Austin qty", "Houston/day", "Austin/day", "Delivered", "Invoiced Houston",
-      "Invoiced Austin", "Houston by use", "Correction tubs", "Correction", "Austin's left",
-    ],
-  );
+    }));
+  const splitRows: Row[] = [
+    ...splitData,
+    {
+      Item: "TOTAL",
+      ...Object.fromEntries(
+        splitColumns.slice(1).map((c) => {
+          const key = (c as { accessorKey: string }).accessorKey;
+          return [key, sum(splitData, key)];
+        }),
+      ),
+    },
+  ];
 
   const movements = new Map<string, Row>();
   const move = (date: string, label: string, item: string, n: number) => {
@@ -168,87 +113,77 @@ export function TexasPoolSection({
     row[item] = Number(row[item] ?? 0) + n;
     row.TOTAL = Number(row.TOTAL ?? 0) + n;
   };
-  const poolStart = deliveries.map((d) => d.delivery_date).sort()[0];
   for (const d of deliveries) {
     move(d.delivery_date, "HQ → Houston walk-in", d.item, Number(d.austin_tubs) + Number(d.houston_tubs));
   }
-  for (const r of runs) {
-    if (poolStart && r.delivery_date >= poolStart) {
-      move(r.delivery_date, "Houston → Austin run", r.item, Number(r.quantity_tubs ?? 0));
-    }
-  }
+  for (const r of runs) move(r.delivery_date, "Houston → Austin run", r.item, Number(r.quantity_tubs ?? 0));
   const movementRows = [...movements.values()].sort((a, b) => String(b.date).localeCompare(String(a.date)));
-
-  const status = pool.orderNow ? (
-    <Badge variant="destructive">Order now</Badge>
-  ) : pool.orderBy ? (
-    <Badge variant="outline">Order by {formatDate(pool.orderBy)}</Badge>
-  ) : null;
-
-  if (pool.items.length === 0) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        No HQ delivery recorded yet — record one to start the pool.
-      </p>
-    );
-  }
 
   return (
     <div data-testid="texas-pool" className="flex flex-col gap-6">
       <section data-testid="austin-run" className="flex flex-col gap-2">
         <h2 className="text-sm font-semibold text-foreground">Run to Austin</h2>
         <p className="text-xs text-muted-foreground">
-          Austin&apos;s stock, and the run from the Houston walk-in that fills Austin&apos;s freezer
-          {` (${run.capacity} tubs) `}with every base on the same days of cover — never more than
-          Houston holds. Record a run on Austin&apos;s page as that date&apos;s Actuals.
+          Austin&apos;s order table for a run from the Houston walk-in today: it fills Austin&apos;s
+          freezer{` (${run.capacity} tubs) `}with every base on the same days of cover, never more
+          than Houston holds. Record a run on Austin&apos;s page as that date&apos;s Actuals.
         </p>
-        <DataTable
-          columns={deliveryColumns(`Run ${formatDate(today)} (Houston → Austin)`)}
-          data={runRows}
-          pinLeft={["Item", "Current Qty", "Avg per day"]}
+        <OrderRecoTable
+          dates={[run.date]}
+          estimatedDates={[]}
+          rows={pivotOrderRecoSlots([run.date], run.slotRows)}
+          slotPrefix="Run"
+          slotNotes={{ [run.date]: "Houston → Austin" }}
+          writable={false}
         />
       </section>
 
       <section className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-sm font-semibold text-foreground">HQ order</h2>
-          {status}
+          {next && !next.recorded ? (
+            pool.orderNow ? (
+              <Badge variant="destructive">Order now</Badge>
+            ) : (
+              <Badge variant="outline">Order by {formatDate(next.orderBy)}</Badge>
+            )
+          ) : null}
         </div>
         <p className="text-xs text-muted-foreground">
-          Both stores together: Current Qty = Houston walk-in + Austin, Avg/day = both stores&apos;
-          use (Houston count {pool.houstonAsOf ? formatDate(pool.houstonAsOf) : "—"}, Austin count{" "}
-          {pool.austinAsOf ? formatDate(pool.austinAsOf) : "—"}). Order when {settings.triggerItems.join(", ")} reaches {settings.reorderDays} days
-          left. The order is split between the stores by their share of use.
+          Both stores as one stock: Current Qty = Houston walk-in + Austin, Avg/day = both
+          stores&apos; Avg/day from their order tables. HQ delivers every {settings.everyWeeks}{" "}
+          weeks; each delivery covers the days to the next one plus {settings.safetyDays} days.
         </p>
-        <DataTable
-          columns={deliveryColumns(
-            `HQ order placed ${formatDate(today)} · lands ${formatDate(addDays(today, settings.leadDays))}`,
-            [
-              { accessorKey: "Houston", header: "Houston", meta: { format: whole } },
-              { accessorKey: "Austin", header: "Austin", meta: { format: whole } },
-            ],
+        <OrderRecoTable
+          dates={hqDates}
+          estimatedDates={pool.slots.filter((s) => !s.recorded).map((s) => s.date)}
+          rows={pivotOrderRecoSlots(hqDates, pool.slotRows)}
+          slotPrefix="HQ delivery"
+          slotNotes={Object.fromEntries(
+            pool.slots.filter((s) => !s.recorded).map((s) => [s.date, `order by ${formatDate(s.orderBy)}`]),
           )}
-          data={hqRows}
-          pinLeft={["Item", "Current Qty", "Avg per day"]}
+          writable={false}
         />
         <InfoNote summary="How the pool numbers work">
-          Current Qty = the latest Houston count (walk-in, including tubs Austin has paid for) +
-          the latest Austin count. Austin&apos;s use is the Avg/day on Austin&apos;s order table (fix
-          a bad day in Austin&apos;s Base usage by day); Houston&apos;s is measured over the last 14
-          days of Houston counts: first count + tubs received − tubs sent to Austin − last count.
-          Days left = Current Qty ÷ Avg/day. For an HQ order placed today, On hand is what will be
-          left when it lands {settings.leadDays} days from now, and Order tubs tops each base up to{" "}
-          {settings.targetDays} days left after. Order weight: Açaí 18 lbs a tub, other bases 20.
+          Current Qty and Avg/day add up the two stores&apos; order tables, so a bad day fixed in
+          either store&apos;s Base usage by day fixes it here too. Houston&apos;s Avg/day leaves out
+          tubs sent to Austin, and one-day miscounts are skipped in both stores. Upcoming HQ
+          deliveries are every {settings.everyWeeks} weeks from the last one recorded, no sooner
+          than {settings.leadDays} days (HQ lead time) from today; order by = delivery −{" "}
+          {settings.leadDays} days. On hand = what&apos;s left when it lands; Order tubs tops each
+          base up to cover until the next delivery plus {settings.safetyDays} days. Order weight:
+          Açaí 18 lbs a tub, other bases 20, plus 50 lbs a pallet (40 tubs) in TOTAL.
         </InfoNote>
       </section>
 
       <section className="flex flex-col gap-2">
         <h2 className="text-sm font-semibold text-foreground">Who pays for what</h2>
         <p className="text-xs text-muted-foreground">
-          Each store&apos;s stock and use, and the tubs delivered as invoiced against each
-          store&apos;s share by use. Correction &gt; 0: Houston owes Austin for that many tubs (net{" "}
+          Each store&apos;s stock and use, the next HQ order split by share of use (how each store
+          is invoiced), and the tubs delivered so far as invoiced against each store&apos;s share.
+          Correction &gt; 0: Houston owes Austin for that many tubs (net{" "}
           {formatCents(pool.correctionCents)}). Austin&apos;s left = Austin&apos;s invoiced tubs less
-          runs; more than the Houston count means Houston is using Austin&apos;s tubs.
+          runs.
         </p>
         <DataTable columns={splitColumns} data={splitRows} pinLeft={["Item"]} />
       </section>
@@ -260,20 +195,6 @@ export function TexasPoolSection({
         </p>
         <DataTable columns={movementColumns(bases)} data={movementRows} pinLeft={["date"]} />
       </section>
-
-      {pool.flags.length ? (
-        <section className="flex flex-col gap-1">
-          <h2 className="text-sm font-semibold text-foreground">Counts that rose with no delivery</h2>
-          <ul className="text-xs text-muted-foreground">
-            {pool.flags.map((f) => (
-              <li key={`${f.store}-${f.date}-${f.item}`}>
-                {formatDate(f.date)} · {f.store === "houston" ? "Houston" : "Austin"} · {f.item} +
-                {f.rise} tubs
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
     </div>
   );
 }

@@ -2859,28 +2859,6 @@ export function poolSettingRows(pool: string): Promise<{ key: string; value: str
   );
 }
 
-export interface PoolClosingRow {
-  date: string;
-  item: string;
-  qty: number;
-}
-
-/** One tub count per base per day — packaging fields lose, as in vw_inventory_order_assistant. */
-export function poolClosings(store: StoreId, since: string): Promise<PoolClosingRow[]> {
-  return qStore<PoolClosingRow>(
-    store,
-    `SELECT CAST(submitted_date AS STRING) AS date, item, quantity_units AS qty
-     FROM ${fq("inventory_closing_daily")}
-     WHERE store = @store AND category = 'base' AND parse_ok AND submitted_date >= @since
-     QUALIFY ROW_NUMBER() OVER (
-       PARTITION BY submitted_date, item
-       ORDER BY IF(REGEXP_CONTAINS(LOWER(IFNULL(raw_text, '')), r'\\b(box|boxes|case|cases)\\b'), 1, 0),
-         submitted_ts DESC, field_id
-     ) = 1`,
-    { store, since: dateParam(since) },
-  );
-}
-
 /** Houston → Austin runs: Austin's restock actuals, delivered on or before today. */
 export function poolRuns(since: string): Promise<RestockActualsRow[]> {
   return qStore<RestockActualsRow>(

@@ -18,6 +18,12 @@ import {
   applyCurrentQtyOverrides,
   clearCurrentQtyOverrides,
   ensureRestockHorizon,
+  recordPoolDelivery,
+  setPoolSetting,
+  setPoolDateStatus,
+  setPoolPins,
+  setPoolQty,
+  type PoolDeliveryLine,
   type RestockAction,
   type UsageDayOverrideMode,
 } from "@/lib/bq/writes";
@@ -27,11 +33,13 @@ import {
   requestOrderRecoRefresh,
 } from "@/lib/bhaga/orderReco";
 import type { OrderRecoChange, OrderRecoStatus } from "@/lib/inventory/orderRecoStatus";
-import type { RestockRow } from "@/lib/restock/parse";
+import { ACTIVE_BASES, type RestockRow } from "@/lib/restock/parse";
+import { MAX_ORDERS_AHEAD, POOL_SETTING_KEYS, TEXAS_POOL, type PoolSettings } from "@/lib/inventory/texasPool";
 import { okAck, failAck, type ActionAck } from "@/lib/actions/types";
 import { FEATURES } from "@/lib/config/features";
 import { CADENCE_WEEKDAYS, MAX_HORIZON } from "@/lib/inventory/restockHorizon";
 import { actionDenied } from "@/lib/access/server";
+import { poolDeliveries } from "@/lib/bq/queries";
 
 const QUEUED = ["order-reco"];
 
@@ -390,6 +398,201 @@ export async function retryOrderRecoAction(): Promise<ActionAck<OrderRecoQueuedM
     const by = await operatorEmail();
     const { runId } = await requestOrderRecoRefresh({ store: store, trigger: "retry", requestedBy: by });
     return okAck({ message: "Retrying recommendation refresh…", queued: QUEUED, data: { runId } });
+  } catch (e) {
+    return failAck(e);
+  }
+}
+
+/** One HQ delivery to the Texas tub pool, all flavors at once (Issue #599). */
+export async function recordPoolDeliveryAction(
+  deliveryDate: string,
+  lines: PoolDeliveryLine[],
+  note: string,
+): Promise<ActionAck> {
+  const denied = await actionDenied("recordPoolDeliveryAction");
+  if (denied) return denied;
+  try {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(deliveryDate)) throw new Error("Pick a delivery date.");
+    for (const l of lines) {
+      if (!(ACTIVE_BASES as readonly string[]).includes(l.item)) throw new Error(`Unknown flavor: ${l.item}`);
+      if (![l.austinTubs, l.houstonTubs, l.unitPriceCents].every((n) => Number.isFinite(n) && n >= 0)) {
+        throw new Error(`${l.item}: tubs and price must be 0 or more.`);
+      }
+    }
+    if (lines.length === 0) throw new Error("Nothing to record.");
+    const by = await operatorEmail();
+    await recordPoolDelivery(TEXAS_POOL, deliveryDate, lines, note.trim(), by);
+    revalidatePath("/inventory");
+    return okAck({ message: "Delivery recorded." });
+  } catch (e) {
+    return failAck(e);
+  }
+}
+
+/** Order trigger, lead time and target for the Texas tub pool — only the changed ones. */
+export async function setPoolSettingsAction(changes: Partial<PoolSettings>): Promise<ActionAck> {
+  const denied = await actionDenied("setPoolSettingsAction");
+  if (denied) return denied;
+  try {
+    const limits: Record<keyof PoolSettings, number> = {
+      everyWeeks: 26,
+      leadDays: 90,
+      safetyDays: 90,
+      ordersAhead: MAX_ORDERS_AHEAD,
+    };
+    const writes: [string, string][] = [];
+    for (const k of Object.keys(limits) as (keyof PoolSettings)[]) {
+      const v = changes[k];
+      if (v === undefined) continue;
+      if (!Number.isFinite(v) || v <= 0 || v > limits[k]) throw new Error(`${k} must be between 1 and ${limits[k]}.`);
+      if (k === "ordersAhead" && !Number.isInteger(v)) throw new Error("Deliveries ahead must be a whole number.");
+      writes.push([POOL_SETTING_KEYS[k], String(v)]);
+    }
+    const by = await operatorEmail();
+    for (const [key, value] of writes) await setPoolSetting(TEXAS_POOL, key, value, by);
+    revalidatePath("/inventory");
+    return okAck({ message: "Saved." });
+  } catch (e) {
+    return failAck(e);
+  }
+}
+
+const POOL_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function poolDate(d: string, label = "Pick a delivery date."): string {
+  if (!POOL_DATE.test(d)) throw new Error(label);
+  return d;
+}
+
+function poolItem(item: string): string {
+  if (!(ACTIVE_BASES as readonly string[]).includes(item)) throw new Error(`Unknown flavor: ${item}`);
+  return item;
+}
+
+/** Zero rows hide a recorded date's lines: poolDeliveries keeps only tubs > 0. */
+function zeroed(rows: { item: string }[]): PoolDeliveryLine[] {
+  return rows.map((r) => ({ item: r.item, austinTubs: 0, houstonTubs: 0, unitPriceCents: 0 }));
+}
+
+/** Restock → Register date only: an HQ delivery expected on this date, tubs estimated. */
+export async function registerPoolDateAction(date: string): Promise<ActionAck> {
+  const denied = await actionDenied("registerPoolDateAction");
+  if (denied) return denied;
+  try {
+    await setPoolDateStatus(TEXAS_POOL, [poolDate(date)], "planned", await operatorEmail());
+    revalidatePath("/inventory");
+    return okAck({ message: "Date registered." });
+  } catch (e) {
+    return failAck(e);
+  }
+}
+
+/** Restock → Move date: planned dates move as they are; recorded deliveries move with their lines. */
+export async function movePoolDateAction(from: string, to: string): Promise<ActionAck> {
+  const denied = await actionDenied("movePoolDateAction");
+  if (denied) return denied;
+  try {
+    poolDate(from, "Pick the current date.");
+    poolDate(to, "Pick the new delivery date.");
+    if (from === to) throw new Error("The new date is the same.");
+    const by = await operatorEmail();
+    const lines = (await poolDeliveries(TEXAS_POOL)).filter((d) => d.delivery_date === from);
+    if (lines.length) {
+      await recordPoolDelivery(
+        TEXAS_POOL,
+        to,
+        lines.map((l) => ({
+          item: l.item,
+          austinTubs: Number(l.austin_tubs),
+          houstonTubs: Number(l.houston_tubs),
+          unitPriceCents: Number(l.unit_price_cents ?? 0),
+        })),
+        lines[0].note ?? "",
+        by,
+      );
+      await recordPoolDelivery(TEXAS_POOL, from, zeroed(lines), "", by);
+    }
+    await setPoolDateStatus(TEXAS_POOL, [from], "removed", by);
+    if (!lines.length) await setPoolDateStatus(TEXAS_POOL, [to], "planned", by);
+    revalidatePath("/inventory");
+    return okAck({ message: "Moved." });
+  } catch (e) {
+    return failAck(e);
+  }
+}
+
+/** Restock → Remove date: drops the date and any recorded lines for it. */
+export async function removePoolDateAction(date: string): Promise<ActionAck> {
+  const denied = await actionDenied("removePoolDateAction");
+  if (denied) return denied;
+  try {
+    poolDate(date);
+    const by = await operatorEmail();
+    const lines = (await poolDeliveries(TEXAS_POOL)).filter((d) => d.delivery_date === date);
+    if (lines.length) await recordPoolDelivery(TEXAS_POOL, date, zeroed(lines), "", by);
+    await setPoolDateStatus(TEXAS_POOL, [date], "removed", by);
+    revalidatePath("/inventory");
+    return okAck({ message: "Removed." });
+  } catch (e) {
+    return failAck(e);
+  }
+}
+
+/** Restock → Reset to estimated: clears recorded lines and pins; the date stays on the schedule. */
+export async function resetPoolDateAction(date: string): Promise<ActionAck> {
+  const denied = await actionDenied("resetPoolDateAction");
+  if (denied) return denied;
+  try {
+    poolDate(date);
+    const by = await operatorEmail();
+    const lines = (await poolDeliveries(TEXAS_POOL)).filter((d) => d.delivery_date === date);
+    if (lines.length) await recordPoolDelivery(TEXAS_POOL, date, zeroed(lines), "", by);
+    await setPoolPins(TEXAS_POOL, date, ACTIVE_BASES.map((item) => ({ item, tubs: null })), by);
+    await setPoolDateStatus(TEXAS_POOL, [date], "planned", by);
+    revalidatePath("/inventory");
+    return okAck({ message: "Reset to estimated." });
+  } catch (e) {
+    return failAck(e);
+  }
+}
+
+/** Order tubs on an estimated HQ delivery: Manual rows are pinned, Estimated rows are cleared. */
+export async function setPoolPinsAction(
+  date: string,
+  rows: { item: string; tubs: number | null }[],
+): Promise<ActionAck> {
+  const denied = await actionDenied("setPoolPinsAction");
+  if (denied) return denied;
+  try {
+    poolDate(date);
+    for (const r of rows) {
+      poolItem(r.item);
+      if (r.tubs != null && !(Number.isInteger(r.tubs) && r.tubs >= 0)) {
+        throw new Error(`${r.item}: enter a whole number of tubs.`);
+      }
+    }
+    await setPoolPins(TEXAS_POOL, date, rows, await operatorEmail());
+    revalidatePath("/inventory");
+    return okAck({ message: "Pins saved." });
+  } catch (e) {
+    return failAck(e);
+  }
+}
+
+/** Current Qty for the pool (Houston + Austin), until the next closing; null resets a base. */
+export async function setPoolQtyAction(rows: { item: string; qty: number | null }[]): Promise<ActionAck> {
+  const denied = await actionDenied("setPoolQtyAction");
+  if (denied) return denied;
+  try {
+    for (const r of rows) {
+      poolItem(r.item);
+      if (r.qty != null && !(Number.isFinite(r.qty) && r.qty >= 0)) {
+        throw new Error(`${r.item}: enter 0 or more.`);
+      }
+    }
+    await setPoolQty(TEXAS_POOL, rows, await operatorEmail());
+    revalidatePath("/inventory");
+    return okAck({ message: "Current Qty saved." });
   } catch (e) {
     return failAck(e);
   }

@@ -21,6 +21,8 @@ import { DAYS_LEFT_THRESHOLDS } from "@/lib/inventory/daysLeft";
 import { formatDate, formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
+const NO_NOTES: Record<string, string> = {};
+
 /**
  * Dual-date reco table with Order Tubs click → batch estimate drawer (Issue #225)
  * and Current Qty click → batch override Sheet (Issue #240; an override lasts
@@ -34,6 +36,10 @@ export function OrderRecoTable({
   manualQtyItems = [],
   maxTubs,
   writable,
+  slotPrefix = "Delivery",
+  slotNotes = NO_NOTES,
+  onEditDate,
+  onEditQty,
 }: {
   dates: string[];
   estimatedDates: string[];
@@ -42,6 +48,14 @@ export function OrderRecoTable({
   manualQtyItems?: string[];
   maxTubs?: number;
   writable: boolean;
+  /** Group header word before each date ("Delivery Dec 11"). */
+  slotPrefix?: string;
+  /** Extra header text per date, after the date. */
+  slotNotes?: Record<string, string>;
+  /** Replaces the built-in Order tubs editor (the Texas pool has its own storage). */
+  onEditDate?: (date: string) => void;
+  /** Replaces the built-in Current Qty editor. */
+  onEditQty?: () => void;
 }) {
   const estimatedSet = useMemo(
     () => new Set(estimatedDates.map((d) => normalizeDeliveryDate(d))),
@@ -50,6 +64,8 @@ export function OrderRecoTable({
   const manualQtySet = useMemo(() => new Set(manualQtyItems), [manualQtyItems]);
   const [openDate, setOpenDate] = useState<string | null>(null);
   const [qtyOpen, setQtyOpen] = useState(false);
+  const startQty = useMemo(() => onEditQty ?? (() => setQtyOpen(true)), [onEditQty]);
+  const startDate = onEditDate ?? setOpenDate;
 
   const drawerRows: EstimateTubRow[] = useMemo(() => {
     if (!openDate) return [];
@@ -95,7 +111,7 @@ export function OrderRecoTable({
                 title="Edit Current Qty"
                 onClick={(e) => {
                   e.stopPropagation();
-                  setQtyOpen(true);
+                  startQty();
                 }}
               >
                 <PencilIcon className="h-3.5 w-3.5" />
@@ -135,7 +151,7 @@ export function OrderRecoTable({
                 "group inline-flex min-h-10 min-w-[3.5rem] items-center gap-1 rounded-md px-1.5 -mx-1.5",
                 "text-left tabular-nums hover:bg-muted/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               )}
-              onClick={() => setQtyOpen(true)}
+              onClick={startQty}
               aria-label={`Edit Current Qty (all bases)`}
               title={
                 isManual
@@ -185,12 +201,24 @@ export function OrderRecoTable({
       // still says which delivery it means once "On hand" has scrolled out of view.
       cols.push({
         id: `delivery-${slot}`,
-        header: `Delivery ${dateLabel}${isEstimated ? " (estimated)" : ""}`,
+        header: `${slotPrefix} ${dateLabel}${isEstimated ? " (estimated)" : ""}${
+          slotNotes[date] ? ` · ${slotNotes[date]}` : ""
+        }`,
         columns: [
           {
             accessorKey: `On Hand ${slot}`,
             header: "On hand",
             meta: { format: { kind: "number", digits: 1 } },
+          },
+          {
+            id: `Days Left Before ${slot}`,
+            header: "Days left before",
+            accessorFn: (row) => {
+              const onHand = row[`On Hand ${slot}`];
+              const use = Number(row["Avg per day"]);
+              return onHand == null || !(use > 0) ? null : Number(onHand) / use;
+            },
+            meta: { format: { kind: "number", digits: 1, thresholds: DAYS_LEFT_THRESHOLDS } },
           },
           {
             accessorKey: `Order Tubs ${slot}`,
@@ -211,7 +239,7 @@ export function OrderRecoTable({
                     }
                     onClick={(e) => {
                       e.stopPropagation();
-                      setOpenDate(date);
+                      startDate(date);
                     }}
                   >
                     <PencilIcon className="h-3.5 w-3.5" />
@@ -234,7 +262,7 @@ export function OrderRecoTable({
                     "group inline-flex min-h-10 min-w-[3.5rem] items-center gap-1 rounded-md px-1.5 -mx-1.5",
                     "text-left tabular-nums hover:bg-muted/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   )}
-                  onClick={() => setOpenDate(date)}
+                  onClick={() => startDate(date)}
                   aria-label={`Edit Order tubs for ${date}`}
                   title={
                     source === "Actuals"
@@ -282,7 +310,7 @@ export function OrderRecoTable({
     });
 
     return cols;
-  }, [dates, estimatedSet, manualQtySet, writable]);
+  }, [dates, estimatedSet, manualQtySet, writable, slotPrefix, slotNotes, startQty, startDate]);
 
   return (
     <>

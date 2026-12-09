@@ -78,6 +78,7 @@ export const ACCESS_PAGES = [
     href: "/inventory",
     sections: [
       { id: "order-reco", label: "Order recommendations & restock" },
+      { id: "texas-pool", label: "Texas tub pool (HQ orders)" },
       { id: "ordered-actuals", label: "Ordered tubs (actuals)" },
       { id: "usage-by-day", label: "Base usage by day" },
     ],

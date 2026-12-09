@@ -13,7 +13,7 @@ import {
 import { ensureOrderRecoFresh } from "@/lib/bhaga/orderReco";
 import { ensureRestockHorizon } from "@/lib/bq/writes";
 import { operatorEmail } from "@/lib/auth/identity";
-import { currentStore } from "@/lib/config/current-store";
+import { currentScope, currentStore } from "@/lib/config/current-store";
 import { FEATURES } from "@/lib/config/features";
 import { storeDisplayName } from "@/lib/config/stores";
 import {
@@ -50,6 +50,9 @@ import {
 } from "@/components/inventory/OrderRecoStatus";
 import type { OrderRecoStatus } from "@/lib/inventory/orderRecoStatus";
 import { FilterSelect } from "@/components/filters/FilterSelect";
+import { TexasPoolSection } from "@/components/inventory/TexasPoolSection";
+import { PoolSettingsSheet } from "@/components/inventory/PoolSettingsSheet";
+import { loadTexasPool } from "@/lib/inventory/texasPoolData";
 import { DateRangePicker } from "@/components/filters/DateRangePicker";
 
 function buildEstimateByDate(
@@ -84,6 +87,7 @@ export default async function InventoryPage({
   const denied = await pageDenied("inventory");
   if (denied) return denied;
   const can = await sectionAccess("inventory");
+  if ((await currentScope()) === "texas") return <TexasInventory canPool={can("texas-pool")} />;
   const sp = await searchParams;
   const win = await resolvePageRange(sp.range, sp.from, sp.to);
   const showCustomPicker = wantsCustom(sp.range) || win.preset === "custom";
@@ -234,6 +238,12 @@ export default async function InventoryPage({
             <>
               <OrderRecoStatusBanner />
               <p className="text-sm text-muted-foreground">{nextDeliveryLabel}</p>
+              {can("texas-pool") ? (
+                <p className="text-xs text-muted-foreground">
+                  HQ orders, the Houston walk-in and today&apos;s run to Austin: pick Texas in the
+                  store switcher.
+                </p>
+              ) : null}
               {stockOnly ? (
                 <p className="text-xs text-muted-foreground">
                   Days left = Current Qty ÷ Avg/day, from the latest closing counts — how long
@@ -302,5 +312,46 @@ export default async function InventoryPage({
     <OrderRecoStatusProvider initialStatus={recoStatus}>{page}</OrderRecoStatusProvider>
   ) : (
     page
+  );
+}
+
+/** Inventory with Texas picked in the store switcher: the frozen-tub pool both stores share. */
+async function TexasInventory({ canPool }: { canPool: boolean }) {
+  let view: Awaited<ReturnType<typeof loadTexasPool>> | null = null;
+  let error: string | undefined;
+  if (canPool) {
+    try {
+      view = await loadTexasPool();
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+      console.error(`texas_pool_unavailable: ${error}`);
+    }
+  }
+  return (
+    <div className="flex min-w-0 max-w-full flex-col gap-4">
+      <PageHeader
+        title="Inventory / Ordering"
+        subtitle="Texas tub pool · Houston walk-in + Austin"
+        actions={
+          <>
+            {view && FEATURES.writeRestock ? (
+              <>
+                <PoolSettingsSheet settings={view.settings} />
+              </>
+            ) : null}
+            <ManageAccess page="inventory" />
+          </>
+        }
+      />
+      {!canPool ? (
+        <p className="text-sm text-muted-foreground">
+          You don&apos;t have access to the Texas tub pool — pick Austin or Houston.
+        </p>
+      ) : view ? (
+        <TexasPoolSection {...view} writable={FEATURES.writeRestock} />
+      ) : (
+        <p className="text-sm text-muted-foreground">Data unavailable: {error}</p>
+      )}
+    </div>
   );
 }

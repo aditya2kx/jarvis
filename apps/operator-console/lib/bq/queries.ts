@@ -1,5 +1,6 @@
 import "server-only";
-import { dateParam, fq, intParam, q } from "./client";
+import { dateParam, fq, intParam, q, qStore } from "./client";
+import type { StoreId } from "@/lib/config/stores";
 import { bucketSql, hourBucketSql, WEEKDAY_ANCHOR_MON, type DateWindow, type Grain } from "@/lib/filters/range";
 import {
   computeLaborForwardSummary,
@@ -2389,8 +2390,9 @@ export interface StoreConfigRow {
   updated_by: string | null;
 }
 
-export function storeConfig(store: string): Promise<StoreConfigRow[]> {
-  return q<StoreConfigRow>(
+export function storeConfig(store: StoreId): Promise<StoreConfigRow[]> {
+  return qStore<StoreConfigRow>(
+    store,
     `SELECT * FROM ${fq("store_config")} WHERE store=@store ORDER BY key`,
     { store },
   );
@@ -2671,6 +2673,7 @@ export interface InventoryStockRow {
   "Current Qty": number;
   "Avg per day": number;
   "Days left": number | null;
+  reported_date?: string | null;
   _ord: number;
 }
 
@@ -2686,13 +2689,15 @@ export interface InventoryStockRow {
  *
  * This is the same source the reco itself builds on, read directly.
  */
-export function inventoryStockLevels(store: string): Promise<InventoryStockRow[]> {
-  return q<InventoryStockRow>(
+export function inventoryStockLevels(store: StoreId): Promise<InventoryStockRow[]> {
+  return qStore<InventoryStockRow>(
+    store,
     `SELECT
        item AS Item,
        current_qty AS \`Current Qty\`,
        avg_daily_usage AS \`Avg per day\`,
        days_left AS \`Days left\`,
+       CAST(reported_date AS STRING) AS reported_date,
        0 AS _ord
      FROM ${fq("vw_inventory_order_assistant")}
      WHERE store = @store AND category = 'base'
@@ -2818,6 +2823,86 @@ export function restockActuals(
        AND delivery_date BETWEEN @start AND @end
      ORDER BY delivery_date DESC, item`,
     { store, start: dateParam(win.start), end: dateParam(win.end) },
+  );
+}
+
+// Texas frozen-tub pool (migration 103, Issue #599). Pool tables are shared (default
+// dataset); closings and runs are read from each store's own dataset with qStore.
+export interface PoolDeliveryRow {
+  delivery_date: string;
+  item: string;
+  austin_tubs: number;
+  houston_tubs: number;
+  unit_price_cents: number | null;
+  note: string | null;
+  recorded_by: string;
+  recorded_at: string;
+}
+
+export function poolDeliveries(pool: string): Promise<PoolDeliveryRow[]> {
+  return q<PoolDeliveryRow>(
+    `SELECT CAST(delivery_date AS STRING) AS delivery_date, item, austin_tubs, houston_tubs,
+       unit_price_cents, note, recorded_by, CAST(recorded_at AS STRING) AS recorded_at
+     FROM ${fq("inventory_pool_deliveries")}
+     WHERE pool = @pool
+     QUALIFY ROW_NUMBER() OVER (PARTITION BY delivery_date, item ORDER BY recorded_at DESC) = 1
+       AND austin_tubs + houston_tubs > 0
+     ORDER BY delivery_date DESC, item`,
+    { pool },
+  );
+}
+
+export function poolSettingRows(pool: string): Promise<{ key: string; value: string }[]> {
+  return q<{ key: string; value: string }>(
+    `SELECT key, value FROM ${fq("inventory_pool_settings")}
+     WHERE pool = @pool
+     QUALIFY ROW_NUMBER() OVER (PARTITION BY key ORDER BY recorded_at DESC) = 1`,
+    { pool },
+  );
+}
+
+export interface PoolPlanRows {
+  schedule: { delivery_date: string; status: string }[];
+  pins: { delivery_date: string; item: string; tubs: number }[];
+  qty: { item: string; qty: number; recorded_date: string }[];
+}
+
+/** Registered / removed HQ dates, manual pins and the Current Qty override, latest row per key. */
+export async function poolPlan(pool: string): Promise<PoolPlanRows> {
+  const [schedule, pins, qty] = await Promise.all([
+    q<{ delivery_date: string; status: string }>(
+      `SELECT CAST(delivery_date AS STRING) AS delivery_date, status
+       FROM ${fq("inventory_pool_schedule")} WHERE pool = @pool
+       QUALIFY ROW_NUMBER() OVER (PARTITION BY delivery_date ORDER BY recorded_at DESC) = 1`,
+      { pool },
+    ),
+    q<{ delivery_date: string; item: string; tubs: number }>(
+      `SELECT CAST(delivery_date AS STRING) AS delivery_date, item, tubs
+       FROM ${fq("inventory_pool_pins")} WHERE pool = @pool
+       QUALIFY ROW_NUMBER() OVER (PARTITION BY delivery_date, item ORDER BY recorded_at DESC) = 1
+         AND tubs IS NOT NULL`,
+      { pool },
+    ),
+    q<{ item: string; qty: number; recorded_date: string }>(
+      `SELECT item, qty, CAST(DATE(recorded_at, 'America/Chicago') AS STRING) AS recorded_date
+       FROM ${fq("inventory_pool_qty_overrides")} WHERE pool = @pool
+       QUALIFY ROW_NUMBER() OVER (PARTITION BY item ORDER BY recorded_at DESC) = 1
+         AND qty IS NOT NULL`,
+      { pool },
+    ),
+  ]);
+  return { schedule, pins, qty };
+}
+
+/** Houston → Austin runs: Austin's restock actuals, delivered on or before today. */
+export function poolRuns(since: string): Promise<RestockActualsRow[]> {
+  return qStore<RestockActualsRow>(
+    "palmetto",
+    `SELECT CAST(delivery_date AS STRING) AS delivery_date, item, quantity_tubs
+     FROM ${fq("inventory_restock_orders")}
+     WHERE store = 'palmetto' AND quantity_tubs > 0
+       AND delivery_date BETWEEN @since AND CURRENT_DATE('America/Chicago')`,
+    { since: dateParam(since) },
   );
 }
 

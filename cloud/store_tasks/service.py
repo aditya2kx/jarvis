@@ -1216,21 +1216,30 @@ class Tasks:
         return cleaned
 
     def counts_as_clickup(self, store_id: str, since: str | None = None) -> list[dict]:
-        """Submissions in the ClickUp closing-form task shape ``ingest_inventory`` already reads."""
+        """Submissions in the ClickUp closing-form task shape ``ingest_inventory`` already reads.
+
+        Counts mirrored from ClickUp keep their ClickUp task id, so a store whose nightly
+        moves from the ClickUp form to this feed re-reads them without duplicating rows.
+        """
         cfg = self.store(store_id)
         tz = ZoneInfo(cfg.tz)
-        names = {i["id"]: i["name"] for i in cfg.count_items}
+        fields = {i["id"]: i for i in cfg.count_items}
+        after = datetime.datetime.fromisoformat(since) if since else None
         out = []
         for c in self.docs.query(st.COUNTS, store=store_id):
-            if c.get("source") != "app" or (since and c["submitted_at"] < since):
+            if c.get("source") not in ("app", "clickup"):
                 continue
-            local = datetime.datetime.fromisoformat(c["submitted_at"]).astimezone(tz)
+            at = datetime.datetime.fromisoformat(c["submitted_at"])
+            if after and at < after:
+                continue
+            local = at.astimezone(tz)
             out.append({
-                "id": f"st-{c['id']}",
+                "id": c["clickup_id"] if c.get("source") == "clickup" and c.get("clickup_id") else f"st-{c['id']}",
                 "name": f"Form Submission - #{local.replace(microsecond=0).isoformat()}",
                 "date_created": str(int(local.timestamp() * 1000)),
-                "custom_fields": [{"id": k, "name": names[k], "value": v}
-                                  for k, v in c["items"].items() if k in names],
+                "business_date": c["date"],
+                "custom_fields": [{"id": k, "name": fields[k]["name"], "section": fields[k].get("section"), "value": v}
+                                  for k, v in c["items"].items() if k in fields],
             })
         return sorted(out, key=lambda t: t["date_created"])
 

@@ -25,6 +25,11 @@ APPEND_ONLY = (
     "adp_unavailability_events",
     "adp_shift_events",
     "plaid_category_edit_log",
+    "inventory_pool_deliveries",
+    "inventory_pool_settings",
+    "inventory_pool_schedule",
+    "inventory_pool_pins",
+    "inventory_pool_qty_overrides",
 )
 _ROOTS = ("core", "cloud", "agents", "skills", "scripts", "apps/operator-console")
 _SUFFIXES = {".sql", ".py", ".ts", ".tsx"}

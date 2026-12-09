@@ -9,6 +9,8 @@
   "legal_entity": "",
   "google_account_key": "palmetto",
   "bq_dataset": "bhaga_houston",
+  "closing_source": "store_tasks",
+  "_doc_closing_source": "Closing counts come from the Store Tasks app (live since 2026-12-01), not a ClickUp form.",
   "firestore_collection": "runs_houston",
   "gcs_cache_bucket": "bhaga-scrape-cache-houston",
   "_doc_isolation": "daily_refresh refuses to run unless BHAGA_BQ_DATASET, BHAGA_FIRESTORE_COLLECTION and BHAGA_GCS_CACHE_BUCKET match these three values (store_target_mismatch).",

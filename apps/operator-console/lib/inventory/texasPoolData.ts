@@ -122,35 +122,31 @@ export async function loadTexasPool(): Promise<TexasPoolView> {
 }
 
 export interface TexasHq {
-  coverWeeks: number;
-  /** HQ deliveries through `until` for each cover-weeks value, priced at each base's last price. */
-  byCoverWeeks: Record<number, HqDelivery[]>;
+  /** HQ deliveries through `until`, priced at each base's last HQ price (açaí and the rest differ). */
+  deliveries: HqDelivery[];
   /** Houston → Austin runs a month so far. */
   runsPerMonth: number;
   /** The last delivery HQ shipped, and its tubs (freight is priced per tub from it). */
   lastDelivery: { date: string; tubs: number } | null;
 }
 
-/** The pool's HQ deliveries for the cash flow forecast, re-planned for each cover-weeks lever value. */
-export async function loadTexasHq(until: string, coverWeeks: number[]): Promise<TexasHq> {
+/** The pool's HQ deliveries for the cash flow forecast. */
+export async function loadTexasHq(until: string): Promise<TexasHq> {
   const { today, poolStart, deliveries, runs, settings, plan, input } = await poolInputs();
   const price = new Map<string, number>();
   for (const d of [...deliveries].sort((a, b) => a.delivery_date.localeCompare(b.delivery_date))) {
     if (d.unit_price_cents != null) price.set(d.item, Number(d.unit_price_cents));
   }
   const fallback = price.size ? [...price.values()].reduce((a, b) => a + b, 0) / price.size : 0;
-  const byCoverWeeks: Record<number, HqDelivery[]> = {};
-  for (const w of new Set([settings.coverWeeks, ...coverWeeks])) {
-    const pool = texasPool({ ...input, settings: { ...settings, coverWeeks: w }, plan, until });
-    byCoverWeeks[w] = pool.slots
-      .filter((s) => s.date > today)
-      .map((s) => {
-        const rows = pool.slotRows.filter((r) => r.delivery_date === s.date && r.Item !== "TOTAL");
-        const tubs = rows.reduce((a, r) => a + Number(r["Order Tubs"] ?? 0), 0);
-        const cents = rows.reduce((a, r) => a + Number(r["Order Tubs"] ?? 0) * (price.get(r.Item) ?? fallback), 0);
-        return { date: s.date, tubs, cents: Math.round(cents) };
-      });
-  }
+  const pool = texasPool({ ...input, settings, plan, until });
+  const hqDeliveries = pool.slots
+    .filter((s) => s.date > today)
+    .map((s) => {
+      const rows = pool.slotRows.filter((r) => r.delivery_date === s.date && r.Item !== "TOTAL");
+      const tubs = rows.reduce((a, r) => a + Number(r["Order Tubs"] ?? 0), 0);
+      const cents = rows.reduce((a, r) => a + Number(r["Order Tubs"] ?? 0) * (price.get(r.Item) ?? fallback), 0);
+      return { date: s.date, tubs, cents: Math.round(cents) };
+    });
   const runDays = new Set(runs.map((r) => r.delivery_date)).size;
   const days = Math.max(1, (Date.parse(`${today}T00:00:00Z`) - Date.parse(`${poolStart}T00:00:00Z`)) / 86_400_000);
   const lastDate = deliveries.map((d) => d.delivery_date).filter((d) => d <= today).sort().pop();
@@ -162,5 +158,5 @@ export async function loadTexasHq(until: string, coverWeeks: number[]): Promise<
           .reduce((a, d) => a + Number(d.austin_tubs) + Number(d.houston_tubs), 0),
       }
     : null;
-  return { coverWeeks: settings.coverWeeks, byCoverWeeks, runsPerMonth: (runDays / days) * 30.4, lastDelivery };
+  return { deliveries: hqDeliveries, runsPerMonth: (runDays / days) * 30.4, lastDelivery };
 }

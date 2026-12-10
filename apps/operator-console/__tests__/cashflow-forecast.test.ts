@@ -6,6 +6,8 @@ import {
   RESTAURANT_SUPPLIES,
   averageCashFlow,
   cashflowForecast,
+  demandBase,
+  staffHoursWeek,
   combine,
   type ForecastInput,
   HQ_DRY,
@@ -62,11 +64,7 @@ const base: ForecastInput = {
   estimates: [],
   rules: [],
   settings: DEFAULT_CASH_SETTINGS,
-  hqByCoverWeeks: {
-    4: [{ date: "2027-01-06", cents: 168 * 9000, tubs: 168 }],
-    5: [{ date: "2027-01-06", cents: 196 * 9000, tubs: 196 }],
-  },
-  coverWeeks: 4,
+  hq: [{ date: "2027-01-06", cents: 168 * 9000, tubs: 168 }],
   runsPerMonth: 2,
 };
 
@@ -208,7 +206,7 @@ describe("cashflowForecast", () => {
     // Past charges alone aren't a monthly bill, and without the last shipment there's no freight.
     expect(freightOf(cashflowForecast({ ...base, history: [...base.history, ...rows] }))).toEqual([]);
     const paid = cashflowForecast({ ...base, freight: { perTub: 10, charge: 3000, tubs: 300, date: "2026-11-06" } });
-    const tubs = base.hqByCoverWeeks[4][0].tubs;
+    const tubs = base.hq[0].tubs;
     expect(freightOf(paid)).toEqual([["2027-01-06", -10 * tubs]]);
   });
 
@@ -374,17 +372,30 @@ describe("Texas and levers", () => {
     expect(jan(y.t)).toBeCloseTo(jan(x.t), 1);
   });
 
-  it("moves labor by points from each store's own labor %", () => {
-    const at = (lv: Parameters<typeof cashflowForecast>[0]["levers"]) =>
-      cashflowForecast({ ...base, levers: lv }).lines.find((l) => l.source === "labor" && l.date > "2027-01-01")!.amount;
-    // 30% of sales today; one point less is 29/30 of the labor not yet worked.
-    expect(at({ laborPctDelta: -0.01 }) / at({})).toBeCloseTo(29 / 30, 3);
+  it("staffs to the Labor page cap after the schedule, or to the hours you set", () => {
+    const wage = (i: ForecastInput) =>
+      cashflowForecast(i).lines.find((l) => l.source === "labor" && l.subcategoryId === "payroll_labor__adp_wage_pay" && l.date > "2027-02-01")!;
+    // 175 h a week worked lately is 30% of sales; a 25% cap staffs the weeks ahead to 25/30 of that.
     const capped = { ...base, staffing: { laborCapPct: 0.25, trendWeights: null } };
-    expect(
-      cashflowForecast({ ...capped, levers: { laborToCap: true } }).lines.find((l) => l.source === "labor" && l.date > "2027-01-01")!
-        .amount / at({}),
-    ).toBeCloseTo(25 / 30, 3);
-    expect(leverTable([capped], TODAY).some((r) => r.key === "laborToCap")).toBe(true);
+    expect(wage(capped).amount / wage(base).amount).toBeCloseTo(25 / 30, 3);
+    expect(staffHoursWeek(capped)).toBeCloseTo((175 * 25) / 30, 1);
+    // Capped hours follow orders; hours you set don't.
+    const busy = { ordersPerDay: { palmetto: { "2027-01": 80, "2027-02": 80 } } };
+    expect(wage({ ...capped, levers: busy }).amount / wage(capped).amount).toBeCloseTo(80 / 40, 3);
+    const fixed = { hoursPerWeek: { palmetto: 100 } };
+    expect(wage({ ...base, levers: fixed }).amount / wage(base).amount).toBeCloseTo(100 / 175, 3);
+    expect(wage({ ...base, levers: { ...fixed, ...busy } }).amount).toBe(wage({ ...base, levers: fixed }).amount);
+  });
+
+  it("takes orders a day for one month and the average order for all of them", () => {
+    const square = (lv: ForecastInput["levers"], m: string) =>
+      cashflowForecast({ ...base, levers: lv }).lines.find((l) => l.source === "sales" && l.month === m)!.amount;
+    // 40 orders a day at $35 in the fixture.
+    expect(demandBase(base)).toMatchObject({ ordersPerDay: 40, ticket: 35 });
+    const lv = { ordersPerDay: { palmetto: { "2027-03": 60 } } };
+    expect(square(lv, "2027-03") / square({}, "2027-03")).toBeCloseTo(1.5, 3);
+    expect(square(lv, "2027-04")).toBe(square({}, "2027-04"));
+    expect(square({ ticket: { palmetto: 42 } }, "2027-04") / square({}, "2027-04")).toBeCloseTo(1.2, 3);
   });
 
   it("ranks levers by their effect on average monthly cash flow, matching a re-run", () => {

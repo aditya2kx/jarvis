@@ -146,13 +146,14 @@ export interface Suggestion {
 
 /** Page-state what-ifs; nothing here is saved. */
 export interface Levers {
-  /** × forecast orders (1 = as forecast). */
+  /** × orders a day in every month (1 = as forecast). */
   ordersMult?: number;
-  /** Points added to each store's labor % of sales (−0.01 = one point less). */
-  laborPctDelta?: number;
-  /** Run each store with a Labor page cap at that cap. */
-  laborToCap?: boolean;
-  coverWeeks?: number;
+  /** Store → month (YYYY-MM) → orders a day for the days of that month still ahead. */
+  ordersPerDay?: Partial<Record<StoreId, Record<string, number>>>;
+  /** Store → average order, dollars. */
+  ticket?: Partial<Record<StoreId, number>>;
+  /** Store → paid hours a week for every day not yet worked, in place of the schedule and the cap. */
+  hoursPerWeek?: Partial<Record<StoreId, number>>;
   splitAustinPct?: number;
   dryGoodsEveryMonths?: number;
   termsBusinessDays?: number;
@@ -171,9 +172,8 @@ export interface ForecastInput {
   estimates: CashEstimate[];
   rules: CashRule[];
   settings: CashSettings;
-  /** Texas pool deliveries by HQ cover weeks (the lever re-plans them). */
-  hqByCoverWeeks: Record<number, HqDelivery[]>;
-  coverWeeks: number;
+  /** Texas pool HQ deliveries: each fills the Houston walk-in. */
+  hq: HqDelivery[];
   /** Houston → Austin runs a month (Austin only). */
   runsPerMonth: number;
   /** Ratios to borrow while the store has under two months of its own. */
@@ -472,26 +472,45 @@ function ruleDates(rule: CashRule, from: string, to: string): string[] {
   return out;
 }
 
-/** The Labor page's sales forecast and what labor has actually cost a day over the last 4 weeks. */
-export function laborBase(input: Pick<ForecastInput, "trendDays" | "today" | "staffing" | "levers">): {
-  salesPerDay: number;
-  laborPerDay: number;
+/**
+ * Where the forecast starts from: the Labor page's sales forecast as orders a day × the average
+ * order of the last 4 weeks, and what an hour of labor has cost.
+ */
+export function demandBase(input: Pick<ForecastInput, "trendDays" | "today" | "staffing">): {
+  ordersPerDay: number;
+  ticket: number;
   costPerHour: number;
-  laborPct: number | null;
-  nudged: boolean;
+  /** Paid hours a day over the last 4 weeks. */
+  hoursPerDay: number;
 } {
-  const { trendDays, today, staffing, levers = {} } = input;
-  const nudged = levers.laborPctDelta != null || (levers.laborToCap && staffing.laborCapPct != null);
+  const { trendDays, today, staffing } = input;
   const week = forecastWeek(trendDays, today, trendFactor(trendDays, today, staffing.trendWeights));
-  const salesPerDay = ((week.sales ?? 0) / 7) * (levers.ordersMult ?? 1);
-  const hoursPerDay = sum(trendDays.filter((d) => d.date > addDays(today, -28) && d.date <= today).map((d) => d.hours)) / 28;
-  const actual = week.costPerHour ? week.costPerHour * hoursPerDay : 0;
-  const pct = salesPerDay > 0 ? actual / ((week.sales ?? 0) / 7) : null;
-  const costPerHour = week.costPerHour ?? 0;
-  if (!nudged || pct == null) return { salesPerDay, laborPerDay: actual, costPerHour, laborPct: pct, nudged: false };
-  const target = levers.laborToCap && staffing.laborCapPct != null ? staffing.laborCapPct : pct;
-  const p = Math.max(0, target + (levers.laborPctDelta ?? 0));
-  return { salesPerDay, laborPerDay: salesPerDay * p, costPerHour, laborPct: p, nudged: true };
+  const recent = trendDays.filter((d) => d.date > addDays(today, -28) && d.date <= today);
+  const orders = sum(recent.map((d) => d.orders));
+  const ticket = orders > 0 ? sum(recent.map((d) => d.net_sales)) / orders : 0;
+  return {
+    ordersPerDay: ticket > 0 ? (week.sales ?? 0) / 7 / ticket : 0,
+    ticket,
+    costPerHour: week.costPerHour ?? 0,
+    hoursPerDay: sum(recent.map((d) => d.hours)) / 28,
+  };
+}
+
+/**
+ * Paid hours a day once ADP's published schedule ends: the Labor page's cap (% of sales) when the
+ * store has one, since that is what the next schedules are drafted to; else the last published
+ * week; else the last 4 weeks worked. Punches run `overrun` × the schedule.
+ */
+export function staffRule(
+  input: Pick<ForecastInput, "trendDays" | "today" | "staffing" | "scheduledHours">,
+): { kind: "cap" | "schedule" | "recent"; hoursPerDay: (salesPerDay: number) => number } {
+  const base = demandBase(input);
+  const sched = laborSchedule(input.scheduledHours ?? [], input.trendDays, input.today);
+  const cap = input.staffing.laborCapPct;
+  if (cap != null && base.costPerHour > 0)
+    return { kind: "cap", hoursPerDay: (sales) => (cap * sales * sched.overrun) / base.costPerHour };
+  if (sched.weekHours > 0) return { kind: "schedule", hoursPerDay: () => (sched.weekHours * sched.overrun) / 7 };
+  return { kind: "recent", hoursPerDay: () => base.hoursPerDay };
 }
 
 /**
@@ -524,7 +543,7 @@ export function laborSchedule(
   rows: { date: string; hours: number }[],
   trendDays: TrendDay[],
   today: string,
-): { hours: Map<string, number>; through: string; overrun: number; overrunSd: number } {
+): { hours: Map<string, number>; through: string; weekHours: number; overrun: number; overrunSd: number } {
   const hours = new Map(rows.filter((r) => r.date >= today).map((r) => [r.date, r.hours]));
   const through = rows.filter((r) => r.date >= today && r.hours > 0).map((r) => r.date).sort().pop() ?? "";
   const planned = new Map(rows.filter((r) => r.date < today).map((r) => [r.date, r.hours]));
@@ -547,7 +566,10 @@ export function laborSchedule(
   }
   const raw = plan > 0 ? worked / plan : 1;
   const overrun = raw >= 0.7 && raw <= 1.5 ? raw : 1;
-  return { hours, through, overrun, overrunSd: weeks.length >= 2 ? stdev(weeks) : 0.1 };
+  // The last published week: what a week of this schedule runs to.
+  let weekHours = 0;
+  if (through) for (let i = 0; i < 7; i++) weekHours += hours.get(addDays(through, -i)) ?? 0;
+  return { hours, through, weekHours, overrun, overrunSd: weeks.length >= 2 ? stdev(weeks) : 0.1 };
 }
 
 const label = (id: string) =>
@@ -713,7 +735,11 @@ export function cashflowForecast(input: ForecastInput): Forecast {
   }
 
   // 3. Sales — the Labor page's forecast: 8-week weekday averages × the recent trend.
-  const { salesPerDay, laborPerDay, costPerHour, laborPct, nudged } = laborBase(input);
+  const demand = demandBase(input);
+  const { costPerHour } = demand;
+  const ticket = levers.ticket?.[store] ?? demand.ticket;
+  const ordersIn = (m: string) => (levers.ordersPerDay?.[store]?.[m] ?? demand.ordersPerDay) * (levers.ordersMult ?? 1);
+  const salesPerDayIn = (m: string) => ordersIn(m) * ticket;
   // This month's sales spread is how far the Labor page's forecast has missed lately (taken as one
   // miss for the whole rest of the month); later months add the month-to-month swing.
   const miss = weeklySalesMiss(trendDays, today, input.staffing.trendWeights);
@@ -721,7 +747,7 @@ export function cashflowForecast(input: ForecastInput): Forecast {
   const tillSales = new Map(trendDays.map((d) => [d.date, d.net_sales]));
   /** A day's net sales: the till's once the day is past; none on a day ADP schedules nobody; else the forecast. */
   const salesOn = (d: string) =>
-    d < today ? (tillSales.get(d) ?? 0) : d <= sched.through && !(sched.hours.get(d) ?? 0) ? 0 : salesPerDay;
+    d < today ? (tillSales.get(d) ?? 0) : d <= sched.through && !(sched.hours.get(d) ?? 0) ? 0 : salesPerDayIn(month(d));
   const salesOf = (m: string) => {
     let s = 0;
     for (let d = m === thisMonth ? from : onDay(m, 1); month(d) === m; d = addDays(d, 1)) s += salesOn(d);
@@ -846,23 +872,45 @@ export function cashflowForecast(input: ForecastInput): Forecast {
   const payDates: string[] = [];
   for (; pay <= to; pay = addDays(pay, PAY_PERIOD_DAYS)) payDates.push(pay);
   // A period's labor: worked (Labor page cost) → scheduled in ADP × how far punches run past the
-  // schedule → the Labor page forecast. A labor lever replaces everything not yet worked.
+  // schedule → the staffing rule (the Labor page cap on forecast sales). The hours lever replaces
+  // everything not yet worked.
+  const staff = staffRule(input);
+  const leverHours = levers.hoursPerWeek?.[store];
+  const hoursText = (dollars: number, days: number) =>
+    costPerHour > 0 && days > 0 ? `${Math.round((dollars / costPerHour / days) * 7)} h a week` : "";
   for (const d of payDates) {
     let worked = 0;
     let scheduled = 0;
     let ahead = 0;
+    let aheadDays = 0;
     for (let x = periodStart(d); x <= periodEnd(d); x = addDays(x, 1)) {
       if (x < today) worked += trendDays.find((t) => t.date === x)?.labor_cost ?? 0;
-      else if (!nudged && x <= sched.through) scheduled += (sched.hours.get(x) ?? 0) * sched.overrun * costPerHour;
-      else ahead += laborPerDay;
+      else if (leverHours != null) {
+        ahead += (leverHours / 7) * costPerHour;
+        aheadDays++;
+      } else if (x <= sched.through) scheduled += (sched.hours.get(x) ?? 0) * sched.overrun * costPerHour;
+      else {
+        ahead += staff.hoursPerDay(salesPerDayIn(month(x))) * costPerHour;
+        aheadDays++;
+      }
     }
     const cost = worked + scheduled + ahead;
-    const aheadSd = ahead * salesRel(month(d));
+    // Capped hours move with sales; fixed hours only miss by how far punches run past a schedule.
+    const followsSales = leverHours == null && staff.kind === "cap";
+    const aheadSd = ahead * (followsSales ? salesRel(month(d)) : sched.overrunSd);
     const costSd = Math.hypot(scheduled * sched.overrunSd, aheadSd);
+    const why =
+      leverHours != null
+        ? "your hours"
+        : staff.kind === "cap"
+          ? `the Labor page's ${Math.round((input.staffing.laborCapPct ?? 0) * 100)}% cap on forecast sales`
+          : staff.kind === "schedule"
+            ? "the last published ADP week"
+            : "the last 4 weeks worked";
     const parts = [
       worked ? `$${Math.round(worked).toLocaleString("en-US")} worked` : "",
       scheduled ? `$${Math.round(scheduled).toLocaleString("en-US")} scheduled in ADP (× ${sched.overrun.toFixed(2)}, punches vs schedule lately)` : "",
-      ahead ? `$${Math.round(ahead).toLocaleString("en-US")} forecast${nudged ? " — lever" : ""}${laborPct != null ? ` at ${Math.round(laborPct * 100)}% of sales` : ""}` : "",
+      ahead ? `$${Math.round(ahead).toLocaleString("en-US")} forecast at ${hoursText(ahead, aheadDays)} — ${why}` : "",
     ].filter(Boolean);
     for (const [sub, r] of Object.entries(ratios.payroll)) {
       push({
@@ -870,7 +918,7 @@ export function cashflowForecast(input: ForecastInput): Forecast {
         date: d,
         amount: cost * r.ratio,
         sd: Math.hypot(r.sd * cost * width, r.ratio * costSd),
-        shock: { month: month(d), dollars: r.ratio * aheadSd },
+        shock: { month: month(d), dollars: followsSales ? r.ratio * aheadSd : 0 },
         categoryId: PAYROLL,
         subcategoryId: sub,
         name: `${label(sub)} (forecast)`,
@@ -903,7 +951,7 @@ export function cashflowForecast(input: ForecastInput): Forecast {
 
   // 6. HQ frozen tubs: the Texas reorder rule's deliveries, split between the stores.
   const share = (store === "palmetto" ? settings.hqSplitAustinPct : 100 - settings.hqSplitAustinPct) / 100;
-  const hq = input.hqByCoverWeeks[levers.coverWeeks ?? input.coverWeeks] ?? [];
+  const hq = input.hq;
   for (const h of hq) {
     const due = addBusinessDays(h.date, settings.hqTermsBusinessDays);
     push({
@@ -916,7 +964,7 @@ export function cashflowForecast(input: ForecastInput): Forecast {
       name: `HQ frozen tubs · delivery ${h.date}`,
       certainty: "modeled",
       source: "hq",
-      basis: `${h.tubs} tubs from the Texas reorder rule × ${Math.round(share * 100)}% (${store === "palmetto" ? "Austin" : "Houston"} share), due ${settings.hqTermsBusinessDays} business days after delivery`,
+      basis: `${h.tubs} tubs to fill the Houston walk-in at HQ's açaí and non-açaí prices × ${Math.round(share * 100)}% (${store === "palmetto" ? "Austin" : "Houston"} share), due ${settings.hqTermsBusinessDays} business days after delivery`,
       narrow: `Enter the payment schedule for the ${h.date} HQ order`,
     });
   }
@@ -1199,6 +1247,15 @@ export interface LeverRow {
   delta: number;
 }
 
+/** Paid hours a week the forecast runs on after the published schedule: the lever, else the staffing rule at forecast sales. */
+export function staffHoursWeek(input: ForecastInput): number {
+  const lever = input.levers?.hoursPerWeek?.[input.store];
+  if (lever != null) return lever;
+  const d = demandBase(input);
+  const orders = (input.levers?.ordersMult ?? 1) * d.ordersPerDay;
+  return staffRule(input).hoursPerDay(orders * (input.levers?.ticket?.[input.store] ?? d.ticket)) * 7;
+}
+
 /** Δ average monthly cash flow for one nudge of each lever, from re-running the forecast. */
 export function leverTable(inputs: ForecastInput[], today: string): LeverRow[] {
   const run = (lv: Levers) =>
@@ -1206,23 +1263,18 @@ export function leverTable(inputs: ForecastInput[], today: string): LeverRow[] {
   const base = run({});
   const s = inputs[0];
   const lv = s.levers ?? {};
-  const capped = inputs.some((i) => {
-    const b = laborBase({ ...i, levers: {} });
-    return i.staffing.laborCapPct != null && b.laborPct != null && b.laborPct > i.staffing.laborCapPct + 0.005;
-  });
-  const cover = lv.coverWeeks ?? s.coverWeeks;
   const split = lv.splitAustinPct ?? s.settings.hqSplitAustinPct;
   const dry = lv.dryGoodsEveryMonths ?? s.settings.dryGoodsEveryMonths;
   const terms = lv.termsBusinessDays ?? s.settings.hqTermsBusinessDays;
   const rows: (LeverRow | null)[] = [
     { key: "ordersMult", label: "Orders a day", change: "+10%", delta: run({ ordersMult: (lv.ordersMult ?? 1) * 1.1 }) - base },
-    { key: "laborPctDelta", label: "Labor % of sales", change: "−1 pt", delta: run({ laborPctDelta: (lv.laborPctDelta ?? 0) - 0.01 }) - base },
-    capped && !lv.laborToCap
-      ? { key: "laborToCap", label: "Labor % of sales", change: "down to the Labor page cap", delta: run({ laborToCap: true }) - base }
-      : null,
-    s.hqByCoverWeeks[cover + 1]
-      ? { key: "coverWeeks", label: "HQ order covers", change: "+1 week", delta: run({ coverWeeks: cover + 1 }) - base }
-      : null,
+    { key: "ticket", label: "Average order", change: "+$1", delta: run({ ticket: Object.fromEntries(inputs.map((i) => [i.store, (lv.ticket?.[i.store] ?? demandBase(i).ticket) + 1])) }) - base },
+    {
+      key: "hoursPerWeek",
+      label: "Staff hours a week",
+      change: "−10 h",
+      delta: run({ hoursPerWeek: Object.fromEntries(inputs.map((i) => [i.store, Math.max(0, staffHoursWeek(i) - 10)])) }) - base,
+    },
     split <= 95
       ? { key: "splitAustinPct", label: "Austin's HQ share", change: "+5 pts", delta: run({ splitAustinPct: split + 5 }) - base }
       : null,

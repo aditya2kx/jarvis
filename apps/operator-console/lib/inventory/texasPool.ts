@@ -38,8 +38,6 @@ export interface PoolDelivery {
 }
 
 export interface PoolSettings {
-  /** Weeks of use each estimated HQ delivery orders, on top of safety days. */
-  coverWeeks: number;
   /** Days from placing an HQ order to it landing in the walk-in. */
   leadDays: number;
   /** The next HQ delivery lands before any key flavor drops below this many days of cover. */
@@ -49,20 +47,21 @@ export interface PoolSettings {
 }
 
 export const POOL_SETTING_KEYS = {
-  coverWeeks: "hq_cover_weeks",
   leadDays: "hq_lead_days",
   safetyDays: "hq_safety_days",
   ordersAhead: "hq_orders_ahead",
 } as const;
 
 export const DEFAULT_POOL_SETTINGS: PoolSettings = {
-  coverWeeks: 4,
   leadDays: 20,
   safetyDays: 14,
   ordersAhead: 2,
 };
 
 export const MAX_ORDERS_AHEAD = 4;
+
+/** Days to the next estimated delivery when no key flavor has any use recorded. */
+const NO_USE_DAYS = 28;
 
 /** Houston walk-in tubs when Houston's capacity is unset. */
 export const DEFAULT_WALK_IN_TUBS = 360;
@@ -74,7 +73,6 @@ export function poolSettings(rows: { key: string; value: string }[]): PoolSettin
     return Number.isFinite(n) && n > 0 ? n : DEFAULT_POOL_SETTINGS[key];
   };
   return {
-    coverWeeks: num("coverWeeks"),
     leadDays: num("leadDays"),
     safetyDays: num("safetyDays"),
     ordersAhead: Math.min(MAX_ORDERS_AHEAD, Math.round(num("ordersAhead"))),
@@ -124,8 +122,6 @@ export interface TexasPool {
   /** Order-table rows for the HQ deliveries, in the store order table's long format. */
   slotRows: OrderRecoSlotLongRow[];
   walkInMaxTubs: number;
-  /** HQ deliveries whose estimate was trimmed to fit the walk-in. */
-  cappedDates: string[];
   orderNow: boolean;
 }
 
@@ -199,7 +195,6 @@ export function texasPool(input: {
 
   const key = keyItems(rows);
   const keyRows = rows.filter((r) => key.includes(r.item));
-  const coverDays = Math.max(1, Math.round(settings.coverWeeks * 7));
   const removed = new Set(plan.removed);
   const recorded = new Set(deliveries.map((d) => d.date).filter((d) => d >= today));
   const registered = new Set(plan.registered.filter((d) => d >= today && !recorded.has(d) && !removed.has(d)));
@@ -212,7 +207,6 @@ export function texasPool(input: {
 
   const slots: HqSlot[] = [];
   const slotRows: OrderRecoSlotLongRow[] = [];
-  const cappedDates: string[] = [];
   const austinFreezer = rows.reduce((a, r) => a + r.austinOnHand, 0);
   const capacity = walkInMaxTubs + austinFreezer;
   let level = rows.map((r) => r.onHand);
@@ -230,7 +224,7 @@ export function texasPool(input: {
         driver = r.item;
       }
     });
-    let next = addDays(at, Number.isFinite(cover) ? Math.max(1, Math.floor(cover)) : coverDays);
+    let next = addDays(at, Number.isFinite(cover) ? Math.max(1, Math.floor(cover)) : NO_USE_DAYS);
     if (slots.length && next <= at) next = addDays(at, 1);
     if (next < earliest) next = earliest;
     while (removed.has(next)) next = addDays(next, 1);
@@ -250,32 +244,19 @@ export function texasPool(input: {
     slots.push(slot);
 
     const onHandAt = rows.map((r, k) => round2(Math.max(0, level[k] - daysBetween(at, date) * (r.use ?? 0))));
-    const following = fixed.find((d) => d > date);
-    const span = Math.min(coverDays, following ? daysBetween(date, following) : Infinity) + settings.safetyDays;
     const pins = plan.pins[date] ?? {};
-    const orders = rows.map((r, k) => {
-      const use = r.use ?? 0;
-      if (slot.recorded) return recordedTubs(date, r.item);
-      if (pins[r.item] != null) return pins[r.item];
-      return use > 0 ? Math.max(0, Math.ceil(span * use - onHandAt[k])) : 0;
-    });
-    // Austin's tubs sit in Austin's freezer (runs keep it topped up), so the walk-in
-    // holds the rest of the pool; an estimate that would overfill it is water-filled
-    // into the room left, like Austin's capacity cap.
-    const capped =
-      !slot.recorded &&
-      onHandAt.reduce((a, n) => a + n, 0) + orders.reduce((a, n) => a + n, 0) > capacity;
-    if (capped) {
-      const fill = waterFillDate(
-        rows.map((r, k) => ({ item: r.item, onHand: onHandAt[k], avgPerDay: r.use ?? 0 })),
-        capacity,
-        pins,
-      );
-      rows.forEach((r, k) => {
-        orders[k] = Math.min(orders[k], fill[r.item] ?? 0);
-      });
-      cappedDates.push(date);
-    }
+    // A truck from California costs about the same full or part-full, so each estimated delivery
+    // fills the walk-in: Austin's tubs sit in Austin's freezer (runs keep it topped up), the
+    // walk-in holds the rest, and the room left is water-filled so every base ends on the same
+    // days of cover, like Austin's capacity cap.
+    const fill = slot.recorded
+      ? null
+      : waterFillDate(
+          rows.map((r, k) => ({ item: r.item, onHand: onHandAt[k], avgPerDay: r.use ?? 0 })),
+          capacity,
+          pins,
+        );
+    const orders = rows.map((r) => (fill ? (fill[r.item] ?? 0) : recordedTubs(date, r.item)));
     const out = rows.map((r, k) => {
       const use = r.use ?? 0;
       const onHand = onHandAt[k];
@@ -313,7 +294,6 @@ export function texasPool(input: {
     slots,
     slotRows,
     walkInMaxTubs,
-    cappedDates,
     orderNow: slots[0] != null && !slots[0].recorded && slots[0].orderBy <= today,
   };
 }

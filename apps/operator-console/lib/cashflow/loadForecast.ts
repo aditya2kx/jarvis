@@ -25,7 +25,6 @@ import { currentScheduleRules } from "@/lib/labor/schedule-rules-store";
 import { excludedFromAccountingRollup } from "@/lib/plaid/exclude-accounting";
 
 /** Cover weeks the lever offers; each is a re-planned set of HQ deliveries. */
-export const COVER_WEEKS_CHOICES = [2, 3, 4, 5, 6, 8];
 const HISTORY_MONTHS = 4;
 /** Two years back, so a bill paid once a year shows up twice. */
 const YEARLY_MONTHS = 25;
@@ -107,7 +106,7 @@ export async function loadForecast(stores: StoreId[]): Promise<ForecastData> {
     cashEstimates(),
     cashRules(),
     cashSettingRows(),
-    loadTexasHq(sixMonthsOut(today), COVER_WEEKS_CHOICES),
+    loadTexasHq(sixMonthsOut(today)),
     Promise.all(
       want.map(async (store) => {
         const [history, trendDays, rules, scheduledHours] = await Promise.all([
@@ -169,8 +168,7 @@ export async function loadForecast(stores: StoreId[]): Promise<ForecastData> {
       estimates,
       rules,
       settings,
-      hqByCoverWeeks: hq.byCoverWeeks,
-      coverWeeks: hq.coverWeeks,
+      hq: hq.deliveries,
       runsPerMonth: p.store === "palmetto" ? hq.runsPerMonth : 0,
       priors: p.store === "palmetto" ? undefined : priors,
       freight: freightFor?.store === p.store ? freightFor : undefined,

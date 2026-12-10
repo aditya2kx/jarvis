@@ -38,21 +38,21 @@ describe("texasPool", () => {
     expect(acai.daysLeft).toBeCloseTo(22.25);
   });
 
-  it("lands each HQ delivery when a key flavor reaches safety days, covering the cover weeks plus safety", () => {
+  it("lands each HQ delivery when a key flavor reaches safety days, and fills the walk-in", () => {
     const pool = texasPool(stocked);
     expect(pool.keyItems).toEqual(["Açaí"]);
     expect(pool.slots.map((s) => [s.date, s.orderBy, s.driver])).toEqual([
       ["2027-01-09", "2026-12-20", "Açaí"],
-      ["2027-02-06", "2027-01-17", "Açaí"],
+      ["2027-03-25", "2027-03-05", "Açaí"],
     ]);
     const acai = pool.slotRows.filter((r) => r.Item === "Açaí");
-    // Slot 1: 189 − 33 days × 4 = 57 on hand; (28 + 14) days × 4 = 168 → 111.
-    expect(acai[0]).toMatchObject({ "On Hand at Restock": 57, "Order Tubs": 111, "After Restock": 168, "Days Left After Restock": 42 });
-    // Slot 2: 168 lasts to 14 days of cover on day 28; 56 on hand, 112 ordered.
-    expect(acai[1]).toMatchObject({ "On Hand at Restock": 56, "Order Tubs": 112, "After Restock": 168, Source: "Estimated" });
+    // Slot 1: 189 − 33 days × 4 = 57 on hand; the walk-in's 360 + Austin's 14 leave room for 317,
+    // and one base takes at most 300.
+    expect(acai[0]).toMatchObject({ "On Hand at Restock": 57, "Order Tubs": 300, "After Restock": 357, "Days Left After Restock": 89.3 });
+    // Slot 2: 357 lasts to 14 days of cover on day 75; 57 on hand, 300 ordered.
+    expect(acai[1]).toMatchObject({ "On Hand at Restock": 57, "Order Tubs": 300, "After Restock": 357, Source: "Estimated" });
     const total = pool.slotRows.find((r) => r.Item === "TOTAL" && r.Slot === 1)!;
-    expect(total["Order Weight lbs"]).toBe(111 * 18 + 3 * 50);
-    expect(pool.cappedDates).toEqual([]);
+    expect(total["Order Weight lbs"]).toBe(300 * 18 + 8 * 50);
     expect(pool.orderNow).toBe(false);
   });
 
@@ -74,23 +74,18 @@ describe("texasPool", () => {
     const pool = texasPool({ ...stocked, until: "2027-06-30" });
     expect(pool.slots.map((s) => s.date)).toEqual([
       "2027-01-09",
-      "2027-02-06",
-      "2027-03-06",
-      "2027-04-03",
-      "2027-05-01",
-      "2027-05-29",
-      "2027-06-26",
+      "2027-03-25",
+      "2027-06-08",
     ]);
   });
 
-  it("trims an estimate that would overfill the Houston walk-in, so the next one comes sooner", () => {
+  it("fills a smaller walk-in with less, so the next delivery comes sooner", () => {
     const pool = texasPool({ ...stocked, walkInMaxTubs: 100 });
-    // The pool may hold the walk-in's 100 plus the 14 in Austin's freezer, not the 168 wanted.
+    // The pool may hold the walk-in's 100 plus the 14 in Austin's freezer.
     expect(pool.slotRows.find((r) => r.Item === "Açaí" && r.Slot === 1)).toMatchObject({
       "Order Tubs": 57,
       "After Restock": 114,
     });
-    expect(pool.cappedDates).toContain("2027-01-09");
     expect(pool.slots[1].date).toBe("2027-01-23");
   });
 
@@ -140,7 +135,7 @@ describe("operator plan", () => {
     const slots = texasPool({ ...stocked, plan }).slots;
     expect(slots.map((x) => [x.date, x.registered])).toEqual([
       ["2027-01-20", true],
-      ["2027-02-17", false],
+      ["2027-03-25", false],
     ]);
   });
 
@@ -156,7 +151,7 @@ describe("operator plan", () => {
     expect(acai[0]).toMatchObject({ "Order Tubs": 300, Source: "Manual", "After Restock": 357 });
     // 357 tubs reach 14 days of cover 75 days later.
     expect(pool.slots[1].date).toBe("2027-03-25");
-    expect(acai[1]).toMatchObject({ "On Hand at Restock": 57, "Order Tubs": 111, Source: "Estimated" });
+    expect(acai[1]).toMatchObject({ "On Hand at Restock": 57, "Order Tubs": 300, Source: "Estimated" });
   });
 
   it("uses the Current Qty override for the pool", () => {
@@ -170,11 +165,11 @@ describe("poolSettings", () => {
   it("reads saved values and falls back on missing or bad ones", () => {
     expect(
       poolSettings([
-        { key: "hq_cover_weeks", value: "6" },
+        { key: "hq_safety_days", value: "20" },
         { key: "hq_lead_days", value: "nope" },
         { key: "hq_orders_ahead", value: "9" },
       ]),
-    ).toEqual({ ...DEFAULT_POOL_SETTINGS, coverWeeks: 6, ordersAhead: 4 });
+    ).toEqual({ ...DEFAULT_POOL_SETTINGS, safetyDays: 20, ordersAhead: 4 });
   });
 });
 

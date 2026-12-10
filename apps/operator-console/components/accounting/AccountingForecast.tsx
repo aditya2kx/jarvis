@@ -26,7 +26,9 @@ import {
   bands,
   cashflowForecast,
   combine,
-  laborBase,
+  demandBase,
+  staffHoursWeek,
+  staffRule,
   leverTable,
   narrowing,
   rangeLabel,
@@ -339,7 +341,7 @@ export function AccountingForecast({
                   </Button>
                 ) : null}
               </div>
-              <LeverControls inputs={inputs} levers={levers} onChange={setLevers} />
+              <LeverControls inputs={inputs} months={combined.months.map((m) => m.month)} levers={levers} onChange={setLevers} />
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -485,19 +487,17 @@ function TrackRecord({ months }: { months: TrackRecordMonth[] }) {
 
 function LeverControls({
   inputs,
+  months,
   levers,
   onChange,
 }: {
   inputs: ForecastInput[];
+  /** The forecast's months, the one in progress first. */
+  months: string[];
   levers: Levers;
   onChange: (l: Levers) => void;
 }) {
   const s = inputs[0];
-  const covers = Object.keys(s.hqByCoverWeeks).map(Number).sort((a, b) => a - b);
-  const laborNow = inputs
-    .map((i) => ({ store: i.store, pct: laborBase(i).laborPct }))
-    .filter((x): x is { store: StoreId; pct: number } => x.pct != null)
-    .map((x) => (inputs.length > 1 ? `${storeName(x.store)} ${Math.round(x.pct * 100)}%` : `${Math.round(x.pct * 100)}%`));
   const set = (patch: Levers) => onChange({ ...levers, ...patch });
   const field = (label: string, hint: string, control: ReactNode) => (
     <label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
@@ -521,33 +521,53 @@ function LeverControls({
       }}
     />
   );
+  const perStore = <K extends "ordersPerDay" | "ticket" | "hoursPerWeek">(key: K, store: StoreId, value: NonNullable<Levers[K]>[StoreId]) =>
+    set({ [key]: { ...levers[key], [store]: value } } as Levers);
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-      {field(
-        "Orders a day",
-        "% change from the Labor page forecast",
-        num(Math.round(((levers.ordersMult ?? 1) - 1) * 100), (n) => set({ ordersMult: 1 + n / 100 }), { min: -50, max: 100, step: 5 }),
-      )}
-      {field(
-        "Labor % of sales",
-        laborNow.length ? `points vs today's ${laborNow.join(", ")}` : "points vs today",
-        num(Math.round((levers.laborPctDelta ?? 0) * 100), (n) => set({ laborPctDelta: n / 100, laborToCap: false }), { min: -20, max: 20, step: 1 }),
-      )}
-      {field(
-        "HQ order covers",
-        "weeks of use per HQ delivery",
-        <select
-          className={FIELD}
-          value={levers.coverWeeks ?? s.coverWeeks}
-          onChange={(e) => set({ coverWeeks: Number(e.target.value) })}
-        >
-          {covers.map((w) => (
-            <option key={w} value={w}>
-              {w} weeks
-            </option>
-          ))}
-        </select>,
-      )}
+    <div className="flex flex-col gap-4">
+      {inputs.map((i) => {
+        const base = demandBase(i);
+        const rule = staffRule(i);
+        const orders = levers.ordersPerDay?.[i.store] ?? {};
+        const ticket = levers.ticket?.[i.store] ?? base.ticket;
+        const hours = staffHoursWeek({ ...i, levers });
+        return (
+          <div key={i.store} className="flex min-w-0 flex-col gap-2">
+            {inputs.length > 1 ? <h4 className="text-xs font-medium text-foreground">{storeName(i.store)}</h4> : null}
+            <div className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+              <span className="text-foreground">Orders a day, by month</span>
+              <div className="grid grid-cols-4 gap-2 sm:grid-cols-7">
+                {months.map((m) => (
+                  <label key={m} className="flex min-w-0 flex-col gap-1">
+                    <span>{monthLabel(m)}</span>
+                    {num(Math.round(orders[m] ?? base.ordersPerDay), (n) => perStore("ordersPerDay", i.store, { ...orders, [m]: n }), { min: 0, max: 1000, step: 1 })}
+                  </label>
+                ))}
+              </div>
+              <span>{`Starts at ${Math.round(base.ordersPerDay)} a day, the Labor page forecast. ${monthLabel(months[0])} is the days still ahead.`}</span>
+            </div>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              {field(
+                "Average order ($)",
+                `$${base.ticket.toFixed(2)} over the last 4 weeks`,
+                num(Math.round(ticket * 100) / 100, (n) => perStore("ticket", i.store, n), { min: 0, max: 200, step: 0.25 }),
+              )}
+              {field(
+                "Staff hours a week",
+                levers.hoursPerWeek?.[i.store] != null
+                  ? "your hours, for every day not yet worked"
+                  : rule.kind === "cap"
+                    ? `the Labor page's ${Math.round((i.staffing.laborCapPct ?? 0) * 100)}% cap on these sales — moves with orders until you set it`
+                    : rule.kind === "schedule"
+                      ? "the last published ADP week"
+                      : "the last 4 weeks worked",
+                num(Math.round(hours), (n) => perStore("hoursPerWeek", i.store, n), { min: 0, max: 1000, step: 5 }),
+              )}
+            </div>
+          </div>
+        );
+      })}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
       {field(
         "Austin's HQ share",
         "% of each HQ frozen invoice",
@@ -563,6 +583,7 @@ function LeverControls({
         "business days after delivery",
         num(levers.termsBusinessDays ?? s.settings.hqTermsBusinessDays, (n) => set({ termsBusinessDays: n }), { min: 0, max: 60, step: 1 }),
       )}
+      </div>
     </div>
   );
 }

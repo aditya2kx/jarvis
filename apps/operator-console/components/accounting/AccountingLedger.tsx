@@ -43,7 +43,7 @@ import { useConsoleAction } from "@/lib/actions/useConsoleAction";
 import { okAck } from "@/lib/actions/types";
 import { StatGrid } from "@/components/kpi/StatGrid";
 import type { Certainty } from "@/lib/cashflow/types";
-import { rangeLabel } from "@/lib/cashflow/forecast";
+import { cashRangeLabel, inOutLabel, volumePct } from "@/lib/cashflow/forecast";
 
 export interface AccountingTxnRow {
   transaction_id: string;
@@ -100,6 +100,9 @@ export interface ForecastMonth {
   cash_flow: number;
   low: number;
   high: number;
+  in_half: number;
+  out_half: number;
+  volume_half: number;
 }
 
 export interface LedgerForecast {
@@ -324,7 +327,9 @@ export function AccountingLedger({
         cash_flow_est: m.cash_flow,
         cash_flow_band: [m.cash_flow - m.low, m.high - m.cash_flow],
         tooltipLines: [
-          `Forecast for the whole month · ${rangeLabel({ cashFlow: m.cash_flow, low: m.low, high: m.high })} (${formatDollars(m.low)} to ${formatDollars(m.high)})`,
+          `Forecast for the whole month · at your orders a day, money ${inOutLabel({ moneyIn: m.money_in, moneyOut: m.money_out, inHalf: m.in_half, outHalf: m.out_half })}`,
+          `Orders could move money in ± ${Math.round((volumePct({ moneyIn: m.money_in, volumeHalf: m.volume_half }) ?? 0) * 100)}%`,
+          `Cash flow ${cashRangeLabel(m)} with both (${formatDollars(m.low)} to ${formatDollars(m.high)})`,
         ],
       });
     }

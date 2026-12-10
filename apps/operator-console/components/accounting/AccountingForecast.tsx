@@ -31,8 +31,9 @@ import {
   staffRule,
   leverTable,
   narrowing,
-  rangeLabel,
-  rangePct,
+  inOutLabel,
+  inOutPct,
+  volumePct,
   withMonthToDate,
   type CashLine,
   type ForecastInput,
@@ -150,6 +151,9 @@ export function AccountingForecast({
         cash_flow: m.cashFlow,
         low: m.low,
         high: m.high,
+        in_half: m.inHalf,
+        out_half: m.outHalf,
+        volume_half: m.volumeHalf,
       })),
     [combined, inputs, today],
   );
@@ -157,12 +161,17 @@ export function AccountingForecast({
   const avg = averageCashFlow(combined.months, today);
   const weakest = full.reduce<(typeof full)[number] | null>((a, m) => (!a || m.cashFlow < a.cashFlow ? m : a), null);
   const strongest = full.reduce<(typeof full)[number] | null>((a, m) => (!a || m.cashFlow > a.cashFlow ? m : a), null);
-  const pcts = full.flatMap((m) => rangePct(m) ?? []);
-  const typicalPct = pcts.length ? `± ${Math.round((pcts.reduce((a, p) => a + p, 0) / pcts.length) * 100)}%` : "—";
-  const widest = full.reduce<(typeof full)[number] | null>(
-    (a, m) => (!a || (rangePct(m) ?? 0) > (rangePct(a) ?? 0) ? m : a),
-    null,
-  );
+  const worst = (m: (typeof full)[number]) => Math.max(inOutPct(m).in ?? 0, inOutPct(m).out ?? 0);
+  const typical = (side: "in" | "out") => {
+    const ps = full.flatMap((m) => inOutPct(m)[side] ?? []);
+    return ps.length ? `± ${Math.round((ps.reduce((a, p) => a + p, 0) / ps.length) * 100)}%` : "—";
+  };
+  const typicalPct = `in ${typical("in")} · out ${typical("out")}`;
+  const volumes = full.flatMap((m) => volumePct(m) ?? []);
+  const volumeText = volumes.length
+    ? `± ${Math.round(Math.min(...volumes) * 100)}–${Math.round(Math.max(...volumes) * 100)}%`
+    : "—";
+  const widest = full.reduce<(typeof full)[number] | null>((a, m) => (!a || worst(m) > worst(a) ? m : a), null);
   const narrow = useMemo(() => narrowing(combined.lines), [combined]);
   const leverRows = useMemo(() => leverTable(inputs.map((i) => ({ ...i, levers })), today), [inputs, levers, today]);
   const suggestions = runs.flatMap((r) => r.suggestions);
@@ -269,8 +278,9 @@ export function AccountingForecast({
             </CardTitle>
             <p className="text-xs text-muted-foreground">
               Business money in − money out, owner money and transfers left out. Each estimate is a
-              row in Transactions below; the range is how unsure they are, and tells you what to pin
-              down next.
+              row in Transactions below. The ± 5% target is on money in and on money out at your
+              orders a day (set them in Levers); how far orders could miss is shown on its own.
+              Cash flow is the difference, so its range in dollars follows from both.
             </p>
           </div>
           <CardAction>
@@ -294,11 +304,11 @@ export function AccountingForecast({
                 tone: tone(strongest?.cashFlow),
               },
               {
-                label: "Range, typical month · target ± 5%",
-                value: widest ? `${typicalPct} · widest ${rangeLabel(widest)} ${monthLabel(widest.month)}` : typicalPct,
+                label: "Money in / out at your orders a day · target ± 5%",
+                value: widest ? `${typicalPct} · widest ${monthLabel(widest.month)} ${inOutLabel(widest)}` : typicalPct,
               },
             ]}
-            caption={`Next ${full.length} full months${Object.keys(levers).length ? " · with your what-ifs (not saved)" : ""}`}
+            caption={`Next ${full.length} full months · if orders miss, money in could move ${volumeText} more${Object.keys(levers).length ? " · with your what-ifs (not saved)" : ""}`}
           />
           <div className="grid gap-4 lg:grid-cols-2">
             <section className="flex min-w-0 flex-col gap-2">

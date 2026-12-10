@@ -79,6 +79,16 @@ describe("texasPool", () => {
     ]);
   });
 
+  it("takes Houston's use as Austin's tubs per order × Houston's orders when its count reads lower", () => {
+    const counted = { ...base, houston: [{ item: "Açaí", qty: 75, avgPerDay: 0.1 }] };
+    // Austin: 3 tubs a day over 60 orders; Houston's 20 orders use 1, not the 0.1 its count shows.
+    const acai = texasPool({ ...counted, ordersPerDay: { austin: 60, houston: 20 } }).items[0];
+    expect(acai.houstonUse).toBe(1);
+    expect(acai.use).toBe(4);
+    // A count already above what orders imply stands.
+    expect(texasPool({ ...base, ordersPerDay: { austin: 60, houston: 5 } }).items[0].houstonUse).toBe(1);
+  });
+
   it("fills a smaller walk-in with less, so the next delivery comes sooner", () => {
     const pool = texasPool({ ...stocked, walkInMaxTubs: 100 });
     // The pool may hold the walk-in's 100 plus the 14 in Austin's freezer.

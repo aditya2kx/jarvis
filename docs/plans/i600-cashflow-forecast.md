@@ -70,7 +70,7 @@ Line sources, each month k = 1..6:
 
 Band per month = cashFlow ± 1.645 × √Σ sd² (90%). "What would narrow this" = lines sorted by sd², with `narrow` text (e.g. "Confirm rent amount", "Houston: 10 days of sales history — set expected orders/day").
 
-Levers (page state, not saved): orders/day (%), labor % cap, HQ order cover weeks, split %, dry-goods cadence, payment terms. Levers table = Δ average monthly cash flow for a fixed nudge each (+10% orders, −1 pt labor, +1 week cover, …), computed by re-running `cashflowForecast`.
+Levers (page state, not saved): orders a day per store and month, average order, staff hours a week, split %, dry-goods cadence, payment terms. Levers table = Δ average monthly cash flow for a fixed nudge each (+10% orders, +$1 average order, −10 staff hours, …), computed by re-running `cashflowForecast`. HQ deliveries are re-planned from the pool (`hqPlan`) at the levers' orders a day. Ranges: the ± 5% target is on money in and money out at the forecast's orders a day (`inHalf` / `outHalf`); a sales miss is reported on its own (`volumeHalf`) and only netted in cash flow's dollar range. Deposits per channel (in-store / DoorDash / Uber Eats, `squareChannelDays`): channel share of sales (last 4 weeks) × deposits per channel sales dollar, with tax, tips and Square fees in the basis.
 
 Texas = Austin lines + Houston lines (split only moves HQ / dry-goods cost between them).
 
@@ -105,7 +105,7 @@ Verify: `python3 scripts/check_append_only_history.py && cd apps/operator-consol
 
 ## Milestone 2 — Texas reorder rule (Sonnet)
 
-`lib/inventory/texasPool.ts`: `keyItems(rows)` = items by use desc until cumulative use ≥ 80%. `hqSchedule` replaced: from today's pool, the next delivery lands the first day a key flavor would drop below `safetyDays` of cover (never sooner than `leadDays` from today); each estimate covers `coverWeeks` (setting `hq_cover_weeks`, default 4, replaces `hq_every_weeks`) + safety, capped to the walk-in; recorded / registered dates and pins still win; `horizonDays` (default 180) lets the forecast take every delivery in 6 months. `TexasPoolSection` lists the key flavors in the HQ caption; `PoolSettingsSheet` field relabelled "Each HQ order covers (weeks)".
+`lib/inventory/texasPool.ts`: `keyItems(rows)` = items by use desc until cumulative use ≥ 80%. `hqSchedule` replaced: from today's pool, the next delivery lands the first day a key flavor would drop below `safetyDays` of cover (never sooner than `leadDays` from today); each estimate fills the walk-in (Houston capacity + Austin's on hand), water-filled to even days of cover; Houston's use is at least Austin's tubs per order × Houston's orders (its walk-in is counted in whole tubs); recorded / registered dates and pins still win; `horizonDays` (default 180) lets the forecast take every delivery in 6 months. `TexasPoolSection` lists the key flavors in the HQ caption; `PoolSettingsSheet` field relabelled "Each HQ order covers (weeks)".
 
 Verify: `cd apps/operator-console && npx vitest run __tests__/texas-pool.test.ts` — pass: new tests (key flavors at 80%, next date from the lowest key flavor, registered date overrides, horizon fills 6 months).
 

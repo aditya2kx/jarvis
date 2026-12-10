@@ -2485,6 +2485,45 @@ export function laborTrendDays(asOfIso: string, days = 56, store?: StoreId): Pro
   );
 }
 
+export interface ChannelDayRow {
+  date: string;
+  channel: "in_store" | "doordash" | "uber";
+  net: number;
+  tips: number;
+  collected: number;
+  fees: number;
+}
+
+/**
+ * Square's sales a day by who pays them out: DoorDash, Uber Eats, or Square itself (in-store and
+ * anything else rung through Square). ClassPass and Grubhub pay on their own and stay out.
+ */
+export function squareChannelDays(start: string, end: string, store?: StoreId): Promise<ChannelDayRow[]> {
+  return read<ChannelDayRow>(
+    store,
+    `SELECT * FROM (
+       SELECT
+         CAST(DATE(date_local) AS STRING) AS date,
+         CASE
+           WHEN STARTS_WITH(source, 'DoorDash') THEN 'doordash'
+           WHEN STARTS_WITH(source, 'Uber Eats') THEN 'uber'
+           WHEN STARTS_WITH(source, 'ClassPass') OR STARTS_WITH(source, 'Grubhub') THEN 'other'
+           ELSE 'in_store'
+         END AS channel,
+         SUM(IFNULL(net_sales_cents, 0)) / 100.0 AS net,
+         SUM(IFNULL(tip_cents, 0)) / 100.0 AS tips,
+         SUM(IFNULL(total_collected_cents, 0)) / 100.0 AS collected,
+         SUM(IFNULL(total_collected_cents, 0) - IFNULL(net_total_cents, 0)) / 100.0 AS fees
+       FROM ${fq("square_transactions")}
+       WHERE DATE(date_local) BETWEEN @start AND @end
+       GROUP BY date, channel
+     )
+     WHERE channel != 'other'
+     ORDER BY date`,
+    { start: dateParam(start), end: dateParam(end) },
+  );
+}
+
 /**
  * Orders one person handled alone: p90 of Payment orders in clock hours exactly one person was
  * punched in for the whole hour, over the `weeks` before `asOfIso`. `p90` is null under 20 such

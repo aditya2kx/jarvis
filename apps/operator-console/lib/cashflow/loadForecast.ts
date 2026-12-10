@@ -8,14 +8,17 @@ import {
   laborTrendDays,
   plaidTaxonomyNodes,
   plaidTransactions,
+  squareChannelDays,
 } from "@/lib/bq/queries";
 import type { StoreId } from "@/lib/config/stores";
 import {
   actualByMonth,
   addDays,
+  demandBase,
   isFreight,
   modeledElsewhere,
   storeRatios,
+  type ChannelDay,
   type ForecastInput,
   type HistoryTxn,
 } from "@/lib/cashflow/forecast";
@@ -24,7 +27,6 @@ import { loadTexasHq } from "@/lib/inventory/texasPoolData";
 import { currentScheduleRules } from "@/lib/labor/schedule-rules-store";
 import { excludedFromAccountingRollup } from "@/lib/plaid/exclude-accounting";
 
-/** Cover weeks the lever offers; each is a re-planned set of HQ deliveries. */
 const HISTORY_MONTHS = 4;
 /** Two years back, so a bill paid once a year shows up twice. */
 const YEARLY_MONTHS = 25;
@@ -109,13 +111,22 @@ export async function loadForecast(stores: StoreId[]): Promise<ForecastData> {
     loadTexasHq(sixMonthsOut(today)),
     Promise.all(
       want.map(async (store) => {
-        const [history, trendDays, rules, scheduledHours] = await Promise.all([
+        const [history, trendDays, rules, scheduledHours, channels] = await Promise.all([
           storeHistory(store, today),
           laborTrendDays(today, TREND_DAYS, store),
           currentScheduleRules(store),
           adpScheduledHours(addDays(today, -28), sixMonthsOut(today), store),
+          squareChannelDays(monthStart(today, HISTORY_MONTHS), today, store),
         ]);
-        return { store, history, trendDays, scheduledHours, staffing: rules.rules.staffing };
+        const channelDays: ChannelDay[] = channels.map((c) => ({
+          date: c.date,
+          channel: c.channel,
+          net: Number(c.net),
+          tips: Number(c.tips),
+          collected: Number(c.collected),
+          fees: Number(c.fees),
+        }));
+        return { store, history, trendDays, scheduledHours, channelDays, staffing: rules.rules.staffing };
       }),
     ),
     cashSnapshotsForClosedMonths(stores.length > 1 ? "texas" : stores[0]),
@@ -155,7 +166,18 @@ export async function loadForecast(stores: StoreId[]): Promise<ForecastData> {
     freight && shipped && shipped.tubs > 0 && Math.abs(Date.parse(shipped.date) - Date.parse(freight.date)) <= 14 * 86_400_000
       ? { store: freight.store, perTub: -freight.amount / shipped.tubs, charge: -freight.amount, tubs: shipped.tubs, date: freight.date }
       : null;
-  const priors = storeRatios(austin.history, austin.trendDays, today);
+  const priors = storeRatios(austin.history, austin.trendDays, today, austin.channelDays);
+  const staffingOf = (p: (typeof perStore)[number]) => ({
+    laborCapPct: p.staffing.laborCapPct ?? null,
+    trendWeights: p.staffing.trendWeights ?? null,
+  });
+  const pool = {
+    input: hq.input,
+    prices: hq.prices,
+    ordersPerDay: Object.fromEntries(
+      perStore.map((p) => [p.store, demandBase({ trendDays: p.trendDays, today, staffing: staffingOf(p) }).ordersPerDay]),
+    ),
+  };
   const inputs: ForecastInput[] = perStore
     .filter((p) => stores.includes(p.store))
     .map((p) => ({
@@ -164,11 +186,13 @@ export async function loadForecast(stores: StoreId[]): Promise<ForecastData> {
       history: p.history,
       trendDays: p.trendDays,
       scheduledHours: p.scheduledHours.map((r) => ({ date: r.date, hours: Number(r.hours) })),
-      staffing: { laborCapPct: p.staffing.laborCapPct ?? null, trendWeights: p.staffing.trendWeights ?? null },
+      staffing: staffingOf(p),
+      channelDays: p.channelDays,
       estimates,
       rules,
       settings,
-      hq: hq.deliveries,
+      hq: [],
+      pool,
       runsPerMonth: p.store === "palmetto" ? hq.runsPerMonth : 0,
       priors: p.store === "palmetto" ? undefined : priors,
       freight: freightFor?.store === p.store ? freightFor : undefined,

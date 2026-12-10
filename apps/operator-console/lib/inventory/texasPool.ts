@@ -155,7 +155,7 @@ export function keyItems(rows: { item: string; use: number | null }[]): string[]
   return out;
 }
 
-export function texasPool(input: {
+export interface TexasPoolInput {
   houston: StoreStock[];
   austin: StoreStock[];
   deliveries: PoolDelivery[];
@@ -166,8 +166,17 @@ export function texasPool(input: {
   until?: string;
   /** Houston's capacity (its order_reco_max_tubs): HQ estimates are trimmed to fit. */
   walkInMaxTubs?: number;
-}): TexasPool {
-  const { houston, austin, deliveries, settings, today, until, plan = NO_PLAN, walkInMaxTubs = DEFAULT_WALK_IN_TUBS } = input;
+  /**
+   * Orders a day per store. Houston's walk-in is counted in whole tubs, so its Avg/day reads near
+   * zero for days at a time; with these, each base's Houston use is at least Austin's tubs per order
+   * × Houston's orders.
+   */
+  ordersPerDay?: { austin: number; houston: number };
+}
+
+export function texasPool(input: TexasPoolInput): TexasPool {
+  const { houston, austin, deliveries, settings, today, until, plan = NO_PLAN, walkInMaxTubs = DEFAULT_WALK_IN_TUBS, ordersPerDay } = input;
+  const houstonPerAustinOrder = ordersPerDay && ordersPerDay.austin > 0 ? ordersPerDay.houston / ordersPerDay.austin : null;
   const items = ACTIVE_BASES.filter((b) => deliveries.some((d) => d.item === b));
   const stock = (rows: StoreStock[], item: string) => rows.find((r) => r.item === item);
 
@@ -177,8 +186,10 @@ export function texasPool(input: {
     const houstonOnHand = h?.qty ?? 0;
     const austinOnHand = a?.qty ?? 0;
     const onHand = plan.qty[item] ?? houstonOnHand + austinOnHand;
-    const hu = h?.avgPerDay ?? null;
     const au = a?.avgPerDay ?? null;
+    const counted = h?.avgPerDay ?? null;
+    const fromOrders = houstonPerAustinOrder != null && au != null ? round2(au * houstonPerAustinOrder) : null;
+    const hu = fromOrders != null && fromOrders > (counted ?? 0) ? fromOrders : counted;
     const use = hu == null && au == null ? null : (hu ?? 0) + (au ?? 0);
 
     return {

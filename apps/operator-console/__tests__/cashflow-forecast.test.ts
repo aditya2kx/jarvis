@@ -7,6 +7,9 @@ import {
   averageCashFlow,
   cashflowForecast,
   demandBase,
+  hqPlan,
+  inOutPct,
+  type ChannelDay,
   staffHoursWeek,
   combine,
   type ForecastInput,
@@ -23,6 +26,7 @@ import {
   withMonthToDate,
 } from "@/lib/cashflow/forecast";
 import { DEFAULT_CASH_SETTINGS } from "@/lib/cashflow/types";
+import { DEFAULT_POOL_SETTINGS } from "@/lib/inventory/texasPool";
 import type { TrendDay } from "@/lib/labor/demand-trend";
 
 const TODAY = "2026-12-09";
@@ -418,12 +422,90 @@ describe("Texas and levers", () => {
       { date: "2026-11-20", amount: -50, categoryId: "payroll_labor", subcategoryId: null, counterparty: null },
     ];
     const months = [
-      { month: "2026-12", moneyIn: 1000, moneyOut: 400, cashFlow: 600, low: 500, high: 700 },
-      { month: "2027-01", moneyIn: 1000, moneyOut: 400, cashFlow: 600, low: 500, high: 700 },
+      { month: "2026-12", moneyIn: 1000, moneyOut: 400, cashFlow: 600, low: 500, high: 700, inHalf: 50, outHalf: 30, volumeHalf: 100 },
+      { month: "2027-01", moneyIn: 1000, moneyOut: 400, cashFlow: 600, low: 500, high: 700, inHalf: 50, outHalf: 30, volumeHalf: 100 },
     ];
     const [dec, jan] = withMonthToDate(months, history, "2026-12-09");
-    expect(dec).toEqual({ month: "2026-12", moneyIn: 1500, moneyOut: 600, cashFlow: 900, low: 800, high: 1000 });
+    expect(dec).toEqual({ month: "2026-12", moneyIn: 1500, moneyOut: 600, cashFlow: 900, low: 800, high: 1000, inHalf: 50, outHalf: 30, volumeHalf: 100 });
     expect(jan).toEqual(months[1]);
     expect(Object.fromEntries(actualByMonth(history))).toEqual({ "2026-12": 300, "2026-11": -50 });
+  });
+});
+
+describe("deposits by channel", () => {
+  // In-store was 60% of sales until Nov 10, 50% since; DoorDash the rest.
+  const channelDays: ChannelDay[] = days().flatMap((d) => {
+    const share = d.date <= "2026-11-10" ? 0.6 : 0.5;
+    const net = d.net_sales * share;
+    return [
+      { date: d.date, channel: "in_store" as const, net, tips: net * 0.07, collected: net * 1.15, fees: net * 0.03 },
+      { date: d.date, channel: "doordash" as const, net: d.net_sales - net, tips: 0, collected: (d.net_sales - net) * 1.08, fees: 0 },
+    ];
+  });
+  const f = cashflowForecast({ ...base, channelDays });
+  const sq = f.ratios.deposit["revenue_deposits__square_deposits"];
+
+  it("measures Square deposits against in-store sales and follows the channel's recent share", () => {
+    const inStore = (a: string, b: string) => channelDays.filter((c) => c.channel === "in_store" && c.date >= a && c.date <= b).reduce((t, c) => t + c.net, 0);
+    const deposits = 1400 * (30 + 31 + 30) * 0.9;
+    const payout = deposits / inStore("2026-09-01", "2026-11-30");
+    expect(sq.channel).toMatchObject({ name: "In-store", share: 0.5 });
+    expect(sq.channel!.payout).toBeCloseTo(payout, 6);
+    expect(sq.channel!.tips).toBeCloseTo(0.07, 6);
+    expect(sq.channel!.tax).toBeCloseTo(0.08, 6);
+    expect(sq.channel!.fees).toBeCloseTo(0.03, 6);
+    expect(sq.ratio).toBeCloseTo(0.5 * payout, 6);
+    // Below the all-sales ratio of 0.9: the channel paying it has shrunk.
+    const jan = f.lines.find((l) => l.source === "sales" && l.month === "2027-01")!;
+    expect(jan.amount).toBeCloseTo(1400 * 31 * 0.5 * payout, 0);
+    expect(jan.basis).toContain("In-store is 50% of sales; each in-store dollar deposits");
+    expect(jan.basis).toContain("tips +7.0%");
+  });
+});
+
+describe("money in and money out ranges", () => {
+  it("leaves a sales miss out of in and out, and reports it on its own", () => {
+    const line = (amount: number, sd: number, shock: number): CashLine => ({
+      id: String(amount), store: "palmetto", date: "2027-01-15", month: "2027-01", amount, sd, shock: { month: "2027-01", dollars: shock },
+      categoryId: "x", subcategoryId: null, name: "x", certainty: "modeled", source: "sales", basis: "",
+    });
+    const [m] = bands([line(1000, Math.hypot(30, 100), 100), line(-500, Math.hypot(20, 50), -50)], ["2027-01"]);
+    expect(m.inHalf).toBeCloseTo(1.645 * 30, 1);
+    expect(m.outHalf).toBeCloseTo(1.645 * 20, 1);
+    expect(m.volumeHalf).toBeCloseTo(1.645 * 100, 1);
+    expect(inOutPct(m).in).toBeCloseTo((1.645 * 30) / 1000, 3);
+    // Cash flow nets the miss: 100 in − 50 out.
+    expect((m.high - m.low) / 2).toBeCloseTo(1.645 * Math.hypot(30, 20, 50), 1);
+  });
+});
+
+describe("hqPlan", () => {
+  const pool = {
+    input: {
+      deliveries: [{ date: "2026-11-11", item: "Açaí", austinTubs: 85, houstonTubs: 28, unitPriceCents: 9000 }],
+      houston: [{ item: "Açaí", qty: 175, avgPerDay: 1 }],
+      austin: [{ item: "Açaí", qty: 14, avgPerDay: 3 }],
+      settings: DEFAULT_POOL_SETTINGS,
+      today: "2026-12-07",
+      until: "2027-06-30",
+    },
+    prices: { "Açaí": 9000 },
+    ordersPerDay: { palmetto: 60, houston: 20 },
+  };
+  const months = ["2026-12", "2027-01", "2027-02", "2027-03", "2027-04", "2027-05", "2027-06"];
+
+  it("prices each delivery at HQ's price a tub", () => {
+    const [first] = hqPlan(pool, {}, months);
+    expect(first.date).toBe("2027-01-09");
+    expect(first.cents).toBe(first.tubs * 9000);
+  });
+
+  it("brings deliveries sooner when the orders lever rises", () => {
+    const base = hqPlan(pool, {}, months);
+    const more = hqPlan(pool, { ordersMult: 1.25 }, months);
+    expect(more[0].date < base[0].date).toBe(true);
+    expect(more.length).toBeGreaterThanOrEqual(base.length);
+    const fewer = hqPlan(pool, { ordersPerDay: { palmetto: Object.fromEntries(months.map((m) => [m, 30])) } }, months);
+    expect(fewer[0].date > base[0].date).toBe(true);
   });
 });

@@ -12,6 +12,7 @@
 import type { StoreId } from "@/lib/config/stores";
 import { forecastWeek, trendFactor, type TrendDay } from "@/lib/labor/demand-trend";
 import type { CashEstimate, CashRule, CashSettings, Certainty } from "@/lib/cashflow/types";
+import { texasPool, type StoreStock, type TexasPoolInput } from "@/lib/inventory/texasPool";
 
 export const REVENUE = "revenue_deposits";
 export const PAYROLL = "payroll_labor";
@@ -91,6 +92,14 @@ export interface MonthBand {
   cashFlow: number;
   low: number;
   high: number;
+  /**
+   * 90% half-widths of money in and of money out at the forecast's orders a day — what turns orders
+   * into deposits and bills. The ± 5% target is set on these; how far orders could miss is `volumeHalf`.
+   */
+  inHalf: number;
+  outHalf: number;
+  /** 90% half-width of money in from a sales miss alone. */
+  volumeHalf: number;
 }
 
 /** A Texas HQ frozen delivery from the pool's reorder rule, before the store split. */
@@ -99,6 +108,36 @@ export interface HqDelivery {
   cents: number;
   tubs: number;
 }
+
+/** The Texas pool for re-planning HQ deliveries at the forecast's orders a day. */
+export interface HqPool {
+  input: TexasPoolInput;
+  /** Base → HQ's last price a tub, cents. */
+  prices: Record<string, number>;
+  /** Orders a day each store's forecast runs on before levers. */
+  ordersPerDay: Partial<Record<StoreId, number>>;
+}
+
+/** Who pays a sales channel out: Square (in-store), DoorDash or Uber Eats. */
+export type Channel = "in_store" | "doordash" | "uber";
+
+/** One day of one channel's Square sales, dollars. `fees` = Square's processing fees. */
+export interface ChannelDay {
+  date: string;
+  channel: Channel;
+  net: number;
+  tips: number;
+  collected: number;
+  fees: number;
+}
+
+const CHANNEL_OF: Record<string, Channel> = {
+  revenue_deposits__square_deposits: "in_store",
+  revenue_deposits__doordash_deposits: "doordash",
+  revenue_deposits__uber_deposits: "uber",
+};
+
+const CHANNEL_NAME: Record<Channel, string> = { in_store: "In-store", doordash: "DoorDash", uber: "Uber Eats" };
 
 interface Ratio {
   ratio: number;
@@ -113,6 +152,18 @@ interface Ratio {
 export interface Payout extends Ratio {
   cadence: "daily" | "weekly" | "monthly";
   weekday: number;
+  /** Set when the channel's own sales are known: `ratio` = share × payout. */
+  channel?: {
+    name: string;
+    /** The channel's share of net sales, last 4 weeks. */
+    share: number;
+    /** Deposits per dollar of the channel's net sales. */
+    payout: number;
+    /** Per dollar of the channel's net sales, last 4 weeks. */
+    tax: number;
+    tips: number;
+    fees: number;
+  };
 }
 
 /** A store's trailing money-per-sales ratios — Houston borrows Austin's until it has its own. */
@@ -172,8 +223,12 @@ export interface ForecastInput {
   estimates: CashEstimate[];
   rules: CashRule[];
   settings: CashSettings;
-  /** Texas pool HQ deliveries: each fills the Houston walk-in. */
+  /** Texas pool HQ deliveries: each fills the Houston walk-in. Replaced by `pool`'s plan when set. */
   hq: HqDelivery[];
+  /** The pool, re-planned at the forecast's orders a day so HQ follows the orders levers. */
+  pool?: HqPool;
+  /** Square sales by channel, so each channel's deposits follow its own sales, tips and fees. */
+  channelDays?: ChannelDay[];
   /** Houston → Austin runs a month (Austin only). */
   runsPerMonth: number;
   /** Ratios to borrow while the store has under two months of its own. */
@@ -306,14 +361,52 @@ const monday = (d: string) => addDays(d, -((weekday(d) + 6) % 7));
 const periodEnd = (d: string) => addDays(d, -4);
 const periodStart = (d: string) => addDays(d, -4 - PAY_PERIOD_DAYS + 1);
 
-function payouts(history: HistoryTxn[], trendDays: TrendDay[], months: string[], sales: number[]): Record<string, Payout> {
+/** A channel's share of net sales, its tax, tips and fees per sales dollar, over the 4 weeks to `today`. */
+function channelMix(channelDays: ChannelDay[], trendDays: TrendDay[], channel: Channel, today: string) {
+  const from = addDays(today, -28);
+  const mine = channelDays.filter((d) => d.channel === channel && d.date > from && d.date <= today);
+  const net = sum(mine.map((d) => d.net));
+  const all = sum(trendDays.filter((d) => d.date > from && d.date <= today).map((d) => d.net_sales));
+  const weekShares: number[] = [];
+  for (let w = 0; w < 8; w++) {
+    const a = addDays(today, -7 * (w + 1));
+    const b = addDays(today, -7 * w);
+    const ch = sum(channelDays.filter((d) => d.channel === channel && d.date > a && d.date <= b).map((d) => d.net));
+    const tot = sum(trendDays.filter((d) => d.date > a && d.date <= b).map((d) => d.net_sales));
+    if (tot > 0) weekShares.push(ch / tot);
+  }
+  if (!(net > 0) || !(all > 0)) return null;
+  const tips = sum(mine.map((d) => d.tips));
+  return {
+    share: net / all,
+    // One week's share swing, spread over the ~4 weeks a month pays.
+    shareSd: weekShares.length >= 3 ? stdev(weekShares) / 2 : 0,
+    tax: (sum(mine.map((d) => d.collected)) - net - tips) / net,
+    tips: tips / net,
+    fees: sum(mine.map((d) => d.fees)) / net,
+  };
+}
+
+function payouts(
+  history: HistoryTxn[],
+  trendDays: TrendDay[],
+  months: string[],
+  sales: number[],
+  channelDays: ChannelDay[],
+  today: string,
+): Record<string, Payout> {
   const out: Record<string, Payout> = {};
   if (!months.length) return out;
-  const salesBetween = (a: string, b: string) =>
-    sum(trendDays.filter((d) => d.date >= a && d.date <= b).map((d) => d.net_sales));
   const first = `${months[0]}-01`;
   const last = onDay(months.at(-1)!, 31);
   for (const [sub, nums] of bySubMonth(history, (t) => t.categoryId === REVENUE, months)) {
+    const channel = CHANNEL_OF[sub];
+    const mix = channel ? channelMix(channelDays, trendDays, channel, today) : null;
+    // With the channel's own sales known, a payout is measured against them, not all sales.
+    const salesBetween = (a: string, b: string) =>
+      mix
+        ? sum(channelDays.filter((d) => d.channel === channel && d.date >= a && d.date <= b).map((d) => d.net))
+        : sum(trendDays.filter((d) => d.date >= a && d.date <= b).map((d) => d.net_sales));
     const rows = history.filter(
       (t) => t.categoryId === REVENUE && (t.subcategoryId ?? t.categoryId) === sub && t.date >= first && t.date <= last,
     );
@@ -321,7 +414,7 @@ function payouts(history: HistoryTxn[], trendDays: TrendDay[], months: string[],
     const day = counts.indexOf(Math.max(...counts));
     const perMonth = rows.length / months.length;
     const cadence = perMonth >= 12 ? "daily" : perMonth >= 3 ? "weekly" : "monthly";
-    const weeks: number[] = [];
+    const weeks: { dep: number; s: number }[] = [];
     if (cadence !== "monthly") {
       // Weekly: the Monday–Sunday before. Daily: Monday's deposit pays Friday–Sunday, so a
       // Monday–Friday week of deposits pays Friday to Thursday.
@@ -329,21 +422,34 @@ function payouts(history: HistoryTxn[], trendDays: TrendDay[], months: string[],
       for (let w = addDays(monday(first), 7); addDays(w, 6) <= last; w = addDays(w, 7)) {
         const s = salesBetween(addDays(w, -lag), addDays(w, 6 - lag));
         const dep = sum(rows.filter((t) => t.date >= w && t.date <= addDays(w, 6)).map((t) => t.amount));
-        if (s > 0) weeks.push(dep / s);
+        if (s > 0) weeks.push({ dep, s });
       }
     }
+    let r: Ratio | null;
     if (weeks.length >= 4) {
-      const r = median(weeks);
-      out[sub] = { ratio: r, sd: 1.4826 * median(weeks.map((x) => Math.abs(x - r))), cadence, weekday: day };
+      const xs = weeks.map((x) => x.dep / x.s);
+      // A channel's payout is pooled, so a catch-up payout (Uber held weeks back) counts as the money
+      // it is; all-sales ratios take the typical week, so a channel's one-off doesn't set the rate.
+      const ratio = mix ? sum(weeks.map((x) => x.dep)) / sum(weeks.map((x) => x.s)) : median(xs);
+      r = { ratio, sd: 1.4826 * median(xs.map((x) => Math.abs(x - median(xs)))) };
     } else {
-      const r = ratioOf(nums, sales);
-      if (r) out[sub] = { ...r, cadence: "monthly", weekday: day };
+      r = ratioOf(nums, mix ? months.map((m) => salesBetween(`${m}-01`, onDay(m, 31))) : sales);
     }
+    if (!r) continue;
+    const timing: Pick<Payout, "cadence" | "weekday"> = { cadence: weeks.length >= 4 ? cadence : "monthly", weekday: day };
+    out[sub] = mix
+      ? {
+          ratio: mix.share * r.ratio,
+          sd: Math.hypot(mix.share * r.sd, r.ratio * mix.shareSd),
+          ...timing,
+          channel: { name: CHANNEL_NAME[channel], share: mix.share, payout: r.ratio, tax: mix.tax, tips: mix.tips, fees: mix.fees },
+        }
+      : { ...r, ...timing };
   }
   return out;
 }
 
-export function storeRatios(history: HistoryTxn[], trendDays: TrendDay[], today: string): StoreRatios {
+export function storeRatios(history: HistoryTxn[], trendDays: TrendDay[], today: string, channelDays: ChannelDay[] = []): StoreRatios {
   const months = historyMonths(trendDays, today);
   const salesOf = (m: string) => sum(trendDays.filter((d) => month(d.date) === m).map((d) => d.net_sales));
   const laborOf = (m: string) => sum(trendDays.filter((d) => month(d.date) === m).map((d) => d.labor_cost));
@@ -386,7 +492,7 @@ export function storeRatios(history: HistoryTxn[], trendDays: TrendDay[], today:
   );
   return {
     months: months.length,
-    deposit: payouts(history, trendDays, months, sales),
+    deposit: payouts(history, trendDays, months, sales, channelDays, today),
     payroll,
     cogs: collect(
       (t) =>
@@ -572,6 +678,51 @@ export function laborSchedule(
   return { hours, through, weekHours, overrun, overrunSd: weeks.length >= 2 ? stdev(weeks) : 0.1 };
 }
 
+const pct1 = (x: number) => `${(x * 100).toFixed(1)}%`;
+
+/** How a channel's deposits per sales dollar break down, for the explain sheet. */
+function channelText(r: Payout): string {
+  const c = r.channel;
+  if (!c) return "";
+  const share = `${c.name} is ${Math.round(c.share * 100)}% of sales`;
+  return c.name === CHANNEL_NAME.in_store
+    ? ` — ${share}; each in-store dollar deposits $${c.payout.toFixed(2)} (sales tax +${pct1(c.tax)}, tips +${pct1(c.tips)}, Square fees −${pct1(c.fees)})`
+    : ` — ${share} and pays out $${c.payout.toFixed(2)} a sales dollar after ${c.name}'s cut`;
+}
+
+/**
+ * The pool's HQ deliveries at the forecast's orders a day: each store's tub use scales with its
+ * orders (levers averaged over the months ahead), so more orders bring the next delivery sooner.
+ */
+export function hqPlan(pool: HqPool, levers: Levers, months: string[]): HqDelivery[] {
+  const orders = (store: StoreId) => {
+    const base = pool.ordersPerDay[store] ?? 0;
+    const per = months.map((m) => (levers.ordersPerDay?.[store]?.[m] ?? base) * (levers.ordersMult ?? 1));
+    return { base, now: per.length ? mean(per) : base };
+  };
+  const a = orders("palmetto");
+  const h = orders("houston");
+  const scale = (rows: StoreStock[], o: { base: number; now: number }) =>
+    o.base > 0 ? rows.map((r) => ({ ...r, avgPerDay: r.avgPerDay == null ? null : r.avgPerDay * (o.now / o.base) })) : rows;
+  const { input, prices } = pool;
+  const plan = texasPool({
+    ...input,
+    austin: scale(input.austin, a),
+    houston: scale(input.houston, h),
+    ordersPerDay: { austin: a.now, houston: h.now },
+  });
+  const known = Object.values(prices);
+  const fallback = known.length ? mean(known) : 0;
+  return plan.slots
+    .filter((sl) => sl.date > input.today)
+    .map((sl) => {
+      const rows = plan.slotRows.filter((r) => r.delivery_date === sl.date && r.Item !== "TOTAL");
+      const tubs = sum(rows.map((r) => Number(r["Order Tubs"] ?? 0)));
+      const cents = sum(rows.map((r) => Number(r["Order Tubs"] ?? 0) * (prices[r.Item] ?? fallback)));
+      return { date: sl.date, tubs, cents: Math.round(cents) };
+    });
+}
+
 const label = (id: string) =>
   (id.split("__")[1] ?? id)
     .split("_")
@@ -599,7 +750,7 @@ export function cashflowForecast(input: ForecastInput): Forecast {
   const k = (m: string) => Math.max(1, monthsBetween(thisMonth, m));
   const mid = (m: string) => (m === thisMonth ? (from > onDay(m, 15) ? from : onDay(m, 15)) : onDay(m, 15));
 
-  const own = storeRatios(history, trendDays, today);
+  const own = storeRatios(history, trendDays, today, input.channelDays);
   const borrowed = own.months < 2 && input.priors;
   const ratios = borrowed ? input.priors! : own;
   const width = borrowed ? 2 : 1;
@@ -786,7 +937,7 @@ export function cashflowForecast(input: ForecastInput): Forecast {
           name: `${label(sub)} (forecast)`,
           certainty: "modeled",
           source: "sales",
-          basis: `$${Math.round(s).toLocaleString("en-US")} forecast net sales × ${r.ratio.toFixed(2)} deposits per sales dollar${tail}`,
+          basis: `$${Math.round(s).toLocaleString("en-US")} forecast net sales × ${r.ratio.toFixed(2)} deposits per sales dollar${channelText(r)}${tail}`,
           narrow,
         });
         continue;
@@ -824,7 +975,7 @@ export function cashflowForecast(input: ForecastInput): Forecast {
         name: `${label(sub)} (forecast)`,
         certainty: "modeled",
         source: "sales",
-        basis: `${n} ${r.cadence === "weekly" ? `${WEEKDAYS[r.weekday]} payouts` : "business-day deposits"} × ${r.ratio.toFixed(2)} of the sales they pay ($${Math.round(rung).toLocaleString("en-US")} already rung up + $${Math.round(ahead).toLocaleString("en-US")} forecast)${tail}`,
+        basis: `${n} ${r.cadence === "weekly" ? `${WEEKDAYS[r.weekday]} payouts` : "business-day deposits"} × ${r.ratio.toFixed(2)} of the sales they pay ($${Math.round(rung).toLocaleString("en-US")} already rung up + $${Math.round(ahead).toLocaleString("en-US")} forecast)${channelText(r)}${tail}`,
         narrow,
       });
     }
@@ -951,7 +1102,7 @@ export function cashflowForecast(input: ForecastInput): Forecast {
 
   // 6. HQ frozen tubs: the Texas reorder rule's deliveries, split between the stores.
   const share = (store === "palmetto" ? settings.hqSplitAustinPct : 100 - settings.hqSplitAustinPct) / 100;
-  const hq = input.hq;
+  const hq = input.pool ? hqPlan(input.pool, levers, monthsAhead) : input.hq;
   for (const h of hq) {
     const due = addBusinessDays(h.date, settings.hqTermsBusinessDays);
     push({
@@ -964,7 +1115,7 @@ export function cashflowForecast(input: ForecastInput): Forecast {
       name: `HQ frozen tubs · delivery ${h.date}`,
       certainty: "modeled",
       source: "hq",
-      basis: `${h.tubs} tubs to fill the Houston walk-in at HQ's açaí and non-açaí prices × ${Math.round(share * 100)}% (${store === "palmetto" ? "Austin" : "Houston"} share), due ${settings.hqTermsBusinessDays} business days after delivery`,
+      basis: `${h.tubs} tubs to fill the Houston walk-in${input.pool ? ", landing when a key flavor is down to its safety days at both stores' forecast orders a day," : ""} at HQ's açaí and non-açaí prices × ${Math.round(share * 100)}% (${store === "palmetto" ? "Austin" : "Houston"} share), due ${settings.hqTermsBusinessDays} business days after delivery`,
       narrow: `Enter the payment schedule for the ${h.date} HQ order`,
     });
   }
@@ -1137,15 +1288,42 @@ export function cashflowForecast(input: ForecastInput): Forecast {
   return { lines: kept, months: bands(kept, monthsAhead), ratios: own, suggestions, historyDays };
 }
 
-/** The range's half-width as a share of the month's cash flow: the ± % the forecast is narrowing to 5%. */
-export function rangePct(m: { cashFlow: number; low: number; high: number }): number | null {
-  return Math.abs(m.cashFlow) >= 1 ? (m.high - m.low) / 2 / Math.abs(m.cashFlow) : null;
+/** Money in's and money out's ranges at the forecast's orders a day, as a share of each: the ± 5% target. */
+export function inOutPct(m: { moneyIn: number; moneyOut: number; inHalf: number; outHalf: number }): { in: number | null; out: number | null } {
+  return {
+    in: m.moneyIn >= 1 ? m.inHalf / m.moneyIn : null,
+    out: m.moneyOut >= 1 ? m.outHalf / m.moneyOut : null,
+  };
 }
 
-/** "± 18%", or the dollars when the month nets to about zero. */
-export function rangeLabel(m: { cashFlow: number; low: number; high: number }): string {
-  const p = rangePct(m);
-  return p == null ? `± $${Math.round((m.high - m.low) / 2).toLocaleString("en-US")}` : `± ${Math.round(p * 100)}%`;
+const pctText = (p: number | null) => (p == null ? "—" : `± ${Math.round(p * 100)}%`);
+
+/** "in ± 6% · out ± 4%". */
+export function inOutLabel(m: { moneyIn: number; moneyOut: number; inHalf: number; outHalf: number }): string {
+  const p = inOutPct(m);
+  return `in ${pctText(p.in)} · out ${pctText(p.out)}`;
+}
+
+/** How far a sales miss alone could move money in, as a share of it. */
+export function volumePct(m: { moneyIn: number; volumeHalf: number }): number | null {
+  return m.moneyIn >= 1 ? m.volumeHalf / m.moneyIn : null;
+}
+
+/** Cash flow's range in dollars, sales misses included: in − out, so its ± follows from theirs. */
+export function cashRangeLabel(m: { low: number; high: number }): string {
+  return `± $${Math.round((m.high - m.low) / 2).toLocaleString("en-US")}`;
+}
+
+/**
+ * 90% half-width of these lines' total: each line's own spread, plus (with `volume`) each sales
+ * month's miss netted across them.
+ */
+function halfWidth(ls: CashLine[], volume = true): number {
+  const shared = new Map<string, number>();
+  for (const l of ls) if (l.shock) shared.set(l.shock.month, (shared.get(l.shock.month) ?? 0) + l.shock.dollars);
+  const own = sum(ls.map((l) => l.sd ** 2 - (l.shock?.dollars ?? 0) ** 2));
+  const miss = volume ? sum([...shared.values()].map((x) => x * x)) : 0;
+  return Z90 * Math.sqrt(Math.max(0, own + miss));
 }
 
 export function bands(lines: CashLine[], months: string[]): MonthBand[] {
@@ -1154,10 +1332,7 @@ export function bands(lines: CashLine[], months: string[]): MonthBand[] {
     const moneyIn = sum(ls.filter((l) => l.amount > 0).map((l) => l.amount));
     const moneyOut = -sum(ls.filter((l) => l.amount < 0).map((l) => l.amount));
     const cashFlow = moneyIn - moneyOut;
-    const shared = new Map<string, number>();
-    for (const l of ls) if (l.shock) shared.set(l.shock.month, (shared.get(l.shock.month) ?? 0) + l.shock.dollars);
-    const own = sum(ls.map((l) => l.sd ** 2 - (l.shock?.dollars ?? 0) ** 2));
-    const half = Z90 * Math.sqrt(Math.max(0, own + sum([...shared.values()].map((x) => x * x))));
+    const half = halfWidth(ls);
     return {
       month: m,
       moneyIn: round2(moneyIn),
@@ -1165,6 +1340,9 @@ export function bands(lines: CashLine[], months: string[]): MonthBand[] {
       cashFlow: round2(cashFlow),
       low: round2(cashFlow - half),
       high: round2(cashFlow + half),
+      inHalf: round2(halfWidth(ls.filter((l) => l.amount > 0), false)),
+      outHalf: round2(halfWidth(ls.filter((l) => l.amount < 0), false)),
+      volumeHalf: round2(Z90 * Math.abs(sum(ls.filter((l) => l.amount > 0).map((l) => l.shock?.dollars ?? 0)))),
     };
   });
 }

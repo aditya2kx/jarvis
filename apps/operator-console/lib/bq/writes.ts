@@ -1415,3 +1415,108 @@ export async function releasePunchGapDecisions(
     { store, ids, error: error.slice(0, 300) },
   );
 }
+
+// ── Cash flow forecast (Issue #600) — every change is a new row ──
+
+export async function saveCashEstimate(
+  e: {
+    id: string;
+    store: string;
+    date: string;
+    amountCents: number;
+    categoryId: string;
+    subcategoryId: string | null;
+    name: string;
+    note: string | null;
+  },
+  status: "active" | "deleted",
+  by: string,
+): Promise<void> {
+  await mutate(
+    `INSERT INTO ${fq("cashflow_estimates")}
+       (id, store, date, amount_cents, category_id, subcategory_id, name, note, status, recorded_by, recorded_at)
+     VALUES (@id, @store, @date, @amount, @category, @subcategory, @name, @note, @status, @by, CURRENT_TIMESTAMP())`,
+    {
+      id: e.id,
+      store: e.store,
+      date: dateParam(e.date),
+      amount: intParam(e.amountCents),
+      category: e.categoryId,
+      subcategory: e.subcategoryId,
+      name: e.name,
+      note: e.note,
+      status,
+      by,
+    },
+    { subcategory: "STRING", note: "STRING" },
+  );
+}
+
+export async function saveCashRule(
+  r: {
+    id: string;
+    store: string;
+    name: string;
+    categoryId: string;
+    subcategoryId: string | null;
+    counterparty: string | null;
+    amountCents: number;
+    everyMonths: number;
+    dayOfMonth: number;
+    startDate: string | null;
+    endDate: string | null;
+    enabled: boolean;
+  },
+  by: string,
+): Promise<void> {
+  await mutate(
+    `INSERT INTO ${fq("cashflow_rules")}
+       (id, store, name, category_id, subcategory_id, counterparty, amount_cents, every_months, day_of_month,
+        start_date, end_date, enabled, recorded_by, recorded_at)
+     VALUES (@id, @store, @name, @category, @subcategory, @counterparty, @amount, @every, @day,
+        SAFE.PARSE_DATE('%Y-%m-%d', @start), SAFE.PARSE_DATE('%Y-%m-%d', @end), @enabled, @by, CURRENT_TIMESTAMP())`,
+    {
+      id: r.id,
+      store: r.store,
+      name: r.name,
+      category: r.categoryId,
+      subcategory: r.subcategoryId,
+      counterparty: r.counterparty,
+      amount: intParam(r.amountCents),
+      every: intParam(r.everyMonths),
+      day: intParam(r.dayOfMonth),
+      start: r.startDate,
+      end: r.endDate,
+      enabled: r.enabled,
+      by,
+    },
+    { subcategory: "STRING", counterparty: "STRING", start: "STRING", end: "STRING" },
+  );
+}
+
+export async function setCashSetting(key: string, value: string, by: string): Promise<void> {
+  await mutate(
+    `INSERT INTO ${fq("cashflow_settings")} (key, value, recorded_by, recorded_at)
+     VALUES (@key, @value, @by, CURRENT_TIMESTAMP())`,
+    { key, value, by },
+  );
+}
+
+export async function writeForecastSnapshot(
+  snapshotDate: string,
+  rows: { store: string; month: string; moneyIn: number; moneyOut: number; cashFlow: number; low: number; high: number }[],
+): Promise<void> {
+  if (!rows.length) return;
+  await mutate(
+    `INSERT INTO ${fq("cashflow_forecast_snapshots")}
+       (snapshot_date, store, month, money_in, money_out, cash_flow, low, high, recorded_at)
+     SELECT @day, r.store, r.month, r.moneyIn, r.moneyOut, r.cashFlow, r.low, r.high, CURRENT_TIMESTAMP()
+     FROM UNNEST(@rows) AS r`,
+    { day: dateParam(snapshotDate), rows },
+    {
+      rows: [
+        { store: "STRING", month: "STRING", moneyIn: "FLOAT64", moneyOut: "FLOAT64", cashFlow: "FLOAT64", low: "FLOAT64", high: "FLOAT64" },
+      ],
+    },
+  );
+}

@@ -9,6 +9,11 @@ import {
 import type { PunchDayRow, PunchGapRow } from "@/lib/labor/punch-gaps";
 import type { TrendDay } from "@/lib/labor/demand-trend";
 
+/** The request's store, or a named one for views that span stores (Texas). */
+function read<T>(store: StoreId | undefined, sql: string, params?: Record<string, unknown>): Promise<T[]> {
+  return store ? qStore<T>(store, sql, params) : q<T>(sql, params);
+}
+
 export type { LaborForwardSummary };
 
 // Column names/units verified against core/migrations/005_raw_parity.sql
@@ -2446,8 +2451,9 @@ export function laborDemandProfile(
  * Daily orders, net sales and labor (cost + paid hours, same basis as Labor %) for the
  * `days` before `asOfIso` — the staffing forecast's recent trend and labor % cap. Issue #512.
  */
-export function laborTrendDays(asOfIso: string, days = 56): Promise<TrendDay[]> {
-  return q<TrendDay>(
+export function laborTrendDays(asOfIso: string, days = 56, store?: StoreId): Promise<TrendDay[]> {
+  return read<TrendDay>(
+    store,
     `SELECT
        CAST(date AS STRING) AS date,
        SUM(IFNULL(orders, 0)) AS orders,
@@ -3238,8 +3244,9 @@ export interface PlaidTransactionRow {
   rule_priority: number | null;
 }
 
-export function plaidTransactions(win: DateWindow): Promise<PlaidTransactionRow[]> {
-  return q<PlaidTransactionRow>(
+export function plaidTransactions(win: DateWindow, store?: StoreId): Promise<PlaidTransactionRow[]> {
+  return read<PlaidTransactionRow>(
+    store,
     `SELECT
        t.transaction_id,
        t.date,
@@ -3331,8 +3338,9 @@ export interface TaxonomyNodeRow {
   exclude_from_accounting: boolean | null;
 }
 
-export function plaidTaxonomyNodes(): Promise<TaxonomyNodeRow[]> {
-  return q<TaxonomyNodeRow>(
+export function plaidTaxonomyNodes(store?: StoreId): Promise<TaxonomyNodeRow[]> {
+  return read<TaxonomyNodeRow>(
+    store,
     `SELECT id, parent_id, slug, label, definition, enabled, sort_order,
             exclude_from_accounting
      FROM ${fq("plaid_taxonomy_nodes")}
@@ -3528,4 +3536,82 @@ export async function reviewBonusMetaForPeriod(
     { start: dateParam(periodStart) },
   );
   return rows[0] ?? null;
+}
+
+// ── Cash flow forecast (Issue #600) — append-only tables, latest row per id / key wins ──
+
+export interface CashEstimateRow {
+  id: string;
+  store: string;
+  date: string;
+  amount_cents: number;
+  category_id: string;
+  subcategory_id: string | null;
+  name: string;
+  note: string | null;
+}
+
+export function cashEstimates(): Promise<CashEstimateRow[]> {
+  return q<CashEstimateRow>(
+    `SELECT id, store, CAST(date AS STRING) AS date, amount_cents, category_id, subcategory_id, name, note
+     FROM ${fq("cashflow_estimates")}
+     QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY recorded_at DESC) = 1 AND status = 'active'
+     ORDER BY date, id`,
+  );
+}
+
+export interface CashRuleRow {
+  id: string;
+  store: string;
+  name: string;
+  category_id: string;
+  subcategory_id: string | null;
+  counterparty: string | null;
+  amount_cents: number;
+  every_months: number;
+  day_of_month: number;
+  start_date: string | null;
+  end_date: string | null;
+  enabled: boolean;
+}
+
+export function cashRules(): Promise<CashRuleRow[]> {
+  return q<CashRuleRow>(
+    `SELECT id, store, name, category_id, subcategory_id, counterparty, amount_cents, every_months,
+       day_of_month, CAST(start_date AS STRING) AS start_date, CAST(end_date AS STRING) AS end_date, enabled
+     FROM ${fq("cashflow_rules")}
+     QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY recorded_at DESC) = 1
+     ORDER BY store, name`,
+  );
+}
+
+export function cashSettingRows(): Promise<{ key: string; value: string }[]> {
+  return q<{ key: string; value: string }>(
+    `SELECT key, value FROM ${fq("cashflow_settings")}
+     QUALIFY ROW_NUMBER() OVER (PARTITION BY key ORDER BY recorded_at DESC) = 1`,
+  );
+}
+
+export interface CashSnapshotRow {
+  snapshot_date: string;
+  store: string;
+  month: string;
+  money_in: number;
+  money_out: number;
+  cash_flow: number;
+  low: number;
+  high: number;
+}
+
+/** The forecast each closed month had on the last snapshot before it began. */
+export function cashSnapshotsForClosedMonths(store: string): Promise<CashSnapshotRow[]> {
+  return q<CashSnapshotRow>(
+    `SELECT CAST(snapshot_date AS STRING) AS snapshot_date, store, month, money_in, money_out, cash_flow, low, high
+     FROM ${fq("cashflow_forecast_snapshots")}
+     WHERE store = @store
+       AND snapshot_date < PARSE_DATE('%Y-%m', month)
+     QUALIFY ROW_NUMBER() OVER (PARTITION BY month ORDER BY snapshot_date DESC, recorded_at DESC) = 1
+     ORDER BY month`,
+    { store },
+  );
 }

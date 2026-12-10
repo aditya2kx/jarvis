@@ -3,12 +3,13 @@ import {
   cashEstimates,
   cashRules,
   cashSettingRows,
+  cashSnapshotsForClosedMonths,
   laborTrendDays,
   plaidTaxonomyNodes,
   plaidTransactions,
 } from "@/lib/bq/queries";
 import type { StoreId } from "@/lib/config/stores";
-import { storeRatios, type ForecastInput, type HistoryTxn } from "@/lib/cashflow/forecast";
+import { actualByMonth, storeRatios, type ForecastInput, type HistoryTxn } from "@/lib/cashflow/forecast";
 import { cashSettings, type CashEstimate, type CashRule, type CashSettings } from "@/lib/cashflow/types";
 import { loadTexasHq } from "@/lib/inventory/texasPoolData";
 import { currentScheduleRules } from "@/lib/labor/schedule-rules-store";
@@ -25,6 +26,17 @@ export interface ForecastData {
   settings: CashSettings;
   estimates: CashEstimate[];
   rules: CashRule[];
+  /** Closed months: the last forecast saved before the month began vs what the bank showed. */
+  trackRecord: TrackRecordMonth[];
+}
+
+export interface TrackRecordMonth {
+  month: string;
+  snapshotDate: string;
+  forecast: number;
+  low: number;
+  high: number;
+  actual: number | null;
 }
 
 function todayCentral(): string {
@@ -75,7 +87,7 @@ async function storeHistory(store: StoreId, today: string): Promise<HistoryTxn[]
 export async function loadForecast(stores: StoreId[]): Promise<ForecastData> {
   const today = todayCentral();
   const want: StoreId[] = stores.includes("palmetto") ? stores : ["palmetto", ...stores];
-  const [estimateRows, ruleRows, settingRows, hq, perStore] = await Promise.all([
+  const [estimateRows, ruleRows, settingRows, hq, perStore, snapshots] = await Promise.all([
     cashEstimates(),
     cashRules(),
     cashSettingRows(),
@@ -90,6 +102,7 @@ export async function loadForecast(stores: StoreId[]): Promise<ForecastData> {
         return { store, history, trendDays, staffing: rules.rules.staffing };
       }),
     ),
+    cashSnapshotsForClosedMonths(stores.length > 1 ? "texas" : stores[0]),
   ]);
   const settings = cashSettings(settingRows);
   const estimates: CashEstimate[] = estimateRows.map((e) => ({
@@ -134,5 +147,14 @@ export async function loadForecast(stores: StoreId[]): Promise<ForecastData> {
       runsPerMonth: p.store === "palmetto" ? hq.runsPerMonth : 0,
       priors: p.store === "palmetto" ? undefined : priors,
     }));
-  return { today, inputs, settings, estimates, rules };
+  const actual = actualByMonth(inputs.flatMap((i) => i.history));
+  const trackRecord = snapshots.map((r) => ({
+    month: r.month,
+    snapshotDate: r.snapshot_date,
+    forecast: Number(r.cash_flow),
+    low: Number(r.low),
+    high: Number(r.high),
+    actual: actual.get(r.month) ?? null,
+  }));
+  return { today, inputs, settings, estimates, rules, trackRecord };
 }

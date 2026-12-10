@@ -12,6 +12,8 @@ import {
   narrowing,
   SALES_TAX,
   storeRatios,
+  actualByMonth,
+  withMonthToDate,
 } from "@/lib/cashflow/forecast";
 import { DEFAULT_CASH_SETTINGS } from "@/lib/cashflow/types";
 import type { TrendDay } from "@/lib/labor/demand-trend";
@@ -243,5 +245,21 @@ describe("Texas and levers", () => {
     expect(orders.delta).toBeGreaterThan(0);
     const abs = table.map((r) => Math.abs(r.delta));
     expect(abs).toEqual([...abs].sort((p, q) => q - p));
+  });
+
+  it("adds the bank's month-to-date to the current month only, and sums actuals by month", () => {
+    const history = [
+      { date: "2026-12-02", amount: 500, categoryId: "revenue_deposits", subcategoryId: null, counterparty: null },
+      { date: "2026-12-03", amount: -200, categoryId: "payroll_labor", subcategoryId: null, counterparty: null },
+      { date: "2026-11-20", amount: -50, categoryId: "payroll_labor", subcategoryId: null, counterparty: null },
+    ];
+    const months = [
+      { month: "2026-12", moneyIn: 1000, moneyOut: 400, cashFlow: 600, low: 500, high: 700 },
+      { month: "2027-01", moneyIn: 1000, moneyOut: 400, cashFlow: 600, low: 500, high: 700 },
+    ];
+    const [dec, jan] = withMonthToDate(months, history, "2026-12-09");
+    expect(dec).toEqual({ month: "2026-12", moneyIn: 1500, moneyOut: 600, cashFlow: 900, low: 800, high: 1000 });
+    expect(jan).toEqual(months[1]);
+    expect(Object.fromEntries(actualByMonth(history))).toEqual({ "2026-12": 300, "2026-11": -50 });
   });
 });

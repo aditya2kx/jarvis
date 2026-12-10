@@ -325,7 +325,7 @@ export default async function AccountingPage({
 
       {can("ledger") ? (
         <AccountingForecast
-          forecast={forecast ?? { today: "", inputs: [], settings: DEFAULT_CASH_SETTINGS, estimates: [], rules: [] }}
+          forecast={forecast ?? { today: "", inputs: [], settings: DEFAULT_CASH_SETTINGS, estimates: [], rules: [], trackRecord: [] }}
           taxonomy={taxonomyOpts}
           canWrite={FEATURES.writePlaidLink}
           ledger={{

@@ -3610,6 +3610,7 @@ export function cashSnapshotsForClosedMonths(store: string): Promise<CashSnapsho
      FROM ${fq("cashflow_forecast_snapshots")}
      WHERE store = @store
        AND snapshot_date < PARSE_DATE('%Y-%m', month)
+       AND PARSE_DATE('%Y-%m', month) < DATE_TRUNC(CURRENT_DATE('America/Chicago'), MONTH)
      QUALIFY ROW_NUMBER() OVER (PARTITION BY month ORDER BY snapshot_date DESC, recorded_at DESC) = 1
      ORDER BY month`,
     { store },

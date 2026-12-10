@@ -28,25 +28,21 @@ import {
   laborBase,
   leverTable,
   narrowing,
+  withMonthToDate,
   type CashLine,
   type ForecastInput,
   type Levers,
   type Suggestion,
 } from "@/lib/cashflow/forecast";
 import type { CashEstimate, CashRule, CashSettings, Certainty } from "@/lib/cashflow/types";
+import type { ForecastData, TrackRecordMonth } from "@/lib/cashflow/loadForecast";
 import { STORE_DISPLAY, type StoreId } from "@/lib/config/stores";
 import { useConsoleAction } from "@/lib/actions/useConsoleAction";
 import { formatDollars } from "@/lib/format";
 import { formatBucket } from "@/lib/filters/range";
 import { cn } from "@/lib/utils";
 
-export interface ForecastProps {
-  today: string;
-  inputs: ForecastInput[];
-  settings: CashSettings;
-  estimates: CashEstimate[];
-  rules: CashRule[];
-}
+export type ForecastProps = ForecastData;
 
 const CERTAINTY: Record<Certainty, { label: string; hint: string }> = {
   committed: { label: "Committed", hint: "An invoice, installment or rule you entered" },
@@ -61,20 +57,6 @@ const tone = (n: number | undefined) => (!n ? undefined : n < 0 ? "negative" : "
 const monthLabel = (m: string) => formatBucket(`${m}-01`, "month");
 const storeName = (s: string) => STORE_DISPLAY[s] ?? s;
 const month = (d: string) => d.slice(0, 7);
-
-/** What the bank has already shown this month, per store — the forecast adds the rest. */
-function monthToDate(inputs: ForecastInput[], today: string) {
-  let moneyIn = 0;
-  let moneyOut = 0;
-  for (const i of inputs) {
-    for (const t of i.history) {
-      if (month(t.date) !== month(today) || t.date > today) continue;
-      if (t.amount > 0) moneyIn += t.amount;
-      else moneyOut -= t.amount;
-    }
-  }
-  return { moneyIn, moneyOut };
-}
 
 function lineRow(l: CashLine, labels: Map<string, string>): AccountingTxnRow {
   const store = storeName(l.store);
@@ -142,7 +124,7 @@ export function AccountingForecast({
   canWrite: boolean;
   ledger: Omit<ComponentProps<typeof AccountingLedger>, "forecast">;
 }) {
-  const { today, inputs, settings, estimates, rules } = forecast;
+  const { today, inputs, settings, estimates, rules, trackRecord } = forecast;
   const [levers, setLevers] = useState<Levers>({});
   const [sheet, setSheet] = useState<SheetState>(null);
   const [rulesOpen, setRulesOpen] = useState(false);
@@ -154,23 +136,17 @@ export function AccountingForecast({
 
   const runs = useMemo(() => inputs.map((i) => cashflowForecast({ ...i, levers })), [inputs, levers]);
   const combined = useMemo(() => combine(runs), [runs]);
-  const mtd = useMemo(() => monthToDate(inputs, today), [inputs, today]);
   const months: ForecastMonth[] = useMemo(
     () =>
-      combined.months.map((m) => {
-        const now = m.month === month(today);
-        const add = (n: number, k: number) => (now ? n + k : n);
-        const shift = now ? mtd.moneyIn - mtd.moneyOut : 0;
-        return {
-          iso: `${m.month}-01`,
-          money_in: add(m.moneyIn, mtd.moneyIn),
-          money_out: add(m.moneyOut, mtd.moneyOut),
-          cash_flow: m.cashFlow + shift,
-          low: m.low + shift,
-          high: m.high + shift,
-        };
-      }),
-    [combined, mtd, today],
+      withMonthToDate(combined.months, inputs.flatMap((i) => i.history), today).map((m) => ({
+        iso: `${m.month}-01`,
+        money_in: m.moneyIn,
+        money_out: m.moneyOut,
+        cash_flow: m.cashFlow,
+        low: m.low,
+        high: m.high,
+      })),
+    [combined, inputs, today],
   );
   const full = combined.months.filter((m) => m.month > month(today));
   const avg = averageCashFlow(combined.months, today);
@@ -379,6 +355,7 @@ export function AccountingForecast({
               </p>
             </section>
           </div>
+          <TrackRecord months={trackRecord} />
         </CardContent>
       </Card>
 
@@ -428,6 +405,63 @@ export function AccountingForecast({
       />
       <SettingsSheet open={settingsOpen} onOpenChange={setSettingsOpen} settings={settings} canWrite={canWrite} />
     </div>
+  );
+}
+
+function TrackRecord({ months }: { months: TrackRecordMonth[] }) {
+  const scored = months.filter((m) => m.actual != null);
+  const inRange = scored.filter((m) => m.actual! >= m.low && m.actual! <= m.high).length;
+  return (
+    <section className="flex min-w-0 flex-col gap-2">
+      <h3 className="text-sm font-medium text-foreground">Track record</h3>
+      {months.length ? (
+        <>
+          <p className="text-xs text-muted-foreground">
+            {scored.length
+              ? `${inRange} of ${scored.length} closed months landed inside the 90% range`
+              : "No closed month has bank data yet"}{" "}
+            · each month is compared with the last forecast saved before it began
+          </p>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Month</TableHead>
+                <TableHead className="text-right">Forecast</TableHead>
+                <TableHead className="text-right">Range</TableHead>
+                <TableHead className="text-right">Actual</TableHead>
+                <TableHead className="text-right">In range</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {months.map((m) => {
+                const hit = m.actual != null && m.actual >= m.low && m.actual <= m.high;
+                return (
+                  <TableRow key={m.month}>
+                    <TableCell>{monthLabel(m.month)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{whole(m.forecast)}</TableCell>
+                    <TableCell className="whitespace-normal text-right tabular-nums text-muted-foreground">
+                      {whole(m.low)} to {whole(m.high)}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">{m.actual == null ? "—" : whole(m.actual)}</TableCell>
+                    <TableCell className="text-right">
+                      {m.actual == null ? (
+                        "—"
+                      ) : (
+                        <Badge variant={hit ? "secondary" : "destructive"}>{hit ? "Yes" : "No"}</Badge>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          The forecast is saved every night; once a month closes it shows here next to what the bank saw.
+        </p>
+      )}
+    </section>
   );
 }
 

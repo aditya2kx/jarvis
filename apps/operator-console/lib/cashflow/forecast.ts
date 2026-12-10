@@ -232,16 +232,16 @@ function median(xs: number[]): number {
 }
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
+/** Months without a denominator (e.g. sales before the history window) drop out of both sides. */
 function ratioOf(nums: number[], dens: number[]): Ratio | null {
-  const d = sum(dens);
+  const keep = dens.flatMap((d, k) => (d > 0 ? [k] : []));
+  const d = sum(keep.map((k) => dens[k]));
   if (!(d > 0)) return null;
-  const monthly = nums.flatMap((n, k) => (dens[k] > 0 ? [n / dens[k]] : []));
-  return { ratio: sum(nums) / d, sd: stdev(monthly) };
+  return { ratio: sum(keep.map((k) => nums[k])) / d, sd: stdev(keep.map((k) => nums[k] / dens[k])) };
 }
 
 // ── ratios ──
 
-/** The last `HISTORY_MONTHS` full months before today's in which the store was open ≥ 14 days. */
 /** First day of the first week with five open days — before it the store was being built. */
 export function openSince(trendDays: TrendDay[]): string | null {
   const open = new Set(trendDays.filter((d) => d.orders > 0).map((d) => d.date));
@@ -253,6 +253,7 @@ export function openSince(trendDays: TrendDay[]): string | null {
   return null;
 }
 
+/** The last `HISTORY_MONTHS` full months before today's in which the store was open ≥ `MIN_OPEN_DAYS` days. */
 function historyMonths(trendDays: TrendDay[], today: string): string[] {
   const out: string[] = [];
   for (let k = 1; k <= HISTORY_MONTHS; k++) {
@@ -753,6 +754,37 @@ export function combine(forecasts: Forecast[]): { lines: CashLine[]; months: Mon
   const lines = forecasts.flatMap((f) => f.lines).sort((a, b) => a.date.localeCompare(b.date));
   const months = [...new Set(forecasts.flatMap((f) => f.months.map((m) => m.month)))].sort();
   return { lines, months: bands(lines, months) };
+}
+
+/** The month as the card shows it: the bank's month-to-date plus the forecast for the rest. */
+export function withMonthToDate(months: MonthBand[], history: HistoryTxn[], today: string): MonthBand[] {
+  let moneyIn = 0;
+  let moneyOut = 0;
+  for (const t of history) {
+    if (month(t.date) !== month(today) || t.date > today) continue;
+    if (t.amount > 0) moneyIn += t.amount;
+    else moneyOut -= t.amount;
+  }
+  const shift = moneyIn - moneyOut;
+  return months.map((m) =>
+    m.month === month(today)
+      ? {
+          ...m,
+          moneyIn: m.moneyIn + moneyIn,
+          moneyOut: m.moneyOut + moneyOut,
+          cashFlow: m.cashFlow + shift,
+          low: m.low + shift,
+          high: m.high + shift,
+        }
+      : m,
+  );
+}
+
+/** Actual business cash flow by month from bank history (closed months only make sense). */
+export function actualByMonth(history: HistoryTxn[]): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const t of history) out.set(month(t.date), (out.get(month(t.date)) ?? 0) + t.amount);
+  return out;
 }
 
 export interface NarrowItem {

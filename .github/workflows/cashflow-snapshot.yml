@@ -1,0 +1,48 @@
+name: Cash flow forecast snapshot
+
+# Saves tonight's Accounting forecast (both stores + Texas) to
+# bhaga.cashflow_forecast_snapshots so the Forecast card can show forecast vs actual
+# once a month closes (Issue #600). Runs the console's own forecast code against prod BQ;
+# the console sits behind IAP, so a scheduler call into it would need an IAP OAuth client.
+on:
+  schedule:
+    # 04:40 UTC = 22:40 CST / 23:40 CDT — before midnight Central either way; the snapshot
+    # date is the Central date at run time.
+    - cron: "40 4 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: cashflow-snapshot
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: apps/operator-console
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/operator-console/package-lock.json
+
+      - run: npm ci --no-audit --no-fund
+
+      - name: Authenticate to GCP
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+
+      - name: Save snapshot
+        env:
+          BQ_PROJECT: jarvis-bhaga-prod
+          BQ_DATASET: bhaga
+        run: npx --yes tsx@4.23.15 --conditions=react-server --tsconfig tsconfig.json scripts/cashflow-snapshot.ts

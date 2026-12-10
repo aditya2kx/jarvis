@@ -1,0 +1,831 @@
+/**
+ * Monthly operating cash flow forecast (Issue #600): business money in − money out for
+ * the rest of this month and the next six, with a 90% band. Owner money and transfers
+ * stay out, as on the Accounting page. Every estimate is a line in an existing category
+ * with how sure it is; the band is how unsure the lines are, so each piece of information
+ * the operator adds (an installment, a rule, a confirmed bill) narrows it.
+ *
+ * Sales and labor reuse the Labor page's forecast (`forecastWeek` × `trendFactor`, the
+ * labor % cap); HQ frozen orders come from the Texas pool's reorder rule.
+ */
+
+import type { StoreId } from "@/lib/config/stores";
+import { forecastWeek, trendFactor, type TrendDay } from "@/lib/labor/demand-trend";
+import type { CashEstimate, CashRule, CashSettings, Certainty } from "@/lib/cashflow/types";
+
+export const REVENUE = "revenue_deposits";
+export const PAYROLL = "payroll_labor";
+export const INVENTORY = "inventory_food_supplies";
+export const HQ_FROZEN = "inventory_food_supplies__hq_frozen_tubs";
+export const HQ_DRY = "inventory_food_supplies__hq_dry_goods";
+export const RUNS = "logistics_facilities_store_ops__houston_austin_runs";
+export const SALES_TAX = "logistics_facilities_store_ops__franchise_filing_tax";
+/** Buildout and equipment: one-offs by definition, never projected — add them as estimates. */
+export const ONE_OFF = "one_off_equipment_setup";
+const WAGES = "payroll_labor__adp_wage_pay";
+
+/** 90% two-sided. */
+const Z90 = 1.645;
+const PAY_PERIOD_DAYS = 14;
+const HISTORY_MONTHS = 3;
+/** A month counts toward a store's ratios once it had this many open days. */
+const MIN_OPEN_DAYS = 14;
+
+/** A business row from the bank feed: owner money and transfers already left out. + = money in. */
+export interface HistoryTxn {
+  date: string;
+  amount: number;
+  categoryId: string;
+  subcategoryId: string | null;
+  counterparty: string | null;
+}
+
+export type LineSource =
+  | "estimate"
+  | "rule"
+  | "detected"
+  | "sales"
+  | "sales_tax"
+  | "labor"
+  | "cogs"
+  | "hq"
+  | "dry_goods"
+  | "runs"
+  | "irregular";
+
+export interface CashLine {
+  /** Stable across nights; an estimate with id `ovr:<line id>:…` replaces the line. */
+  id: string;
+  store: StoreId;
+  date: string;
+  month: string;
+  /** Signed dollars, + = money in. */
+  amount: number;
+  /** One standard deviation, dollars. 0 for committed. */
+  sd: number;
+  categoryId: string;
+  subcategoryId: string | null;
+  name: string;
+  certainty: Certainty;
+  source: LineSource;
+  /** How it was worked out, for the explain sheet. */
+  basis: string;
+  /** What the operator could tell the forecast to make this line sure. */
+  narrow?: string;
+  estimateId?: string;
+  ruleId?: string;
+}
+
+export interface MonthBand {
+  month: string;
+  moneyIn: number;
+  moneyOut: number;
+  cashFlow: number;
+  low: number;
+  high: number;
+}
+
+/** A Texas HQ frozen delivery from the pool's reorder rule, before the store split. */
+export interface HqDelivery {
+  date: string;
+  cents: number;
+  tubs: number;
+}
+
+interface Ratio {
+  ratio: number;
+  sd: number;
+}
+
+/** A store's trailing money-per-sales ratios — Houston borrows Austin's until it has its own. */
+export interface StoreRatios {
+  months: number;
+  /** Revenue subcategory → deposits ÷ net sales. */
+  deposit: Record<string, Ratio>;
+  /** Payroll subcategory → bank payroll ÷ the labor cost of the pay periods paid (signed −). */
+  payroll: Record<string, Ratio>;
+  /** Inventory subcategory (not HQ) → spend ÷ net sales (signed −). */
+  cogs: Record<string, Ratio>;
+  /** Sales tax paid ÷ the month before's net sales (signed −), on `day`. */
+  salesTax: (Ratio & { day: number }) | null;
+  /** Month-to-month spread of net sales ÷ its mean. */
+  salesCv: number;
+  /** Labor cost ÷ net sales, the labor % actually run. */
+  laborPct: number | null;
+}
+
+export interface Suggestion {
+  key: string;
+  store: StoreId;
+  name: string;
+  categoryId: string;
+  subcategoryId: string | null;
+  counterparty: string | null;
+  amountCents: number;
+  dayOfMonth: number;
+  months: number;
+}
+
+/** Page-state what-ifs; nothing here is saved. */
+export interface Levers {
+  /** × forecast orders (1 = as forecast). */
+  ordersMult?: number;
+  /** Points added to each store's labor % of sales (−0.01 = one point less). */
+  laborPctDelta?: number;
+  /** Run each store with a Labor page cap at that cap. */
+  laborToCap?: boolean;
+  coverWeeks?: number;
+  splitAustinPct?: number;
+  dryGoodsEveryMonths?: number;
+  termsBusinessDays?: number;
+}
+
+export interface ForecastInput {
+  store: StoreId;
+  /** America/Chicago date; the forecast starts the day after. */
+  today: string;
+  months?: number;
+  history: HistoryTxn[];
+  trendDays: TrendDay[];
+  staffing: { laborCapPct: number | null; trendWeights: number[] | null };
+  estimates: CashEstimate[];
+  rules: CashRule[];
+  settings: CashSettings;
+  /** Texas pool deliveries by HQ cover weeks (the lever re-plans them). */
+  hqByCoverWeeks: Record<number, HqDelivery[]>;
+  coverWeeks: number;
+  /** Houston → Austin runs a month (Austin only). */
+  runsPerMonth: number;
+  /** Ratios to borrow while the store has under two months of its own. */
+  priors?: StoreRatios;
+  levers?: Levers;
+}
+
+export interface Forecast {
+  lines: CashLine[];
+  months: MonthBand[];
+  ratios: StoreRatios;
+  suggestions: Suggestion[];
+  /** Days of sales history behind the forecast. */
+  historyDays: number;
+}
+
+// ── dates ──
+
+const month = (d: string) => d.slice(0, 7);
+
+export function addDays(date: string, n: number): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+function addMonths(m: string, n: number): string {
+  const [y, mo] = m.split("-").map(Number);
+  const t = y * 12 + (mo - 1) + n;
+  return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, "0")}`;
+}
+
+function daysIn(m: string): number {
+  const [y, mo] = m.split("-").map(Number);
+  return new Date(Date.UTC(y, mo, 0)).getUTCDate();
+}
+
+function onDay(m: string, day: number): string {
+  return `${m}-${String(Math.min(Math.max(1, Math.round(day)), daysIn(m))).padStart(2, "0")}`;
+}
+
+export function addBusinessDays(date: string, n: number): string {
+  let d = date;
+  let left = n;
+  while (left > 0) {
+    d = addDays(d, 1);
+    const dow = new Date(`${d}T00:00:00Z`).getUTCDay();
+    if (dow !== 0 && dow !== 6) left--;
+  }
+  return d;
+}
+
+/** Days from a to b, inclusive. */
+function monthsDays(a: string, b: string): number {
+  return Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000) + 1;
+}
+
+function monthsBetween(a: string, b: string): number {
+  const [ya, ma] = a.split("-").map(Number);
+  const [yb, mb] = b.split("-").map(Number);
+  return (yb - ya) * 12 + (mb - ma);
+}
+
+// ── stats ──
+
+const sum = (xs: number[]) => xs.reduce((a, x) => a + x, 0);
+const mean = (xs: number[]) => (xs.length ? sum(xs) / xs.length : 0);
+function stdev(xs: number[]): number {
+  if (xs.length < 2) return 0;
+  const m = mean(xs);
+  return Math.sqrt(sum(xs.map((x) => (x - m) ** 2)) / (xs.length - 1));
+}
+function median(xs: number[]): number {
+  const s = [...xs].sort((a, b) => a - b);
+  return s.length ? s[Math.floor((s.length - 1) / 2)] : 0;
+}
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+function ratioOf(nums: number[], dens: number[]): Ratio | null {
+  const d = sum(dens);
+  if (!(d > 0)) return null;
+  const monthly = nums.flatMap((n, k) => (dens[k] > 0 ? [n / dens[k]] : []));
+  return { ratio: sum(nums) / d, sd: stdev(monthly) };
+}
+
+// ── ratios ──
+
+/** The last `HISTORY_MONTHS` full months before today's in which the store was open ≥ 14 days. */
+/** First day of the first week with five open days — before it the store was being built. */
+export function openSince(trendDays: TrendDay[]): string | null {
+  const open = new Set(trendDays.filter((d) => d.orders > 0).map((d) => d.date));
+  for (const d of [...open].sort()) {
+    let n = 0;
+    for (let i = 0; i < 7; i++) if (open.has(addDays(d, i))) n++;
+    if (n >= 5) return d;
+  }
+  return null;
+}
+
+function historyMonths(trendDays: TrendDay[], today: string): string[] {
+  const out: string[] = [];
+  for (let k = 1; k <= HISTORY_MONTHS; k++) {
+    const m = addMonths(month(today), -k);
+    const open = trendDays.filter((d) => month(d.date) === m && d.orders > 0).length;
+    if (open >= MIN_OPEN_DAYS) out.push(m);
+  }
+  return out.reverse();
+}
+
+function bySubMonth(history: HistoryTxn[], pick: (t: HistoryTxn) => boolean, months: string[]) {
+  const out = new Map<string, number[]>();
+  for (const t of history) {
+    if (!pick(t)) continue;
+    const k = months.indexOf(month(t.date));
+    if (k < 0) continue;
+    const sub = t.subcategoryId ?? t.categoryId;
+    const row = out.get(sub) ?? months.map(() => 0);
+    row[k] += t.amount;
+    out.set(sub, row);
+  }
+  return out;
+}
+
+export function storeRatios(history: HistoryTxn[], trendDays: TrendDay[], today: string): StoreRatios {
+  const months = historyMonths(trendDays, today);
+  const salesOf = (m: string) => sum(trendDays.filter((d) => month(d.date) === m).map((d) => d.net_sales));
+  const laborOf = (m: string) => sum(trendDays.filter((d) => month(d.date) === m).map((d) => d.labor_cost));
+  const sales = months.map(salesOf);
+  const labor = months.map(laborOf);
+  const collect = (pick: (t: HistoryTxn) => boolean, den: number[]) => {
+    const out: Record<string, Ratio> = {};
+    for (const [sub, nums] of bySubMonth(history, pick, months)) {
+      const r = ratioOf(nums, den);
+      if (r) out[sub] = r;
+    }
+    return out;
+  };
+  // A month with three ADP pay days pays three periods' labor: compare payroll with the periods paid.
+  const paid = months.map((m) => {
+    const pays = new Set(history.filter((t) => t.subcategoryId === WAGES && month(t.date) === m).map((t) => t.date)).size;
+    return pays * PAY_PERIOD_DAYS * (laborOf(m) / daysIn(m));
+  });
+  const prevSales = months.map((m) => salesOf(addMonths(m, -1)));
+  const taxRows = history.filter((t) => t.subcategoryId === SALES_TAX && months.includes(month(t.date)));
+  const tax = ratioOf(
+    months.map((m) => sum(taxRows.filter((t) => month(t.date) === m).map((t) => t.amount))),
+    prevSales,
+  );
+  return {
+    months: months.length,
+    deposit: collect((t) => t.categoryId === REVENUE, sales),
+    payroll: collect((t) => t.categoryId === PAYROLL, paid),
+    cogs: collect(
+      (t) => t.categoryId === INVENTORY && t.subcategoryId !== HQ_FROZEN && t.subcategoryId !== HQ_DRY,
+      sales,
+    ),
+    salesTax: tax && taxRows.length ? { ...tax, day: median(taxRows.map((t) => Number(t.date.slice(8, 10)))) } : null,
+    salesCv: months.length >= 2 && mean(sales) > 0 ? stdev(sales) / mean(sales) : 0.25,
+    laborPct: sum(sales) > 0 && sum(labor) > 0 ? sum(labor) / sum(sales) : null,
+  };
+}
+
+// ── forecast ──
+
+/** Bank rows already explained by a modeled source — not recurring or irregular. */
+function modeledElsewhere(t: HistoryTxn): boolean {
+  return (
+    t.categoryId === ONE_OFF ||
+    t.categoryId === REVENUE ||
+    t.categoryId === PAYROLL ||
+    t.categoryId === INVENTORY ||
+    t.subcategoryId === RUNS ||
+    t.subcategoryId === SALES_TAX
+  );
+}
+
+function ruleCovers(rule: CashRule, t: { categoryId: string; subcategoryId: string | null; counterparty: string | null }) {
+  if (rule.subcategoryId ? rule.subcategoryId !== t.subcategoryId : rule.categoryId !== t.categoryId) return false;
+  if (!rule.counterparty || !t.counterparty) return true;
+  const a = rule.counterparty.toLowerCase();
+  const b = t.counterparty.toLowerCase();
+  return a.includes(b) || b.includes(a);
+}
+
+function ruleDates(rule: CashRule, from: string, to: string): string[] {
+  if (!rule.enabled) return [];
+  const start = rule.startDate ?? from;
+  const every = Math.max(1, Math.round(rule.everyMonths));
+  const out: string[] = [];
+  for (let m = month(start); m <= month(to); m = addMonths(m, 1)) {
+    if (monthsBetween(month(start), m) % every) continue;
+    const d = onDay(m, rule.dayOfMonth);
+    if (d < from || d > to || d < start || (rule.endDate && d > rule.endDate)) continue;
+    out.push(d);
+  }
+  return out;
+}
+
+/** The Labor page's sales forecast and what labor has actually cost a day over the last 4 weeks. */
+export function laborBase(input: Pick<ForecastInput, "trendDays" | "today" | "staffing" | "levers">): {
+  salesPerDay: number;
+  laborPerDay: number;
+  laborPct: number | null;
+  nudged: boolean;
+} {
+  const { trendDays, today, staffing, levers = {} } = input;
+  const nudged = levers.laborPctDelta != null || (levers.laborToCap && staffing.laborCapPct != null);
+  const week = forecastWeek(trendDays, today, trendFactor(trendDays, today, staffing.trendWeights));
+  const salesPerDay = ((week.sales ?? 0) / 7) * (levers.ordersMult ?? 1);
+  const hoursPerDay = sum(trendDays.filter((d) => d.date > addDays(today, -28) && d.date <= today).map((d) => d.hours)) / 28;
+  const actual = week.costPerHour ? week.costPerHour * hoursPerDay : 0;
+  const pct = salesPerDay > 0 ? actual / ((week.sales ?? 0) / 7) : null;
+  if (!nudged || pct == null) return { salesPerDay, laborPerDay: actual, laborPct: pct, nudged: false };
+  const target = levers.laborToCap && staffing.laborCapPct != null ? staffing.laborCapPct : pct;
+  const p = Math.max(0, target + (levers.laborPctDelta ?? 0));
+  return { salesPerDay, laborPerDay: salesPerDay * p, laborPct: p, nudged: true };
+}
+
+const label = (id: string) =>
+  (id.split("__")[1] ?? id)
+    .split("_")
+    .map((w) => (w.length > 2 ? w[0].toUpperCase() + w.slice(1) : w.toUpperCase()))
+    .join(" ");
+
+export function cashflowForecast(input: ForecastInput): Forecast {
+  const { store, today, history, trendDays, estimates, rules, runsPerMonth, levers = {} } = input;
+  const settings: CashSettings = {
+    ...input.settings,
+    hqSplitAustinPct: levers.splitAustinPct ?? input.settings.hqSplitAustinPct,
+    hqTermsBusinessDays: levers.termsBusinessDays ?? input.settings.hqTermsBusinessDays,
+    dryGoodsEveryMonths: levers.dryGoodsEveryMonths ?? input.settings.dryGoodsEveryMonths,
+  };
+  const horizon = input.months ?? 6;
+  const from = addDays(today, 1);
+  const thisMonth = month(today);
+  const lastMonth = addMonths(thisMonth, horizon);
+  const to = onDay(lastMonth, 31);
+  const monthsAhead = Array.from({ length: horizon + 1 }, (_, k) => addMonths(thisMonth, k)).filter(
+    (m) => m >= month(from),
+  );
+  /** Forecast days of `m` (today's month only has the days left). */
+  const daysLeft = (m: string) => (m === thisMonth ? daysIn(m) - Number(today.slice(8, 10)) : daysIn(m));
+  const k = (m: string) => Math.max(1, monthsBetween(thisMonth, m));
+  const mid = (m: string) => (m === thisMonth ? (from > onDay(m, 15) ? from : onDay(m, 15)) : onDay(m, 15));
+
+  const own = storeRatios(history, trendDays, today);
+  const borrowed = own.months < 2 && input.priors;
+  const ratios = borrowed ? input.priors! : own;
+  const width = borrowed ? 2 : 1;
+  const historyDays = trendDays.filter((d) => d.orders > 0 && d.date <= today && d.date > addDays(today, -56)).length;
+
+  const lines: CashLine[] = [];
+  const push = (l: Omit<CashLine, "store" | "month">) => {
+    if (l.date < from || l.date > to || Math.abs(l.amount) < 0.005) return;
+    lines.push({ ...l, store, month: month(l.date), amount: round2(l.amount), sd: round2(l.sd) });
+  };
+
+  // 1. Committed: your estimates and rules.
+  for (const e of estimates.filter((e) => e.store === store)) {
+    push({
+      id: `estimate:${e.id}`,
+      date: e.date,
+      amount: e.amountCents / 100,
+      sd: 0,
+      categoryId: e.categoryId,
+      subcategoryId: e.subcategoryId,
+      name: e.name,
+      certainty: "committed",
+      source: "estimate",
+      basis: e.note ?? "Entered on the Accounting page",
+      estimateId: e.id,
+    });
+  }
+  const myRules = rules.filter((r) => r.store === store && r.enabled);
+  for (const r of myRules) {
+    for (const d of ruleDates(r, from, to)) {
+      push({
+        id: `rule:${r.id}:${d}`,
+        date: d,
+        amount: r.amountCents / 100,
+        sd: 0,
+        categoryId: r.categoryId,
+        subcategoryId: r.subcategoryId,
+        name: r.name,
+        certainty: "committed",
+        source: "rule",
+        basis: `Rule: every ${r.everyMonths === 1 ? "month" : `${r.everyMonths} months`} on day ${r.dayOfMonth}`,
+        ruleId: r.id,
+      });
+    }
+  }
+
+  // 2. Recurring bills seen in the bank (≥ 2 of the store's last 3 open months), not already a rule.
+  const recent = historyMonths(trendDays, today);
+  const since = openSince(trendDays);
+  const daysOpen = since && since <= today ? monthsDays(since, today) : 0;
+  const groups = new Map<string, HistoryTxn[]>();
+  for (const t of history) {
+    if (modeledElsewhere(t) || !recent.includes(month(t.date))) continue;
+    if (myRules.some((r) => ruleCovers(r, t))) continue;
+    const key = `${t.subcategoryId ?? t.categoryId}|${(t.counterparty ?? "").toLowerCase()}`;
+    groups.set(key, [...(groups.get(key) ?? []), t]);
+  }
+  const suggestions: Suggestion[] = [];
+  const recurringRows = new Set<HistoryTxn>();
+  for (const [key, rows] of groups) {
+    const totals = recent.map((m) => sum(rows.filter((t) => month(t.date) === m).map((t) => t.amount)));
+    const seen = totals.filter((x) => Math.abs(x) > 0.005);
+    if (recent.length < 2 || seen.length < 2 || !rows[0].counterparty) continue;
+    rows.forEach((t) => recurringRows.add(t));
+    const amt = mean(seen);
+    const day = median(rows.map((t) => Number(t.date.slice(8, 10))));
+    const sd = Math.max(stdev(seen), seen.length < recent.length ? Math.abs(amt) * 0.25 : Math.abs(amt) * 0.05);
+    const name = rows[0].counterparty!;
+    suggestions.push({
+      key,
+      store,
+      name,
+      categoryId: rows[0].categoryId,
+      subcategoryId: rows[0].subcategoryId,
+      counterparty: rows[0].counterparty,
+      amountCents: Math.round(amt * 100),
+      dayOfMonth: day,
+      months: seen.length,
+    });
+    for (const m of monthsAhead) {
+      push({
+        id: `detected:${key}:${m}`,
+        date: onDay(m, day) < from ? from : onDay(m, day),
+        amount: amt,
+        sd,
+        categoryId: rows[0].categoryId,
+        subcategoryId: rows[0].subcategoryId,
+        name,
+        certainty: "recurring",
+        source: "detected",
+        basis: `Seen in ${seen.length} of the last ${recent.length} months; average, around day ${day}`,
+        narrow: `Confirm ${name} as a rule`,
+      });
+    }
+  }
+
+  // 3. Sales — the Labor page's forecast: 8-week weekday averages × the recent trend.
+  const { salesPerDay, laborPerDay, laborPct, nudged } = laborBase(input);
+  const salesOf = (m: string) => salesPerDay * daysLeft(m);
+  const salesSd = (m: string) => salesOf(m) * ratios.salesCv * Math.sqrt(k(m) / HISTORY_MONTHS) * width;
+  const storeName = store === "houston" ? "Houston" : "Austin";
+  const thin = historyDays < 28 ? `${storeName}: ${historyDays} days of sales history` : null;
+  for (const m of monthsAhead) {
+    const s = salesOf(m);
+    for (const [sub, r] of Object.entries(ratios.deposit)) {
+      const amt = s * r.ratio;
+      push({
+        id: `sales:${sub}:${m}`,
+        date: addDays(mid(m), settings.depositLagDays),
+        amount: amt,
+        sd: Math.hypot(r.sd * s, r.ratio * salesSd(m)),
+        categoryId: REVENUE,
+        subcategoryId: sub,
+        name: `${label(sub)} (forecast)`,
+        certainty: "modeled",
+        source: "sales",
+        basis: `$${Math.round(s).toLocaleString("en-US")} forecast net sales × ${r.ratio.toFixed(2)} deposits per sales dollar${borrowed ? " (Austin's ratio until this store has 2 months)" : ""}`,
+        narrow: thin ? `${thin} — set expected orders/day` : "Sales track the Labor page forecast",
+      });
+    }
+  }
+
+  // Sales tax: a share of the month before's sales, paid on its usual day.
+  if (ratios.salesTax) {
+    const t = ratios.salesTax;
+    for (const m of monthsAhead) {
+      const prev = addMonths(m, -1);
+      const prevSales =
+        prev < thisMonth
+          ? 0
+          : prev === thisMonth
+            ? sum(trendDays.filter((d) => month(d.date) === prev && d.date <= today).map((d) => d.net_sales)) + salesOf(prev)
+            : salesOf(prev);
+      push({
+        id: `sales_tax:${m}`,
+        date: onDay(m, t.day) < from ? from : onDay(m, t.day),
+        amount: prevSales * t.ratio,
+        sd: Math.hypot(t.sd * prevSales, t.ratio * (prev === thisMonth ? 0 : salesSd(prev))),
+        categoryId: "logistics_facilities_store_ops",
+        subcategoryId: SALES_TAX,
+        name: "Sales tax (forecast)",
+        certainty: "modeled",
+        source: "sales_tax",
+        basis: `${(Math.abs(t.ratio) * 100).toFixed(1)}% of ${prev}'s sales, around day ${t.day}`,
+      });
+    }
+  }
+
+  // 4. Labor — the Labor page's cost per hour × the hours actually worked lately (the labor % lever overrides).
+  const lastPay = history
+    .filter((t) => t.subcategoryId === WAGES && t.date <= today)
+    .map((t) => t.date)
+    .sort()
+    .pop();
+  let pay = lastPay ?? addDays(today, 7 - PAY_PERIOD_DAYS);
+  while (pay < from) pay = addDays(pay, PAY_PERIOD_DAYS);
+  const payDates: string[] = [];
+  for (; pay <= to; pay = addDays(pay, PAY_PERIOD_DAYS)) payDates.push(pay);
+  for (const d of payDates) {
+    const cost = laborPerDay * PAY_PERIOD_DAYS;
+    for (const [sub, r] of Object.entries(ratios.payroll)) {
+      push({
+        id: `labor:${sub}:${d}`,
+        date: d,
+        amount: cost * r.ratio,
+        sd: Math.hypot(r.sd * cost, r.ratio * cost * ratios.salesCv * Math.sqrt(k(month(d)) / HISTORY_MONTHS)) * width,
+        categoryId: PAYROLL,
+        subcategoryId: sub,
+        name: `${label(sub)} (forecast)`,
+        certainty: "modeled",
+        source: "labor",
+        basis: `${PAY_PERIOD_DAYS} days of labor ($${Math.round(cost).toLocaleString("en-US")}${laborPct != null ? `, ${Math.round(laborPct * 100)}% of sales` : ""}${nudged ? " — lever" : " — the last 4 weeks' hours × the Labor page's cost per hour"}) × ${Math.abs(r.ratio).toFixed(2)}; ADP pay day every ${PAY_PERIOD_DAYS} days`,
+      });
+    }
+  }
+
+  // 5. Food and supplies other than HQ: a share of sales.
+  for (const m of monthsAhead) {
+    const s = salesOf(m);
+    for (const [sub, r] of Object.entries(ratios.cogs)) {
+      push({
+        id: `cogs:${sub}:${m}`,
+        date: mid(m),
+        amount: s * r.ratio,
+        sd: Math.hypot(r.sd * s, r.ratio * salesSd(m)),
+        categoryId: INVENTORY,
+        subcategoryId: sub,
+        name: `${label(sub)} (forecast)`,
+        certainty: "modeled",
+        source: "cogs",
+        basis: `${(Math.abs(r.ratio) * 100).toFixed(1)}% of forecast sales`,
+      });
+    }
+  }
+
+  // 6. HQ frozen tubs: the Texas reorder rule's deliveries, split between the stores.
+  const share = (store === "palmetto" ? settings.hqSplitAustinPct : 100 - settings.hqSplitAustinPct) / 100;
+  const hq = input.hqByCoverWeeks[levers.coverWeeks ?? input.coverWeeks] ?? [];
+  for (const h of hq) {
+    const due = addBusinessDays(h.date, settings.hqTermsBusinessDays);
+    push({
+      id: `hq:${h.date}`,
+      date: due,
+      amount: (-h.cents / 100) * share,
+      sd: (h.cents / 100) * share * 0.15,
+      categoryId: INVENTORY,
+      subcategoryId: HQ_FROZEN,
+      name: `HQ frozen tubs · delivery ${h.date}`,
+      certainty: "modeled",
+      source: "hq",
+      basis: `${h.tubs} tubs from the Texas reorder rule × ${Math.round(share * 100)}% (${store === "palmetto" ? "Austin" : "Houston"} share), due ${settings.hqTermsBusinessDays} business days after delivery`,
+      narrow: `Enter the payment schedule for the ${h.date} HQ order`,
+    });
+  }
+
+  // 7. HQ dry goods every few months from the last order, invoiced per store.
+  const dryCents = settings.dryGoodsCents[store] ?? 0;
+  for (let n = 1; n <= 12 && dryCents > 0; n++) {
+    const orderMonth = addMonths(month(settings.dryGoodsLastOrder), n * settings.dryGoodsEveryMonths);
+    const order = onDay(orderMonth, Number(settings.dryGoodsLastOrder.slice(8, 10)));
+    const due = addBusinessDays(order, settings.hqTermsBusinessDays);
+    if (due > to) break;
+    push({
+      id: `dry_goods:${order}`,
+      date: due,
+      amount: -dryCents / 100,
+      sd: (dryCents / 100) * 0.15,
+      categoryId: INVENTORY,
+      subcategoryId: HQ_DRY,
+      name: `HQ dry goods · order ${order}`,
+      certainty: "modeled",
+      source: "dry_goods",
+      basis: `Every ${settings.dryGoodsEveryMonths} months from the ${settings.dryGoodsLastOrder} order, at its amount`,
+      narrow: `Enter the payment schedule for the ${order} dry-goods order`,
+    });
+  }
+
+  // 8. Houston → Austin runs, paid by Austin.
+  if (store === "palmetto" && runsPerMonth > 0) {
+    for (const m of monthsAhead) {
+      const runs = (runsPerMonth * daysLeft(m)) / daysIn(m);
+      push({
+        id: `runs:${m}`,
+        date: mid(m),
+        amount: (-runs * settings.runCostCents) / 100,
+        sd: (settings.runCostCents / 100) * Math.max(0.5, Math.sqrt(runs) / 2),
+        categoryId: "logistics_facilities_store_ops",
+        subcategoryId: RUNS,
+        name: "Houston → Austin runs (forecast)",
+        certainty: "modeled",
+        source: "runs",
+        basis: `${runs.toFixed(1)} runs × $${(settings.runCostCents / 100).toFixed(0)} — Austin's freezer ÷ its tub use`,
+      });
+    }
+  }
+
+  // 9. Everything else: the category's 3-month average.
+  // A store open under a full month has only its days since opening: scaled to a month, wide.
+  const young = recent.length === 0;
+  const rest = history.filter(
+    (t) =>
+      !modeledElsewhere(t) &&
+      !recurringRows.has(t) &&
+      (young ? since != null && t.date >= since && t.date <= today : recent.includes(month(t.date))) &&
+      !myRules.some((r) => ruleCovers(r, t)),
+  );
+  const byCat = new Map<string, HistoryTxn[]>();
+  for (const t of rest) byCat.set(t.categoryId, [...(byCat.get(t.categoryId) ?? []), t]);
+  if (young) {
+    const bills = new Map<string, HistoryTxn[]>();
+    for (const t of rest) {
+      if (!t.counterparty || t.amount >= 0) continue;
+      const key = `${t.subcategoryId ?? t.categoryId}|${t.counterparty.toLowerCase()}`;
+      bills.set(key, [...(bills.get(key) ?? []), t]);
+    }
+    for (const [key, rows] of bills) {
+      const total = sum(rows.map((t) => t.amount));
+      if (total > -500) continue;
+      suggestions.push({
+        key,
+        store,
+        name: rows[0].counterparty!,
+        categoryId: rows[0].categoryId,
+        subcategoryId: rows[0].subcategoryId,
+        counterparty: rows[0].counterparty,
+        amountCents: Math.round(total * 100),
+        dayOfMonth: median(rows.map((t) => Number(t.date.slice(8, 10)))),
+        months: 1,
+      });
+    }
+  }
+  for (const [cat, rows] of byCat) {
+    // Under a month open, the days since opening are its first month (rent lands once).
+    const totals = young
+      ? [sum(rows.map((t) => t.amount)) * (daysOpen < 31 ? 1 : 30.4 / daysOpen)]
+      : recent.map((m) => sum(rows.filter((t) => month(t.date) === m).map((t) => t.amount)));
+    const avg = mean(totals);
+    for (const m of monthsAhead) {
+      const part = daysLeft(m) / daysIn(m);
+      push({
+        id: `irregular:${cat}:${m}`,
+        date: mid(m),
+        amount: avg * part,
+        sd: (young ? Math.abs(avg) * 0.5 : Math.max(stdev(totals), Math.abs(avg) * 0.25)) * part,
+        categoryId: cat,
+        subcategoryId: null,
+        name: `${label(cat)} — other (forecast)`,
+        certainty: "modeled",
+        source: "irregular",
+        basis: young
+          ? `${storeName} has been open ${daysOpen} days: its ${label(cat).toLowerCase()} spend since ${since}${daysOpen < 31 ? " as one month" : ", scaled to a month"}`
+          : `Average of the last ${recent.length} months' other ${label(cat).toLowerCase()} spend`,
+        narrow: young
+          ? `${storeName}: open ${daysOpen} days — add rent and regular bills as rules`
+          : `Add known ${label(cat).toLowerCase()} spend as estimates`,
+      });
+    }
+  }
+
+  // An estimate saved against a line (`ovr:<line id>:…`) replaces it.
+  const overridden = new Set(
+    estimates
+      .filter((e) => e.store === store && e.id.startsWith("ovr:"))
+      .map((e) => e.id.slice(4, e.id.lastIndexOf(":"))),
+  );
+  const kept = lines.filter((l) => !overridden.has(l.id)).sort((a, b) => a.date.localeCompare(b.date));
+
+  return { lines: kept, months: bands(kept, monthsAhead), ratios: own, suggestions, historyDays };
+}
+
+export function bands(lines: CashLine[], months: string[]): MonthBand[] {
+  return months.map((m) => {
+    const ls = lines.filter((l) => l.month === m);
+    const moneyIn = sum(ls.filter((l) => l.amount > 0).map((l) => l.amount));
+    const moneyOut = -sum(ls.filter((l) => l.amount < 0).map((l) => l.amount));
+    const cashFlow = moneyIn - moneyOut;
+    const half = Z90 * Math.sqrt(sum(ls.map((l) => l.sd ** 2)));
+    return {
+      month: m,
+      moneyIn: round2(moneyIn),
+      moneyOut: round2(moneyOut),
+      cashFlow: round2(cashFlow),
+      low: round2(cashFlow - half),
+      high: round2(cashFlow + half),
+    };
+  });
+}
+
+/** Texas = both stores' lines; the split only moves HQ cost between them. */
+export function combine(forecasts: Forecast[]): { lines: CashLine[]; months: MonthBand[] } {
+  const lines = forecasts.flatMap((f) => f.lines).sort((a, b) => a.date.localeCompare(b.date));
+  const months = [...new Set(forecasts.flatMap((f) => f.months.map((m) => m.month)))].sort();
+  return { lines, months: bands(lines, months) };
+}
+
+export interface NarrowItem {
+  key: string;
+  text: string;
+  /** Share of the band's variance this would remove. */
+  share: number;
+  sd: number;
+}
+
+/** The lines that make the band widest, with what would make each sure. */
+export function narrowing(lines: CashLine[], top = 5): NarrowItem[] {
+  const total = sum(lines.map((l) => l.sd ** 2));
+  if (!(total > 0)) return [];
+  const by = new Map<string, { text: string; v: number }>();
+  for (const l of lines) {
+    if (!l.narrow || !(l.sd > 0)) continue;
+    const key = `${l.store}|${l.narrow}`;
+    const cur = by.get(key) ?? { text: l.narrow, v: 0 };
+    cur.v += l.sd ** 2;
+    by.set(key, cur);
+  }
+  return [...by.entries()]
+    .map(([key, { text, v }]) => ({ key, text, share: v / total, sd: Math.sqrt(v) }))
+    .sort((a, b) => b.share - a.share)
+    .slice(0, top);
+}
+
+/** Average monthly cash flow over the full months ahead (today's month is partly actual). */
+export function averageCashFlow(months: MonthBand[], today: string): number {
+  const full = months.filter((m) => m.month > month(today));
+  return full.length ? mean(full.map((m) => m.cashFlow)) : 0;
+}
+
+export interface LeverRow {
+  key: keyof Levers;
+  label: string;
+  change: string;
+  delta: number;
+}
+
+/** Δ average monthly cash flow for one nudge of each lever, from re-running the forecast. */
+export function leverTable(inputs: ForecastInput[], today: string): LeverRow[] {
+  const run = (lv: Levers) =>
+    averageCashFlow(combine(inputs.map((i) => cashflowForecast({ ...i, levers: { ...i.levers, ...lv } }))).months, today);
+  const base = run({});
+  const s = inputs[0];
+  const lv = s.levers ?? {};
+  const capped = inputs.some((i) => {
+    const b = laborBase({ ...i, levers: {} });
+    return i.staffing.laborCapPct != null && b.laborPct != null && b.laborPct > i.staffing.laborCapPct + 0.005;
+  });
+  const cover = lv.coverWeeks ?? s.coverWeeks;
+  const split = lv.splitAustinPct ?? s.settings.hqSplitAustinPct;
+  const dry = lv.dryGoodsEveryMonths ?? s.settings.dryGoodsEveryMonths;
+  const terms = lv.termsBusinessDays ?? s.settings.hqTermsBusinessDays;
+  const rows: (LeverRow | null)[] = [
+    { key: "ordersMult", label: "Orders a day", change: "+10%", delta: run({ ordersMult: (lv.ordersMult ?? 1) * 1.1 }) - base },
+    { key: "laborPctDelta", label: "Labor % of sales", change: "−1 pt", delta: run({ laborPctDelta: (lv.laborPctDelta ?? 0) - 0.01 }) - base },
+    capped && !lv.laborToCap
+      ? { key: "laborToCap", label: "Labor % of sales", change: "down to the Labor page cap", delta: run({ laborToCap: true }) - base }
+      : null,
+    s.hqByCoverWeeks[cover + 1]
+      ? { key: "coverWeeks", label: "HQ order covers", change: "+1 week", delta: run({ coverWeeks: cover + 1 }) - base }
+      : null,
+    split <= 95
+      ? { key: "splitAustinPct", label: "Austin's HQ share", change: "+5 pts", delta: run({ splitAustinPct: split + 5 }) - base }
+      : null,
+    { key: "dryGoodsEveryMonths", label: "Dry goods every", change: "+1 month", delta: run({ dryGoodsEveryMonths: dry + 1 }) - base },
+    { key: "termsBusinessDays", label: "HQ payment terms", change: "+5 business days", delta: run({ termsBusinessDays: terms + 5 }) - base },
+  ];
+  return rows
+    .filter((r): r is LeverRow => r != null)
+    .map((r) => ({ ...r, delta: round2(r.delta) }))
+    .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+}

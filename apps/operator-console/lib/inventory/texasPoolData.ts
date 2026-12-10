@@ -23,6 +23,7 @@ import {
   type StoreStock,
   type TexasPool,
 } from "@/lib/inventory/texasPool";
+import type { HqDelivery } from "@/lib/cashflow/forecast";
 
 export interface TexasPoolView {
   pool: TexasPool;
@@ -70,8 +71,8 @@ function storeStock(rows: InventoryStockRow[]): StoreStock[] {
   }));
 }
 
-/** The Texas pool from both stores' datasets, whichever store the console is showing. */
-export async function loadTexasPool(): Promise<TexasPoolView> {
+/** Both stores' stock, the pool's deliveries, settings and operator plan. */
+async function poolInputs() {
   const today = todayCentral();
   const [deliveries, settingRows, planRows] = await Promise.all([
     poolDeliveries(TEXAS_POOL),
@@ -86,25 +87,69 @@ export async function loadTexasPool(): Promise<TexasPoolView> {
     storeConfig("palmetto"),
     storeConfig("houston"),
   ]);
-  const walkIn = maxTubs(houstonConfig);
   const settings = poolSettings(settingRows);
   const latestClosing = [...houston, ...austin].map((r) => r.reported_date ?? "").sort().pop() ?? "";
-  const plan = planFrom(planRows, latestClosing);
-  const pool = texasPool({
-    houston: storeStock(houston),
-    austin: storeStock(austin),
-    deliveries: deliveries.map((d) => ({
-      date: d.delivery_date,
-      item: d.item,
-      austinTubs: Number(d.austin_tubs),
-      houstonTubs: Number(d.houston_tubs),
-      unitPriceCents: d.unit_price_cents == null ? null : Number(d.unit_price_cents),
-    })),
-    settings,
+  return {
     today,
-    plan,
-    walkInMaxTubs: walkIn ?? DEFAULT_WALK_IN_TUBS,
-  });
-  const run = austinRunToday(pool.items, maxTubs(austinConfig) ?? DEFAULT_AUSTIN_CAPACITY, today);
+    poolStart,
+    deliveries,
+    runs,
+    settings,
+    plan: planFrom(planRows, latestClosing),
+    austinCapacity: maxTubs(austinConfig) ?? DEFAULT_AUSTIN_CAPACITY,
+    input: {
+      houston: storeStock(houston),
+      austin: storeStock(austin),
+      deliveries: deliveries.map((d) => ({
+        date: d.delivery_date,
+        item: d.item,
+        austinTubs: Number(d.austin_tubs),
+        houstonTubs: Number(d.houston_tubs),
+        unitPriceCents: d.unit_price_cents == null ? null : Number(d.unit_price_cents),
+      })),
+      today,
+      walkInMaxTubs: maxTubs(houstonConfig) ?? DEFAULT_WALK_IN_TUBS,
+    },
+  };
+}
+
+/** The Texas pool from both stores' datasets, whichever store the console is showing. */
+export async function loadTexasPool(): Promise<TexasPoolView> {
+  const { today, deliveries, runs, settings, plan, austinCapacity, input } = await poolInputs();
+  const pool = texasPool({ ...input, settings, plan });
+  const run = austinRunToday(pool.items, austinCapacity, today);
   return { pool, settings, deliveries, runs, run, plan, manualQtyItems: Object.keys(plan.qty) };
+}
+
+export interface TexasHq {
+  coverWeeks: number;
+  /** HQ deliveries through `until` for each cover-weeks value, priced at each base's last price. */
+  byCoverWeeks: Record<number, HqDelivery[]>;
+  /** Houston → Austin runs a month so far. */
+  runsPerMonth: number;
+}
+
+/** The pool's HQ deliveries for the cash flow forecast, re-planned for each cover-weeks lever value. */
+export async function loadTexasHq(until: string, coverWeeks: number[]): Promise<TexasHq> {
+  const { today, poolStart, deliveries, runs, settings, plan, input } = await poolInputs();
+  const price = new Map<string, number>();
+  for (const d of [...deliveries].sort((a, b) => a.delivery_date.localeCompare(b.delivery_date))) {
+    if (d.unit_price_cents != null) price.set(d.item, Number(d.unit_price_cents));
+  }
+  const fallback = price.size ? [...price.values()].reduce((a, b) => a + b, 0) / price.size : 0;
+  const byCoverWeeks: Record<number, HqDelivery[]> = {};
+  for (const w of new Set([settings.coverWeeks, ...coverWeeks])) {
+    const pool = texasPool({ ...input, settings: { ...settings, coverWeeks: w }, plan, until });
+    byCoverWeeks[w] = pool.slots
+      .filter((s) => s.date > today)
+      .map((s) => {
+        const rows = pool.slotRows.filter((r) => r.delivery_date === s.date && r.Item !== "TOTAL");
+        const tubs = rows.reduce((a, r) => a + Number(r["Order Tubs"] ?? 0), 0);
+        const cents = rows.reduce((a, r) => a + Number(r["Order Tubs"] ?? 0) * (price.get(r.Item) ?? fallback), 0);
+        return { date: s.date, tubs, cents: Math.round(cents) };
+      });
+  }
+  const runDays = new Set(runs.map((r) => r.delivery_date)).size;
+  const days = Math.max(1, (Date.parse(`${today}T00:00:00Z`) - Date.parse(`${poolStart}T00:00:00Z`)) / 86_400_000);
+  return { coverWeeks: settings.coverWeeks, byCoverWeeks, runsPerMonth: (runDays / days) * 30.4 };
 }

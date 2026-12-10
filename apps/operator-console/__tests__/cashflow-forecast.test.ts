@@ -1,0 +1,247 @@
+import { describe, expect, it } from "vitest";
+import {
+  addBusinessDays,
+  averageCashFlow,
+  cashflowForecast,
+  combine,
+  type ForecastInput,
+  HQ_DRY,
+  HQ_FROZEN,
+  type HistoryTxn,
+  leverTable,
+  narrowing,
+  SALES_TAX,
+  storeRatios,
+} from "@/lib/cashflow/forecast";
+import { DEFAULT_CASH_SETTINGS } from "@/lib/cashflow/types";
+import type { TrendDay } from "@/lib/labor/demand-trend";
+
+const TODAY = "2026-12-09";
+
+/** Every day from Sep 1 to today: $1,400 net sales, $420 labor, 40 orders. */
+function days(sales = 1400): TrendDay[] {
+  const out: TrendDay[] = [];
+  for (let d = new Date("2026-09-01T00:00:00Z"); d.toISOString().slice(0, 10) <= TODAY; d.setUTCDate(d.getUTCDate() + 1)) {
+    out.push({ date: d.toISOString().slice(0, 10), orders: 40, net_sales: sales, labor_cost: sales * 0.3, hours: 25 });
+  }
+  return out;
+}
+
+const monthDays: Record<string, number> = { "2026-09": 30, "2026-10": 31, "2026-11": 30 };
+function history(): HistoryTxn[] {
+  const rows: HistoryTxn[] = [];
+  for (const m of Object.keys(monthDays)) {
+    const sales = 1400 * monthDays[m];
+    rows.push({ date: `${m}-10`, amount: sales * 0.9, categoryId: "revenue_deposits", subcategoryId: "revenue_deposits__square_deposits", counterparty: "Square" });
+    rows.push({ date: `${m}-04`, amount: -7000, categoryId: "logistics_facilities_store_ops", subcategoryId: "logistics_facilities_store_ops__rent_landlord", counterparty: "Nineteen Hundred" });
+    rows.push({ date: `${m}-12`, amount: -sales * 0.15, categoryId: "inventory_food_supplies", subcategoryId: "inventory_food_supplies__produce_vendor", counterparty: "Brothers Produce" });
+    rows.push({ date: `${m}-25`, amount: -300, categoryId: "meals", subcategoryId: null, counterparty: null });
+  }
+  // Sales tax: 8.25% of the month before's sales (no August history, so from October).
+  rows.push({ date: "2026-10-20", amount: -1400 * 30 * 0.0825, categoryId: "logistics_facilities_store_ops", subcategoryId: SALES_TAX, counterparty: "WEBFILE" });
+  rows.push({ date: "2026-11-20", amount: -1400 * 31 * 0.0825, categoryId: "logistics_facilities_store_ops", subcategoryId: SALES_TAX, counterparty: "WEBFILE" });
+  for (const d of ["2026-09-04", "2026-09-18", "2026-10-02", "2026-10-16", "2026-10-30", "2026-11-13", "2026-11-27"]) {
+    rows.push({ date: d, amount: -1400 * 14 * 0.3 * 0.8, categoryId: "payroll_labor", subcategoryId: "payroll_labor__adp_wage_pay", counterparty: "ADP" });
+  }
+  return rows;
+}
+
+const base: ForecastInput = {
+  store: "palmetto",
+  today: TODAY,
+  history: history(),
+  trendDays: days(),
+  staffing: { laborCapPct: null, trendWeights: null },
+  estimates: [],
+  rules: [],
+  settings: DEFAULT_CASH_SETTINGS,
+  hqByCoverWeeks: {
+    4: [{ date: "2027-01-06", cents: 168 * 9000, tubs: 168 }],
+    5: [{ date: "2027-01-06", cents: 196 * 9000, tubs: 196 }],
+  },
+  coverWeeks: 4,
+  runsPerMonth: 2,
+};
+
+describe("cashflowForecast", () => {
+  const f = cashflowForecast(base);
+  const of = (source: string, m?: string) => f.lines.filter((l) => l.source === source && (!m || l.month === m));
+
+  it("covers the rest of this month and the next six", () => {
+    expect(f.months.map((m) => m.month)).toEqual(["2026-12", "2027-01", "2027-02", "2027-03", "2027-04", "2027-05", "2027-06"]);
+    expect(f.lines.every((l) => l.date > TODAY && l.date <= "2027-06-30")).toBe(true);
+  });
+
+  it("forecasts deposits as the Labor page's sales × the deposit ratio, a day after", () => {
+    const sq = of("sales", "2027-01")[0];
+    expect(sq.subcategoryId).toBe("revenue_deposits__square_deposits");
+    expect(sq.amount).toBeCloseTo(1400 * 31 * 0.9, 0);
+    expect(sq.date).toBe("2027-01-16");
+    // Today's month: only the 22 days left.
+    expect(of("sales", "2026-12")[0].amount).toBeCloseTo(1400 * 22 * 0.9, 0);
+  });
+
+  it("lands payroll every 14 days from the last ADP wage payment at its ratio to labor cost", () => {
+    const pays = of("labor").map((l) => l.date);
+    expect(pays.slice(0, 3)).toEqual(["2026-12-11", "2026-12-25", "2027-01-08"]);
+    // Labor runs 30% of sales; the bank pays 80% of it as wages.
+    expect(of("labor")[0].amount).toBeCloseTo(-1400 * 0.3 * 14 * 0.8, 0);
+  });
+
+  it("pays sales tax on last month's sales", () => {
+    const jan = of("sales_tax", "2027-01")[0];
+    expect(jan.date).toBe("2027-01-20");
+    expect(jan.amount).toBeCloseTo(-1400 * 31 * 0.0825, 0);
+  });
+
+  it("turns a bill seen every month into a recurring line and a suggestion", () => {
+    const rent = of("detected", "2027-02")[0];
+    expect(rent).toMatchObject({ name: "Nineteen Hundred", amount: -7000, date: "2027-02-04", certainty: "recurring" });
+    expect(f.suggestions.map((s) => s.name)).toEqual(["Nineteen Hundred"]);
+  });
+
+  it("keeps food as a share of sales and one-offs as the category average", () => {
+    expect(of("cogs", "2027-01")[0].amount).toBeCloseTo(-1400 * 31 * 0.15, 0);
+    expect(of("irregular", "2027-01")[0]).toMatchObject({ categoryId: "meals", amount: -300 });
+  });
+
+  it("splits HQ frozen tubs 75/25, due 7 business days after delivery", () => {
+    const hq = of("hq")[0];
+    expect(hq.date).toBe(addBusinessDays("2027-01-06", 7));
+    expect(hq.date).toBe("2027-01-15");
+    expect(hq.amount).toBeCloseTo(-168 * 90 * 0.75, 2);
+    const houston = cashflowForecast({ ...base, store: "houston" }).lines.find((l) => l.source === "hq")!;
+    expect(houston.amount).toBeCloseTo(-168 * 90 * 0.25, 2);
+  });
+
+  it("plans dry goods every 3 months from the last order", () => {
+    expect(of("dry_goods").map((l) => [l.subcategoryId, l.date, l.amount])).toEqual([
+      [HQ_DRY, addBusinessDays("2027-02-26", 7), -3920],
+      [HQ_DRY, addBusinessDays("2027-05-26", 7), -3920],
+    ]);
+  });
+
+  it("charges Houston → Austin runs to Austin only", () => {
+    expect(of("runs", "2027-01")[0].amount).toBe(-1200);
+    expect(cashflowForecast({ ...base, store: "houston" }).lines.some((l) => l.source === "runs")).toBe(false);
+  });
+
+  it("puts a 90% band around each month from the lines' spread", () => {
+    for (const m of f.months) {
+      expect(m.cashFlow).toBeCloseTo(m.moneyIn - m.moneyOut, 1);
+      expect(m.low).toBeLessThanOrEqual(m.cashFlow);
+      expect(m.high - m.cashFlow).toBeCloseTo(m.cashFlow - m.low, 1);
+    }
+  });
+});
+
+describe("what you tell it", () => {
+  it("adds committed estimates and rules with no spread, and a rule replaces the bill it stands for", () => {
+    const f = cashflowForecast({
+      ...base,
+      estimates: [
+        { id: "hq-atx-nov26-nonacai", store: "palmetto", date: "2027-01-09", amountCents: -657800, categoryId: "inventory_food_supplies", subcategoryId: HQ_FROZEN, name: "HQ installment", note: null },
+      ],
+      rules: [
+        { id: "rent", store: "palmetto", name: "Rent", categoryId: "logistics_facilities_store_ops", subcategoryId: "logistics_facilities_store_ops__rent_landlord", counterparty: "Nineteen Hundred", amountCents: -720000, everyMonths: 1, dayOfMonth: 1, startDate: "2027-01-01", endDate: null, enabled: true },
+      ],
+    });
+    expect(f.lines.find((l) => l.estimateId === "hq-atx-nov26-nonacai")).toMatchObject({ amount: -6578, sd: 0, certainty: "committed" });
+    expect(f.lines.filter((l) => l.ruleId === "rent").map((l) => l.date)).toEqual([
+      "2027-01-01", "2027-02-01", "2027-03-01", "2027-04-01", "2027-05-01", "2027-06-01",
+    ]);
+    expect(f.lines.some((l) => l.source === "detected")).toBe(false);
+    expect(f.suggestions).toEqual([]);
+  });
+
+  it("narrows the band when a modeled line is replaced by what you know", () => {
+    const before = cashflowForecast(base);
+    const hq = before.lines.find((l) => l.source === "hq")!;
+    const after = cashflowForecast({
+      ...base,
+      estimates: [
+        { id: `ovr:${hq.id}:1`, store: "palmetto", date: "2027-01-15", amountCents: -1134000, categoryId: "inventory_food_supplies", subcategoryId: HQ_FROZEN, name: "HQ order — invoice", note: null },
+      ],
+    });
+    const width = (fc: typeof before) => fc.months.find((m) => m.month === "2027-01")!;
+    expect(after.lines.some((l) => l.id === hq.id)).toBe(false);
+    expect(width(after).high - width(after).low).toBeLessThan(width(before).high - width(before).low);
+    expect(narrowing(before.lines).map((n) => n.text)).toContain("Enter the payment schedule for the 2027-01-06 HQ order");
+  });
+
+  it("borrows the other store's ratios while a store has under two months, with a wider band", () => {
+    const priors = storeRatios(base.history, base.trendDays, TODAY);
+    const young = days().filter((d) => d.date >= "2026-11-30");
+    const h = cashflowForecast({ ...base, store: "houston", history: [], trendDays: young, priors });
+    const sq = h.lines.find((l) => l.source === "sales" && l.month === "2027-01")!;
+    expect(sq.amount).toBeCloseTo(1400 * 31 * 0.9, 0);
+    expect(sq.narrow).toBe("Houston: 10 days of sales history — set expected orders/day");
+    const a = cashflowForecast(base).lines.find((l) => l.id === sq.id)!;
+    expect(sq.sd).toBeCloseTo(a.sd * 2, 0);
+  });
+});
+
+describe("a store open under a month", () => {
+  const young = days().filter((d) => d.date >= "2026-11-30");
+  const rows: HistoryTxn[] = [
+    { date: "2026-11-15", amount: -20000, categoryId: "logistics_facilities_store_ops", subcategoryId: "logistics_facilities_store_ops__buildout", counterparty: "Builder" },
+    { date: "2026-12-02", amount: -7393.2, categoryId: "logistics_facilities_store_ops", subcategoryId: "logistics_facilities_store_ops__rent_landlord", counterparty: "ASAN" },
+    { date: "2026-12-06", amount: -915.16, categoryId: "logistics_facilities_store_ops", subcategoryId: "logistics_facilities_store_ops__restaurant_supplies", counterparty: "WebstaurantStore" },
+    { date: "2026-12-03", amount: -5000, categoryId: "one_off_equipment_setup", subcategoryId: null, counterparty: "Taylor" },
+  ];
+  const f = cashflowForecast({ ...base, store: "houston", history: rows, trendDays: young, priors: storeRatios(base.history, base.trendDays, TODAY) });
+
+  it("counts the days since opening as its first month, leaving out buildout and one-offs", () => {
+    const jan = f.lines.find((l) => l.source === "irregular" && l.month === "2027-01")!;
+    expect(jan.amount).toBeCloseTo(-7393.2 - 915.16, 1);
+    expect(jan.narrow).toBe("Houston: open 10 days — add rent and regular bills as rules");
+    expect(f.lines.some((l) => l.categoryId === "one_off_equipment_setup")).toBe(false);
+  });
+
+  it("suggests its bills as rules", () => {
+    expect(f.suggestions.map((x) => [x.name, x.amountCents])).toEqual([
+      ["ASAN", -739320],
+      ["WebstaurantStore", -91516],
+    ]);
+  });
+});
+
+describe("Texas and levers", () => {
+  it("moves HQ cost between stores with the split and leaves Texas unchanged", () => {
+    const texas = (split: number) => {
+      const settings = { ...DEFAULT_CASH_SETTINGS, hqSplitAustinPct: split };
+      const a = cashflowForecast({ ...base, settings });
+      const h = cashflowForecast({ ...base, store: "houston", settings });
+      return { a, h, t: combine([a, h]) };
+    };
+    const x = texas(75);
+    const y = texas(70);
+    const jan = (f: { months: { month: string; cashFlow: number }[] }) => f.months.find((m) => m.month === "2027-01")!.cashFlow;
+    expect(jan(y.a) - jan(x.a)).toBeCloseTo(168 * 90 * 0.05, 1);
+    expect(jan(y.h) - jan(x.h)).toBeCloseTo(-168 * 90 * 0.05, 1);
+    expect(jan(y.t)).toBeCloseTo(jan(x.t), 1);
+  });
+
+  it("moves labor by points from each store's own labor %", () => {
+    const at = (lv: Parameters<typeof cashflowForecast>[0]["levers"]) =>
+      cashflowForecast({ ...base, levers: lv }).lines.find((l) => l.source === "labor")!.amount;
+    // 30% of sales today; one point less is 29/30 of the labor.
+    expect(at({ laborPctDelta: -0.01 }) / at({})).toBeCloseTo(29 / 30, 3);
+    const capped = { ...base, staffing: { laborCapPct: 0.25, trendWeights: null } };
+    expect(cashflowForecast({ ...capped, levers: { laborToCap: true } }).lines.find((l) => l.source === "labor")!.amount / at({})).toBeCloseTo(25 / 30, 3);
+    expect(leverTable([capped], TODAY).some((r) => r.key === "laborToCap")).toBe(true);
+  });
+
+  it("ranks levers by their effect on average monthly cash flow, matching a re-run", () => {
+    const table = leverTable([base], TODAY);
+    expect(table.map((r) => r.key)).toContain("ordersMult");
+    const orders = table.find((r) => r.key === "ordersMult")!;
+    const rerun =
+      averageCashFlow(cashflowForecast({ ...base, levers: { ordersMult: 1.1 } }).months, TODAY) -
+      averageCashFlow(cashflowForecast(base).months, TODAY);
+    expect(orders.delta).toBeCloseTo(rerun, 1);
+    expect(orders.delta).toBeGreaterThan(0);
+    const abs = table.map((r) => Math.abs(r.delta));
+    expect(abs).toEqual([...abs].sort((p, q) => q - p));
+  });
+});

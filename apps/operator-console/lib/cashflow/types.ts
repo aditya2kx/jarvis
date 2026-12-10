@@ -33,7 +33,7 @@ export interface CashRule {
 }
 
 export interface CashSettings {
-  /** Austin's share of each HQ invoice (frozen + dry goods); Houston pays the rest. */
+  /** Austin's share of each HQ frozen-tub invoice; Houston pays the rest. Dry goods are invoiced per store. */
   hqSplitAustinPct: number;
   /** HQ invoices are due this many business days after delivery. */
   hqTermsBusinessDays: number;

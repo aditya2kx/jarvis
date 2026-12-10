@@ -1,0 +1,138 @@
+import "server-only";
+import {
+  cashEstimates,
+  cashRules,
+  cashSettingRows,
+  laborTrendDays,
+  plaidTaxonomyNodes,
+  plaidTransactions,
+} from "@/lib/bq/queries";
+import type { StoreId } from "@/lib/config/stores";
+import { storeRatios, type ForecastInput, type HistoryTxn } from "@/lib/cashflow/forecast";
+import { cashSettings, type CashEstimate, type CashRule, type CashSettings } from "@/lib/cashflow/types";
+import { loadTexasHq } from "@/lib/inventory/texasPoolData";
+import { currentScheduleRules } from "@/lib/labor/schedule-rules-store";
+import { excludedFromAccountingRollup } from "@/lib/plaid/exclude-accounting";
+
+/** Cover weeks the lever offers; each is a re-planned set of HQ deliveries. */
+export const COVER_WEEKS_CHOICES = [2, 3, 4, 5, 6, 8];
+const HISTORY_MONTHS = 4;
+const TREND_DAYS = 130;
+
+export interface ForecastData {
+  today: string;
+  inputs: ForecastInput[];
+  settings: CashSettings;
+  estimates: CashEstimate[];
+  rules: CashRule[];
+}
+
+function todayCentral(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
+}
+
+function monthStart(today: string, back: number): string {
+  const [y, m] = today.split("-").map(Number);
+  const t = y * 12 + (m - 1) - back;
+  return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, "0")}-01`;
+}
+
+function sixMonthsOut(today: string): string {
+  const [y, m] = today.split("-").map(Number);
+  return new Date(Date.UTC(y, m + 6, 0)).toISOString().slice(0, 10);
+}
+
+/** Business rows only: the Accounting page's exclusions (internal, transfers, owner money). */
+async function storeHistory(store: StoreId, today: string): Promise<HistoryTxn[]> {
+  const [rows, nodes] = await Promise.all([
+    plaidTransactions({ start: monthStart(today, HISTORY_MONTHS), end: today, label: "", preset: "custom" }, store),
+    plaidTaxonomyNodes(store),
+  ]);
+  const tax = nodes.map((n) => ({ id: n.id, parent_id: n.parent_id, exclude_from_accounting: n.exclude_from_accounting ?? null }));
+  return rows.flatMap((t) => {
+    const categoryId = t.override_category_id || t.category_id;
+    const subcategoryId = t.override_subcategory_id || t.subcategory_id || null;
+    const excluded = excludedFromAccountingRollup({
+      leafId: subcategoryId || categoryId,
+      nodes: tax,
+      isInternal: Boolean(t.is_internal),
+      categoryId,
+    });
+    if (excluded || !categoryId) return [];
+    return [
+      {
+        date: String(t.date).slice(0, 10),
+        amount: -(t.amount ?? 0),
+        categoryId,
+        subcategoryId,
+        counterparty: (t.merchant_name || t.counterparty_name || t.name || "").trim() || null,
+      },
+    ];
+  });
+}
+
+/** Everything the forecast needs for these stores; Houston borrows Austin's ratios while it is new. */
+export async function loadForecast(stores: StoreId[]): Promise<ForecastData> {
+  const today = todayCentral();
+  const want: StoreId[] = stores.includes("palmetto") ? stores : ["palmetto", ...stores];
+  const [estimateRows, ruleRows, settingRows, hq, perStore] = await Promise.all([
+    cashEstimates(),
+    cashRules(),
+    cashSettingRows(),
+    loadTexasHq(sixMonthsOut(today), COVER_WEEKS_CHOICES),
+    Promise.all(
+      want.map(async (store) => {
+        const [history, trendDays, rules] = await Promise.all([
+          storeHistory(store, today),
+          laborTrendDays(today, TREND_DAYS, store),
+          currentScheduleRules(store),
+        ]);
+        return { store, history, trendDays, staffing: rules.rules.staffing };
+      }),
+    ),
+  ]);
+  const settings = cashSettings(settingRows);
+  const estimates: CashEstimate[] = estimateRows.map((e) => ({
+    id: e.id,
+    store: e.store as StoreId,
+    date: e.date,
+    amountCents: Number(e.amount_cents),
+    categoryId: e.category_id,
+    subcategoryId: e.subcategory_id,
+    name: e.name,
+    note: e.note,
+  }));
+  const rules: CashRule[] = ruleRows.map((r) => ({
+    id: r.id,
+    store: r.store as StoreId,
+    name: r.name,
+    categoryId: r.category_id,
+    subcategoryId: r.subcategory_id,
+    counterparty: r.counterparty,
+    amountCents: Number(r.amount_cents),
+    everyMonths: Number(r.every_months),
+    dayOfMonth: Number(r.day_of_month),
+    startDate: r.start_date,
+    endDate: r.end_date,
+    enabled: Boolean(r.enabled),
+  }));
+  const austin = perStore.find((p) => p.store === "palmetto")!;
+  const priors = storeRatios(austin.history, austin.trendDays, today);
+  const inputs: ForecastInput[] = perStore
+    .filter((p) => stores.includes(p.store))
+    .map((p) => ({
+      store: p.store,
+      today,
+      history: p.history,
+      trendDays: p.trendDays,
+      staffing: { laborCapPct: p.staffing.laborCapPct ?? null, trendWeights: p.staffing.trendWeights ?? null },
+      estimates,
+      rules,
+      settings,
+      hqByCoverWeeks: hq.byCoverWeeks,
+      coverWeeks: hq.coverWeeks,
+      runsPerMonth: p.store === "palmetto" ? hq.runsPerMonth : 0,
+      priors: p.store === "palmetto" ? undefined : priors,
+    }));
+  return { today, inputs, settings, estimates, rules };
+}

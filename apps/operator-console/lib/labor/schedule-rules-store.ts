@@ -1,5 +1,6 @@
 import "server-only";
-import { fq, intParam, mutate, q } from "@/lib/bq/client";
+import { fq, intParam, mutate, q, qStore } from "@/lib/bq/client";
+import { STORE_IDS, type StoreId } from "@/lib/config/stores";
 import {
   DEFAULT_RULES,
   dayRuleConflicts,
@@ -21,9 +22,15 @@ function toVersion(r: Row): RulesVersion {
   };
 }
 
-/** Every saved version for the store, newest first (index 0 is live). */
+/**
+ * Every saved version for the store, newest first (index 0 is live). Read from that
+ * store's dataset, so a view spanning stores (Texas) gets each store's own rules.
+ */
 export async function scheduleRulesHistory(store: string, limit = 50): Promise<RulesVersion[]> {
-  const rows = await q<Row>(
+  const read = (STORE_IDS as readonly string[]).includes(store)
+    ? (sql: string, params: Record<string, unknown>) => qStore<Row>(store as StoreId, sql, params)
+    : (sql: string, params: Record<string, unknown>) => q<Row>(sql, params);
+  const rows = await read(
     `SELECT version, rules_json, note, created_by, created_at
      FROM ${fq("labor_schedule_rules")}
      WHERE store = @store

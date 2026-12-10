@@ -481,11 +481,23 @@ export function cashflowForecast(input: ForecastInput): Forecast {
       dayOfMonth: day,
       months: seen.length,
     });
+    const paidThisMonth = sum(
+      history
+        .filter(
+          (t) =>
+            month(t.date) === thisMonth &&
+            t.date <= today &&
+            `${t.subcategoryId ?? t.categoryId}|${(t.counterparty ?? "").toLowerCase()}` === key,
+        )
+        .map((t) => t.amount),
+    );
     for (const m of monthsAhead) {
+      // Half the usual amount already out means this month's bill is paid; less is a part of it.
+      if (m === thisMonth && paidThisMonth / amt >= 0.5) continue;
       push({
         id: `detected:${key}:${m}`,
         date: onDay(m, day) < from ? from : onDay(m, day),
-        amount: amt,
+        amount: m === thisMonth ? amt - paidThisMonth : amt,
         sd,
         categoryId: rows[0].categoryId,
         subcategoryId: rows[0].subcategoryId,
@@ -527,11 +539,15 @@ export function cashflowForecast(input: ForecastInput): Forecast {
   // Sales tax: a share of the month before's sales, paid on its usual day.
   if (ratios.salesTax) {
     const t = ratios.salesTax;
+    const taxPaidThisMonth = history.some(
+      (h) => h.subcategoryId === SALES_TAX && month(h.date) === thisMonth && h.date <= today,
+    );
     for (const m of monthsAhead) {
+      if (m === thisMonth && taxPaidThisMonth) continue;
       const prev = addMonths(m, -1);
       const prevSales =
         prev < thisMonth
-          ? 0
+          ? sum(trendDays.filter((d) => month(d.date) === prev).map((d) => d.net_sales))
           : prev === thisMonth
             ? sum(trendDays.filter((d) => month(d.date) === prev && d.date <= today).map((d) => d.net_sales)) + salesOf(prev)
             : salesOf(prev);

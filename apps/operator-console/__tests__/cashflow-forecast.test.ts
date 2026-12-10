@@ -96,6 +96,32 @@ describe("cashflowForecast", () => {
     expect(jan.amount).toBeCloseTo(-1400 * 31 * 0.0825, 0);
   });
 
+  it("pays this month's sales tax on last month's actual sales, unless it is already paid", () => {
+    const dec = of("sales_tax", "2026-12")[0];
+    expect(dec.date).toBe("2026-12-20");
+    expect(dec.amount).toBeCloseTo(-1400 * 30 * 0.0825, 0);
+    const paid = cashflowForecast({
+      ...base,
+      history: [...base.history, { date: "2026-12-05", amount: -3465, categoryId: "logistics_facilities_store_ops", subcategoryId: SALES_TAX, counterparty: "WEBFILE" }],
+    });
+    expect(paid.lines.filter((l) => l.source === "sales_tax" && l.month === "2026-12")).toEqual([]);
+  });
+
+  it("does not forecast a recurring bill again in a month it is already paid", () => {
+    expect(of("detected", "2026-12").map((l) => [l.name, l.date])).toEqual([["Nineteen Hundred", "2026-12-10"]]);
+    const paid = cashflowForecast({
+      ...base,
+      history: [...base.history, { date: "2026-12-03", amount: -7000, categoryId: "logistics_facilities_store_ops", subcategoryId: "logistics_facilities_store_ops__rent_landlord", counterparty: "Nineteen Hundred" }],
+    });
+    expect(paid.lines.filter((l) => l.source === "detected" && l.month === "2026-12")).toEqual([]);
+    expect(paid.lines.filter((l) => l.source === "detected" && l.month === "2027-01")).toHaveLength(1);
+    const part = cashflowForecast({
+      ...base,
+      history: [...base.history, { date: "2026-12-03", amount: -1000, categoryId: "logistics_facilities_store_ops", subcategoryId: "logistics_facilities_store_ops__rent_landlord", counterparty: "Nineteen Hundred" }],
+    });
+    expect(part.lines.filter((l) => l.source === "detected" && l.month === "2026-12").map((l) => l.amount)).toEqual([-6000]);
+  });
+
   it("turns a bill seen every month into a recurring line and a suggestion", () => {
     const rent = of("detected", "2027-02")[0];
     expect(rent).toMatchObject({ name: "Nineteen Hundred", amount: -7000, date: "2027-02-04", certainty: "recurring" });

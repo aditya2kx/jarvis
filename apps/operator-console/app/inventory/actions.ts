@@ -435,7 +435,7 @@ export async function setPoolSettingsAction(changes: Partial<PoolSettings>): Pro
   if (denied) return denied;
   try {
     const limits: Record<keyof PoolSettings, number> = {
-      everyWeeks: 26,
+      coverWeeks: 26,
       leadDays: 90,
       safetyDays: 90,
       ordersAhead: MAX_ORDERS_AHEAD,

@@ -18,14 +18,14 @@ import { useConsoleAction } from "@/lib/actions/useConsoleAction";
 import { MAX_ORDERS_AHEAD, type PoolSettings } from "@/lib/inventory/texasPool";
 
 const FIELDS = [
-  { key: "everyWeeks", label: "HQ delivers every (weeks)", hint: "e.g. 4 for monthly, 6.5 for every month and a half", max: 26 },
+  { key: "coverWeeks", label: "Each HQ order covers (weeks)", hint: "Weeks of use each estimated delivery orders, plus safety stock", max: 26 },
   { key: "leadDays", label: "HQ lead time (days)", hint: "From placing the order to it landing in the walk-in", max: 90 },
-  { key: "safetyDays", label: "Safety stock (days)", hint: "Cover each delivery leaves beyond the next one", max: 90 },
+  { key: "safetyDays", label: "Safety stock (days)", hint: "The next delivery lands before any key flavor drops below this", max: 90 },
   { key: "ordersAhead", label: "Deliveries ahead", hint: `How many upcoming HQ deliveries to plan (1–${MAX_ORDERS_AHEAD})`, max: MAX_ORDERS_AHEAD },
 ] as const;
 
 export function poolSettingsSummary(s: PoolSettings): string {
-  return `HQ: every ${s.everyWeeks} wks · ${s.ordersAhead} ahead`;
+  return `HQ: ${s.coverWeeks} wks cover · ${s.ordersAhead} ahead`;
 }
 
 export function PoolSettingsSheet({ settings }: { settings: PoolSettings }) {

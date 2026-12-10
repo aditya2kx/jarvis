@@ -151,9 +151,11 @@ export function TexasPoolSection({
         </div>
         <p className="text-xs text-muted-foreground">
           Both stores as one stock: Current Qty = Houston walk-in + Austin, Avg/day = both
-          stores&apos; Avg/day from their order tables. HQ delivers every {settings.everyWeeks}{" "}
-          weeks; each delivery covers the days to the next one plus{" "}
-          {`${settings.safetyDays} days, within the walk-in's ${pool.walkInMaxTubs} tubs (Houston's Capacity).`}
+          stores&apos; Avg/day from their order tables. Each HQ delivery lands before a key flavor
+          drops below {settings.safetyDays} days of cover and orders {settings.coverWeeks} weeks plus{" "}
+          {`${settings.safetyDays} days, within the walk-in's ${pool.walkInMaxTubs} tubs (Houston's Capacity).`}{" "}
+          Key flavors (the top 80% of use):{" "}
+          {pool.keyItems.length ? pool.keyItems.join(", ") : "none yet — no use recorded"}.
         </p>
         <OrderRecoTable
           dates={hqDates}
@@ -165,7 +167,7 @@ export function TexasPoolSection({
               .filter((s) => !s.recorded)
               .map((s) => [
                 s.date,
-                `order by ${formatDate(s.orderBy)}${pool.cappedDates.includes(s.date) ? ` · fits walk-in ${pool.walkInMaxTubs}` : ""}`,
+                `order by ${formatDate(s.orderBy)}${s.driver ? ` · ${s.driver} hits ${settings.safetyDays} days` : ""}${pool.cappedDates.includes(s.date) ? ` · fits walk-in ${pool.walkInMaxTubs}` : ""}`,
               ]),
           )}
           manualQtyItems={manualQtyItems}
@@ -202,10 +204,12 @@ export function TexasPoolSection({
           either store&apos;s Base usage by day fixes it here too. Houston&apos;s Avg/day leaves out
           tubs sent to Austin, and miscounts are skipped: in Houston, which counts whole tubs, any
           count that rises without a delivery and doesn&apos;t fit the counts around it. Upcoming HQ
-          deliveries are every {settings.everyWeeks} weeks from the last one recorded, no sooner
-          than {settings.leadDays} days (HQ lead time) from today; order by = delivery{" "}
+          deliveries land on the day the first key flavor would drop to {settings.safetyDays} days of
+          cover, no sooner than {settings.leadDays} days (HQ lead time) from today; a recorded or
+          registered date comes first, and nothing is estimated before it. Order by = delivery{" "}
           {`− ${settings.leadDays} days`}. On hand = what&apos;s left when it lands; Order tubs tops each
-          base up to cover until the next delivery plus {settings.safetyDays} days; if that would
+          base up to {settings.coverWeeks} weeks plus {settings.safetyDays} days (or to the next
+          registered date plus {settings.safetyDays} days, if sooner); if that would
           overfill the walk-in ({`${pool.walkInMaxTubs} tubs`}, not counting Austin&apos;s freezer),
           the room left goes to the bases with the fewest days of cover. Order weight:
           Açaí 18 lbs a tub, other bases 20, plus 50 lbs a pallet (40 tubs) in TOTAL.

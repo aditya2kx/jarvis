@@ -278,6 +278,8 @@ BigQuery is the **source of truth**. Operator Console reads BQ views. BHAGA Graf
 
 > **Whole-tub miscounts (migration 106, Issue #599):** for stores with `usage_count_whole_tubs`, `inventory_kept_counts` (JS UDF) keeps the longest non-increasing run of counts between deliveries; the rest are tagged `miscount`. Partial-tub stores keep 104's one-day rule.
 
+> **Cash flow forecast (migration 107, Issue #600):** `cashflow_estimates`, `cashflow_rules`, `cashflow_settings`, `cashflow_forecast_snapshots` (append-only, shared by both stores, always the default dataset) back the Accounting forecast: entered estimates, recurring-bill rules, split/terms/cadence settings, and the nightly snapshot written by `.github/workflows/cashflow-snapshot.yml`. Operator-input tables with no freshness cadence — not in `BQ_TARGETS`.
+
 > **Texas pool plan (migration 105, Issue #599):** `inventory_pool_schedule`, `inventory_pool_pins`, `inventory_pool_qty_overrides` (append-only, default dataset) back the Texas Restock drawer: registered/removed delivery dates, pinned tubs, Current Qty override.
 
 > **Avg/day miscounts and transfers (migration 104, Issue #599):** `vw_inventory_order_assistant` and `vw_inventory_usage_day_audit` skip one-day miscounts (tag `miscount` / `after miscount`), net tubs sent to the supplied store (`store_config supplies_store`) out of the day's drop, and keep zero-use days for stores with `usage_count_whole_tubs = true`.

@@ -3167,6 +3167,20 @@ against the latest policy instead of a cached session decision. Revoke with
   overrides. View groups by effective category label (alias `pfc_primary` kept for Home sum).
   (checking↔own card payments auto-flagged; operator can Mark/unmark). Click PFC category for
   a short definition sheet. Custom taxonomy / rule engine remains Issue #160.
+- **Accounting cash flow forecast (Issue #600):** migration `107_cashflow.sql`. At Monthly grain the
+  rest of this month + 6 months are hatched bars with a 90% whisker (±1.645·√Σsd²) for Austin, Houston
+  and Texas (store switcher → Texas). Lines: deposits and payroll as ratios of the Labor page's weekly
+  sales / labor cost; HQ frozen orders from the Texas reorder rule split by `hq_split_austin_pct`
+  (default 75), paid `hq_terms_business_days` after delivery unless an estimate replaces the line
+  (`ovr:<lineId>:<n>`); dry goods every `dry_goods_every_months`; sales tax as a share of last month's
+  sales; recurring bills detected in the bank or entered as rules; Houston borrows Austin's ratios with a
+  wider band until it has two open months. Estimates, rules and settings are append-only
+  (`cashflow_estimates|rules|settings`, latest per id wins; delete = a `deleted` row). Nightly snapshot:
+  `.github/workflows/cashflow-snapshot.yml` (04:40 UTC, `workflow_dispatch` to re-run) runs
+  `apps/operator-console/scripts/cashflow-snapshot.ts` with WIF and logs
+  `cashflow_snapshot ok date=… rows=21`; check with
+  `SELECT * FROM bhaga.cashflow_forecast_snapshots ORDER BY recorded_at DESC LIMIT 21`.
+  The Track record compares each closed month with the last snapshot saved before it began.
 - **New goal keys:** `goal_net_sales_weekly`, `goal_net_sales_monthly`,
   `goal_hourly_labor_pct_max`, `goal_labor_pct_max`, `goal_kds_p95_min`,
   `goal_bases_at_risk_max` (plus legacy food-cost / on-time / runway keys kept for Slack) — all in

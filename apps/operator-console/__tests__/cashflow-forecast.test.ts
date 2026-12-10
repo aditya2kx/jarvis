@@ -156,6 +156,16 @@ describe("what you tell it", () => {
     expect(f.suggestions).toEqual([]);
   });
 
+  it("adds a rule without a bank name on top of the bills the bank shows", () => {
+    const rule = { id: "new-sw", store: "palmetto" as const, name: "New software", categoryId: "logistics_facilities_store_ops", subcategoryId: null, counterparty: null, amountCents: -10000, everyMonths: 1, dayOfMonth: 12, startDate: "2027-01-01", endDate: null, enabled: true };
+    const before = cashflowForecast(base);
+    const after = cashflowForecast({ ...base, rules: [rule] });
+    const rent = (f: typeof before) => f.lines.filter((l) => l.name === "Nineteen Hundred").length;
+    expect(rent(after)).toBe(rent(before));
+    expect(rent(after)).toBeGreaterThan(0);
+    expect(after.lines.filter((l) => l.ruleId === "new-sw")).toHaveLength(6);
+  });
+
   it("narrows the band when a modeled line is replaced by what you know", () => {
     const before = cashflowForecast(base);
     const hq = before.lines.find((l) => l.source === "hq")!;

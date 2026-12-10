@@ -331,9 +331,10 @@ function modeledElsewhere(t: HistoryTxn): boolean {
   );
 }
 
+/** A rule stands for bank rows only through its bank name; one without a name is a new bill on top. */
 function ruleCovers(rule: CashRule, t: { categoryId: string; subcategoryId: string | null; counterparty: string | null }) {
   if (rule.subcategoryId ? rule.subcategoryId !== t.subcategoryId : rule.categoryId !== t.categoryId) return false;
-  if (!rule.counterparty || !t.counterparty) return true;
+  if (!rule.counterparty || !t.counterparty) return false;
   const a = rule.counterparty.toLowerCase();
   const b = t.counterparty.toLowerCase();
   return a.includes(b) || b.includes(a);

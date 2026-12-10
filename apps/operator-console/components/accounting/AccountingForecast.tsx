@@ -993,7 +993,7 @@ function RulesSheet({
                 </label>
               </div>
               <label className="flex flex-col gap-1 text-xs">
-                Bank name it stands for (optional)
+                Bank name it replaces (empty = a new bill on top of what the bank shows)
                 <input
                   className={FIELD}
                   value={draft.counterparty ?? ""}

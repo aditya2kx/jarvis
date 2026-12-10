@@ -12,11 +12,12 @@ function subscribe(onChange: () => void): () => void {
   return () => listeners.delete(onChange);
 }
 
-function readCollapsed(id: string): boolean {
+function readCollapsed(id: string, fallback: boolean): boolean {
   try {
-    return localStorage.getItem(storageKey(id)) === "1";
+    const v = localStorage.getItem(storageKey(id));
+    return v == null ? fallback : v === "1";
   } catch {
-    return false;
+    return fallback;
   }
 }
 
@@ -32,20 +33,27 @@ function writeCollapsed(id: string, collapsed: boolean): void {
 /**
  * Page section with a clickable header that hides its content. Collapsed content stays
  * mounted (only `hidden`) so sections that publish shared state — e.g. the coverage
- * panel's drafts — keep feeding the rest of the page. State persists per `id`.
+ * panel's drafts — keep feeding the rest of the page. State persists per `id`;
+ * `defaultCollapsed` applies until the viewer first toggles it.
  */
 export function CollapsibleSection({
   id,
   title,
   meta,
+  defaultCollapsed = false,
   children,
 }: {
   id: string;
   title: string;
   meta?: ReactNode;
+  defaultCollapsed?: boolean;
   children: ReactNode;
 }) {
-  const collapsed = useSyncExternalStore(subscribe, () => readCollapsed(id), () => false);
+  const collapsed = useSyncExternalStore(
+    subscribe,
+    () => readCollapsed(id, defaultCollapsed),
+    () => defaultCollapsed,
+  );
   const bodyId = useId();
   const toggle = () => writeCollapsed(id, !collapsed);
 

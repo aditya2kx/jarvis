@@ -1,5 +1,6 @@
 import "server-only";
 import {
+  adpScheduledHours,
   cashEstimates,
   cashRules,
   cashSettingRows,
@@ -9,7 +10,14 @@ import {
   plaidTransactions,
 } from "@/lib/bq/queries";
 import type { StoreId } from "@/lib/config/stores";
-import { actualByMonth, storeRatios, type ForecastInput, type HistoryTxn } from "@/lib/cashflow/forecast";
+import {
+  actualByMonth,
+  addDays,
+  modeledElsewhere,
+  storeRatios,
+  type ForecastInput,
+  type HistoryTxn,
+} from "@/lib/cashflow/forecast";
 import { cashSettings, type CashEstimate, type CashRule, type CashSettings } from "@/lib/cashflow/types";
 import { loadTexasHq } from "@/lib/inventory/texasPoolData";
 import { currentScheduleRules } from "@/lib/labor/schedule-rules-store";
@@ -18,6 +26,8 @@ import { excludedFromAccountingRollup } from "@/lib/plaid/exclude-accounting";
 /** Cover weeks the lever offers; each is a re-planned set of HQ deliveries. */
 export const COVER_WEEKS_CHOICES = [2, 3, 4, 5, 6, 8];
 const HISTORY_MONTHS = 4;
+/** Two years back, so a bill paid once a year shows up twice. */
+const YEARLY_MONTHS = 25;
 const TREND_DAYS = 130;
 
 export interface ForecastData {
@@ -54,13 +64,17 @@ function sixMonthsOut(today: string): string {
   return new Date(Date.UTC(y, m + 6, 0)).toISOString().slice(0, 10);
 }
 
-/** Business rows only: the Accounting page's exclusions (internal, transfers, owner money). */
+/**
+ * Business rows only: the Accounting page's exclusions (internal, transfers, owner money). Before
+ * the last `HISTORY_MONTHS`, only bills of $250+ a yearly bill could be (the page re-runs this).
+ */
 async function storeHistory(store: StoreId, today: string): Promise<HistoryTxn[]> {
   const [rows, nodes] = await Promise.all([
-    plaidTransactions({ start: monthStart(today, HISTORY_MONTHS), end: today, label: "", preset: "custom" }, store),
+    plaidTransactions({ start: monthStart(today, YEARLY_MONTHS), end: today, label: "", preset: "custom" }, store),
     plaidTaxonomyNodes(store),
   ]);
   const tax = nodes.map((n) => ({ id: n.id, parent_id: n.parent_id, exclude_from_accounting: n.exclude_from_accounting ?? null }));
+  const recentFrom = monthStart(today, HISTORY_MONTHS);
   return rows.flatMap((t) => {
     const categoryId = t.override_category_id || t.category_id;
     const subcategoryId = t.override_subcategory_id || t.subcategory_id || null;
@@ -71,15 +85,15 @@ async function storeHistory(store: StoreId, today: string): Promise<HistoryTxn[]
       categoryId,
     });
     if (excluded || !categoryId) return [];
-    return [
-      {
-        date: String(t.date).slice(0, 10),
-        amount: -(t.amount ?? 0),
-        categoryId,
-        subcategoryId,
-        counterparty: (t.merchant_name || t.counterparty_name || t.name || "").trim() || null,
-      },
-    ];
+    const row: HistoryTxn = {
+      date: String(t.date).slice(0, 10),
+      amount: -(t.amount ?? 0),
+      categoryId,
+      subcategoryId,
+      counterparty: (t.merchant_name || t.counterparty_name || t.name || "").trim() || null,
+    };
+    if (row.date < recentFrom && (row.amount > -250 || !row.counterparty || modeledElsewhere(row))) return [];
+    return [row];
   });
 }
 
@@ -94,12 +108,13 @@ export async function loadForecast(stores: StoreId[]): Promise<ForecastData> {
     loadTexasHq(sixMonthsOut(today), COVER_WEEKS_CHOICES),
     Promise.all(
       want.map(async (store) => {
-        const [history, trendDays, rules] = await Promise.all([
+        const [history, trendDays, rules, scheduledHours] = await Promise.all([
           storeHistory(store, today),
           laborTrendDays(today, TREND_DAYS, store),
           currentScheduleRules(store),
+          adpScheduledHours(addDays(today, -28), sixMonthsOut(today), store),
         ]);
-        return { store, history, trendDays, staffing: rules.rules.staffing };
+        return { store, history, trendDays, scheduledHours, staffing: rules.rules.staffing };
       }),
     ),
     cashSnapshotsForClosedMonths(stores.length > 1 ? "texas" : stores[0]),
@@ -138,6 +153,7 @@ export async function loadForecast(stores: StoreId[]): Promise<ForecastData> {
       today,
       history: p.history,
       trendDays: p.trendDays,
+      scheduledHours: p.scheduledHours.map((r) => ({ date: r.date, hours: Number(r.hours) })),
       staffing: { laborCapPct: p.staffing.laborCapPct ?? null, trendWeights: p.staffing.trendWeights ?? null },
       estimates,
       rules,

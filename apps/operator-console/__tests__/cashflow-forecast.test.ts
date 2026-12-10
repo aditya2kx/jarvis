@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   addBusinessDays,
+  addDays,
+  FROZEN_FREIGHT,
   averageCashFlow,
   cashflowForecast,
   combine,
@@ -120,6 +122,73 @@ describe("cashflowForecast", () => {
       history: [...base.history, { date: "2026-12-03", amount: -1000, categoryId: "logistics_facilities_store_ops", subcategoryId: "logistics_facilities_store_ops__rent_landlord", counterparty: "Nineteen Hundred" }],
     });
     expect(part.lines.filter((l) => l.source === "detected" && l.month === "2026-12").map((l) => l.amount)).toEqual([-6000]);
+  });
+
+  it("pays a weekly channel on its weekday at the typical week's rate, ignoring a catch-up payout", () => {
+    const uber: HistoryTxn[] = [];
+    for (let d = "2026-09-01"; d <= TODAY; d = addDays(d, 1)) {
+      if (new Date(`${d}T00:00:00Z`).getUTCDay() !== 2) continue;
+      uber.push({ date: d, amount: d === "2026-11-03" ? 8000 : 1400 * 7 * 0.5, categoryId: "revenue_deposits", subcategoryId: "revenue_deposits__uber_deposits", counterparty: "Uber" });
+    }
+    const f2 = cashflowForecast({ ...base, history: [...base.history, ...uber] });
+    expect(f2.ratios.deposit["revenue_deposits__uber_deposits"]).toMatchObject({ cadence: "weekly", weekday: 2, ratio: 0.5 });
+    // Tuesdays Dec 15, 22, 29 pay the three weeks before.
+    const dec = f2.lines.find((l) => l.subcategoryId === "revenue_deposits__uber_deposits" && l.month === "2026-12")!;
+    expect(dec.amount).toBeCloseTo(3 * 1400 * 7 * 0.5, 0);
+  });
+
+  it("prices a pay period from hours worked, then ADP's schedule, then the forecast", () => {
+    const period = (f: ReturnType<typeof cashflowForecast>) =>
+      f.lines.find((l) => l.subcategoryId === "payroll_labor__adp_wage_pay" && l.date === "2026-12-25")!;
+    const none = Array.from({ length: 41 }, (_, i) => ({ date: addDays("2026-11-11", i), hours: i < 28 ? 25 : 0 }));
+    const closed = period(cashflowForecast({ ...base, scheduledHours: [...none, { date: "2027-01-20", hours: 10 }] }));
+    // Dec 25 pays Dec 8–21: Dec 8 worked, Dec 9–21 scheduled at zero hours.
+    expect(closed.amount).toBeCloseTo(-1400 * 0.3 * 0.8, 0);
+    expect(closed.basis).toContain("worked");
+    expect(Math.abs(period(f).amount)).toBeGreaterThan(Math.abs(closed.amount));
+  });
+
+  it("treats one vendor's different bank names as one bill", () => {
+    const names = ["The Webstaurant Store Inc", "WebstaurantStore", "Webstaurant Store Learning Center"];
+    const rows: HistoryTxn[] = ["2026-09", "2026-10", "2026-11"].map((m, i) => ({
+      date: `${m}-08`,
+      amount: -300,
+      categoryId: "logistics_facilities_store_ops",
+      subcategoryId: "logistics_facilities_store_ops__restaurant_supplies",
+      counterparty: names[i],
+    }));
+    const f2 = cashflowForecast({ ...base, history: [...base.history, ...rows] });
+    const jan = f2.lines.filter((l) => l.month === "2027-01" && l.subcategoryId === "logistics_facilities_store_ops__restaurant_supplies");
+    expect(jan).toHaveLength(1);
+    expect(jan[0]).toMatchObject({ name: "Webstaurant Store Learning Center", amount: -300, source: "detected" });
+  });
+
+  it("forecasts a bill charged weekly last month charge by charge", () => {
+    const rows: HistoryTxn[] = ["2026-10-02", "2026-11-06", "2026-11-13", "2026-11-20", "2026-11-27"].map((d) => ({
+      date: d,
+      amount: d === "2026-10-02" ? -1900 : -250,
+      categoryId: "logistics_facilities_store_ops",
+      subcategoryId: "logistics_facilities_store_ops__cintas_facility_service",
+      counterparty: "Cintas Corporation",
+    }));
+    const f2 = cashflowForecast({ ...base, history: [...base.history, ...rows] });
+    const cintas = (m: string) => f2.lines.find((l) => l.month === m && l.name === "Cintas Corporation")!;
+    // Fridays left after Dec 9: 11, 18, 25; January has five.
+    expect(cintas("2026-12").amount).toBe(-750);
+    expect(cintas("2027-01").amount).toBe(-1250);
+  });
+
+  it("charges frozen freight once per HQ delivery, not as a monthly bill", () => {
+    const rows: HistoryTxn[] = ["2026-09-15", "2026-09-22", "2026-10-13"].map((d) => ({
+      date: d,
+      amount: -1300,
+      categoryId: "logistics_facilities_store_ops",
+      subcategoryId: FROZEN_FREIGHT,
+      counterparty: "Frozen Food Express",
+    }));
+    const f2 = cashflowForecast({ ...base, history: [...base.history, ...rows] });
+    const freight = f2.lines.filter((l) => l.subcategoryId === FROZEN_FREIGHT);
+    expect(freight.map((l) => [l.date, l.amount])).toEqual([["2027-01-06", -1300]]);
   });
 
   it("turns a bill seen every month into a recurring line and a suggestion", () => {
@@ -262,11 +331,14 @@ describe("Texas and levers", () => {
 
   it("moves labor by points from each store's own labor %", () => {
     const at = (lv: Parameters<typeof cashflowForecast>[0]["levers"]) =>
-      cashflowForecast({ ...base, levers: lv }).lines.find((l) => l.source === "labor")!.amount;
-    // 30% of sales today; one point less is 29/30 of the labor.
+      cashflowForecast({ ...base, levers: lv }).lines.find((l) => l.source === "labor" && l.date > "2027-01-01")!.amount;
+    // 30% of sales today; one point less is 29/30 of the labor not yet worked.
     expect(at({ laborPctDelta: -0.01 }) / at({})).toBeCloseTo(29 / 30, 3);
     const capped = { ...base, staffing: { laborCapPct: 0.25, trendWeights: null } };
-    expect(cashflowForecast({ ...capped, levers: { laborToCap: true } }).lines.find((l) => l.source === "labor")!.amount / at({})).toBeCloseTo(25 / 30, 3);
+    expect(
+      cashflowForecast({ ...capped, levers: { laborToCap: true } }).lines.find((l) => l.source === "labor" && l.date > "2027-01-01")!
+        .amount / at({}),
+    ).toBeCloseTo(25 / 30, 3);
     expect(leverTable([capped], TODAY).some((r) => r.key === "laborToCap")).toBe(true);
   });
 

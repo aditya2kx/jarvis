@@ -8,6 +8,7 @@ import {
   type TaxonomyOption,
 } from "@/components/accounting/AccountingLedger";
 import { StatGrid } from "@/components/kpi/StatGrid";
+import { CollapsibleSection } from "@/components/shell/CollapsibleSection";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -245,6 +246,12 @@ export function AccountingForecast({
 
   return (
     <div className="flex flex-col gap-4">
+      <CollapsibleSection
+        id="accounting-forecast"
+        title="Cash flow forecast"
+        meta={`Average month ${whole(avg)} · ± ${whole(halfWidth)}`}
+        defaultCollapsed
+      >
       <Card>
         <CardHeader>
           <div className="flex flex-col gap-1">
@@ -358,6 +365,7 @@ export function AccountingForecast({
           <TrackRecord months={trackRecord} />
         </CardContent>
       </Card>
+      </CollapsibleSection>
 
       <AccountingLedger
         {...ledger}

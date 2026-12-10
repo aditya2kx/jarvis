@@ -15,6 +15,7 @@ import { PageHeader } from "@/components/shell/PageHeader";
 import { ManageAccess } from "@/components/access/ManageAccess";
 import { pageDenied, sectionAccess } from "@/components/access/guards";
 import { InfoNote } from "@/components/shell/InfoNote";
+import { CollapsibleSection } from "@/components/shell/CollapsibleSection";
 import { FilterSelect } from "@/components/filters/FilterSelect";
 import { AggregationSelect } from "@/components/filters/AggregationSelect";
 import { DateRangePicker } from "@/components/filters/DateRangePicker";
@@ -294,6 +295,7 @@ export default async function AccountingPage({
       ) : null}
 
       {can("bank-link") && !texas ? (
+        <CollapsibleSection id="accounting-bank-link" title="Bank link" meta={linked ? institution || "Linked" : "Not linked"}>
         <Card>
           <CardHeader className="flex-row items-center justify-between">
             <CardTitle className="text-sm font-semibold text-foreground">Bank link</CardTitle>
@@ -317,6 +319,7 @@ export default async function AccountingPage({
             </p>
           </CardContent>
         </Card>
+        </CollapsibleSection>
       ) : null}
 
       {forecastError ? (

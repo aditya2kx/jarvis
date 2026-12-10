@@ -20,6 +20,7 @@ export const HQ_FROZEN = "inventory_food_supplies__hq_frozen_tubs";
 export const HQ_DRY = "inventory_food_supplies__hq_dry_goods";
 export const RUNS = "logistics_facilities_store_ops__houston_austin_runs";
 export const SALES_TAX = "logistics_facilities_store_ops__franchise_filing_tax";
+export const FROZEN_FREIGHT = "logistics_facilities_store_ops__frozen_freight";
 /** Buildout and equipment: one-offs by definition, never projected — add them as estimates. */
 export const ONE_OFF = "one_off_equipment_setup";
 const WAGES = "payroll_labor__adp_wage_pay";
@@ -97,12 +98,22 @@ interface Ratio {
   sd: number;
 }
 
+/**
+ * A sales channel's deposits. Daily and weekly payouts carry the typical week's ratio (median), so
+ * a one-off catch-up payout doesn't set the rate; weekly ones land on `weekday` (0 = Sunday) for
+ * the Monday–Sunday week before.
+ */
+export interface Payout extends Ratio {
+  cadence: "daily" | "weekly" | "monthly";
+  weekday: number;
+}
+
 /** A store's trailing money-per-sales ratios — Houston borrows Austin's until it has its own. */
 export interface StoreRatios {
   months: number;
-  /** Revenue subcategory → deposits ÷ net sales. */
-  deposit: Record<string, Ratio>;
-  /** Payroll subcategory → bank payroll ÷ the labor cost of the pay periods paid (signed −). */
+  /** Revenue subcategory → deposits ÷ the net sales they pay out, and when they land. */
+  deposit: Record<string, Payout>;
+  /** Payroll subcategory → bank payroll ÷ the labor cost of the pay period paid (signed −). */
   payroll: Record<string, Ratio>;
   /** Inventory subcategory (not HQ) → spend ÷ net sales (signed −). */
   cogs: Record<string, Ratio>;
@@ -147,6 +158,8 @@ export interface ForecastInput {
   months?: number;
   history: HistoryTxn[];
   trendDays: TrendDay[];
+  /** ADP scheduled hours by day: the last four weeks (to measure overrun) and what's published ahead. */
+  scheduledHours?: { date: string; hours: number }[];
   staffing: { laborCapPct: number | null; trendWeights: number[] | null };
   estimates: CashEstimate[];
   rules: CashRule[];
@@ -278,6 +291,49 @@ function bySubMonth(history: HistoryTxn[], pick: (t: HistoryTxn) => boolean, mon
   return out;
 }
 
+const weekday = (d: string) => new Date(`${d}T00:00:00Z`).getUTCDay();
+const monday = (d: string) => addDays(d, -((weekday(d) + 6) % 7));
+/** ADP debits pay day `d` for the 14 days ending the Sunday four days before. */
+const periodEnd = (d: string) => addDays(d, -4);
+const periodStart = (d: string) => addDays(d, -4 - PAY_PERIOD_DAYS + 1);
+
+function payouts(history: HistoryTxn[], trendDays: TrendDay[], months: string[], sales: number[]): Record<string, Payout> {
+  const out: Record<string, Payout> = {};
+  if (!months.length) return out;
+  const salesBetween = (a: string, b: string) =>
+    sum(trendDays.filter((d) => d.date >= a && d.date <= b).map((d) => d.net_sales));
+  const first = `${months[0]}-01`;
+  const last = onDay(months.at(-1)!, 31);
+  for (const [sub, nums] of bySubMonth(history, (t) => t.categoryId === REVENUE, months)) {
+    const rows = history.filter(
+      (t) => t.categoryId === REVENUE && (t.subcategoryId ?? t.categoryId) === sub && t.date >= first && t.date <= last,
+    );
+    const counts = [0, 1, 2, 3, 4, 5, 6].map((w) => rows.filter((t) => weekday(t.date) === w).length);
+    const day = counts.indexOf(Math.max(...counts));
+    const perMonth = rows.length / months.length;
+    const cadence = perMonth >= 12 ? "daily" : perMonth >= 3 ? "weekly" : "monthly";
+    const weeks: number[] = [];
+    if (cadence !== "monthly") {
+      // Weekly: the Monday–Sunday before. Daily: Monday's deposit pays Friday–Sunday, so a
+      // Monday–Friday week of deposits pays Friday to Thursday.
+      const lag = cadence === "weekly" ? 7 : 3;
+      for (let w = addDays(monday(first), 7); addDays(w, 6) <= last; w = addDays(w, 7)) {
+        const s = salesBetween(addDays(w, -lag), addDays(w, 6 - lag));
+        const dep = sum(rows.filter((t) => t.date >= w && t.date <= addDays(w, 6)).map((t) => t.amount));
+        if (s > 0) weeks.push(dep / s);
+      }
+    }
+    if (weeks.length >= 4) {
+      const r = median(weeks);
+      out[sub] = { ratio: r, sd: 1.4826 * median(weeks.map((x) => Math.abs(x - r))), cadence, weekday: day };
+    } else {
+      const r = ratioOf(nums, sales);
+      if (r) out[sub] = { ...r, cadence: "monthly", weekday: day };
+    }
+  }
+  return out;
+}
+
 export function storeRatios(history: HistoryTxn[], trendDays: TrendDay[], today: string): StoreRatios {
   const months = historyMonths(trendDays, today);
   const salesOf = (m: string) => sum(trendDays.filter((d) => month(d.date) === m).map((d) => d.net_sales));
@@ -292,11 +348,27 @@ export function storeRatios(history: HistoryTxn[], trendDays: TrendDay[], today:
     }
     return out;
   };
-  // A month with three ADP pay days pays three periods' labor: compare payroll with the periods paid.
-  const paid = months.map((m) => {
-    const pays = new Set(history.filter((t) => t.subcategoryId === WAGES && month(t.date) === m).map((t) => t.date)).size;
-    return pays * PAY_PERIOD_DAYS * (laborOf(m) / daysIn(m));
-  });
+  // Each ADP pay day against the labor of the period it pays; its taxes and fees follow within days.
+  const payDays = [
+    ...new Set(history.filter((t) => t.subcategoryId === WAGES && months.includes(month(t.date))).map((t) => t.date)),
+  ].sort();
+  const payroll: Record<string, Ratio> = {};
+  const periodLabor = payDays.map((d) =>
+    sum(trendDays.filter((x) => x.date >= periodStart(d) && x.date <= periodEnd(d)).map((x) => x.labor_cost)),
+  );
+  const paySubs = new Set(history.filter((t) => t.categoryId === PAYROLL).map((t) => t.subcategoryId ?? t.categoryId));
+  for (const sub of paySubs) {
+    const nums = payDays.map((d) =>
+      sum(
+        history
+          .filter((t) => t.categoryId === PAYROLL && (t.subcategoryId ?? t.categoryId) === sub)
+          .filter((t) => t.date >= addDays(d, -3) && t.date <= addDays(d, PAY_PERIOD_DAYS - 4))
+          .map((t) => t.amount),
+      ),
+    );
+    const r = ratioOf(nums, periodLabor);
+    if (r) payroll[sub] = r;
+  }
   const prevSales = months.map((m) => salesOf(addMonths(m, -1)));
   const taxRows = history.filter((t) => t.subcategoryId === SALES_TAX && months.includes(month(t.date)));
   const tax = ratioOf(
@@ -305,8 +377,8 @@ export function storeRatios(history: HistoryTxn[], trendDays: TrendDay[], today:
   );
   return {
     months: months.length,
-    deposit: collect((t) => t.categoryId === REVENUE, sales),
-    payroll: collect((t) => t.categoryId === PAYROLL, paid),
+    deposit: payouts(history, trendDays, months, sales),
+    payroll,
     cogs: collect(
       (t) => t.categoryId === INVENTORY && t.subcategoryId !== HQ_FROZEN && t.subcategoryId !== HQ_DRY,
       sales,
@@ -320,15 +392,37 @@ export function storeRatios(history: HistoryTxn[], trendDays: TrendDay[], today:
 // ── forecast ──
 
 /** Bank rows already explained by a modeled source — not recurring or irregular. */
-function modeledElsewhere(t: HistoryTxn): boolean {
+export function modeledElsewhere(t: HistoryTxn): boolean {
   return (
     t.categoryId === ONE_OFF ||
     t.categoryId === REVENUE ||
     t.categoryId === PAYROLL ||
     t.categoryId === INVENTORY ||
     t.subcategoryId === RUNS ||
-    t.subcategoryId === SALES_TAX
+    t.subcategoryId === SALES_TAX ||
+    t.subcategoryId === FROZEN_FREIGHT
   );
+}
+
+/** One vendor under the bank's varying names: "The Webstaurant Store Inc", "WebstaurantStore" → "webstauran". */
+export function vendor(name: string | null): string {
+  if (!name) return "";
+  const ach = /orig co name:\s*(.+?)\s+orig id/i.exec(name);
+  return (ach ? ach[1] : name)
+    .toLowerCase()
+    .replace(/^the\s+/, "")
+    .replace(/[^a-z]/g, "")
+    .slice(0, 10);
+}
+
+const billKey = (t: { categoryId: string; subcategoryId: string | null; counterparty: string | null }) =>
+  `${t.subcategoryId ?? t.categoryId}|${vendor(t.counterparty)}`;
+
+/** Same bill across years, when the bank renames the vendor ("The Hartford" → "Hartford Fire Department"). */
+function sameBill(a: HistoryTxn, b: HistoryTxn): boolean {
+  if ((a.subcategoryId ?? a.categoryId) !== (b.subcategoryId ?? b.categoryId)) return false;
+  const [x, y] = [vendor(a.counterparty), vendor(b.counterparty)];
+  return Math.min(x.length, y.length) >= 5 && (x.startsWith(y) || y.startsWith(x));
 }
 
 /** A rule stands for bank rows only through its bank name; one without a name is a new bill on top. */
@@ -337,7 +431,7 @@ function ruleCovers(rule: CashRule, t: { categoryId: string; subcategoryId: stri
   if (!rule.counterparty || !t.counterparty) return false;
   const a = rule.counterparty.toLowerCase();
   const b = t.counterparty.toLowerCase();
-  return a.includes(b) || b.includes(a);
+  return a.includes(b) || b.includes(a) || vendor(a) === vendor(b);
 }
 
 function ruleDates(rule: CashRule, from: string, to: string): string[] {
@@ -358,6 +452,7 @@ function ruleDates(rule: CashRule, from: string, to: string): string[] {
 export function laborBase(input: Pick<ForecastInput, "trendDays" | "today" | "staffing" | "levers">): {
   salesPerDay: number;
   laborPerDay: number;
+  costPerHour: number;
   laborPct: number | null;
   nudged: boolean;
 } {
@@ -368,10 +463,67 @@ export function laborBase(input: Pick<ForecastInput, "trendDays" | "today" | "st
   const hoursPerDay = sum(trendDays.filter((d) => d.date > addDays(today, -28) && d.date <= today).map((d) => d.hours)) / 28;
   const actual = week.costPerHour ? week.costPerHour * hoursPerDay : 0;
   const pct = salesPerDay > 0 ? actual / ((week.sales ?? 0) / 7) : null;
-  if (!nudged || pct == null) return { salesPerDay, laborPerDay: actual, laborPct: pct, nudged: false };
+  const costPerHour = week.costPerHour ?? 0;
+  if (!nudged || pct == null) return { salesPerDay, laborPerDay: actual, costPerHour, laborPct: pct, nudged: false };
   const target = levers.laborToCap && staffing.laborCapPct != null ? staffing.laborCapPct : pct;
   const p = Math.max(0, target + (levers.laborPctDelta ?? 0));
-  return { salesPerDay, laborPerDay: salesPerDay * p, laborPct: p, nudged: true };
+  return { salesPerDay, laborPerDay: salesPerDay * p, costPerHour, laborPct: p, nudged: true };
+}
+
+/**
+ * How far the Labor page's weekly sales forecast has missed lately, as a share: each of the last
+ * eight weeks forecast from the days before it (for the days it opened), against what the till
+ * rang. Root mean square.
+ */
+export function weeklySalesMiss(trendDays: TrendDay[], today: string, weights: number[] | null): number | null {
+  const misses: number[] = [];
+  for (let w = 1; w <= 8; w++) {
+    const start = addDays(today, -7 * w);
+    const known = trendDays.filter((d) => d.date < start);
+    const fc = forecastWeek(known, start, trendFactor(known, start, weights)).sales;
+    const week = trendDays.filter((d) => d.date >= start && d.date < addDays(start, 7));
+    // Closed days are known ahead (ADP schedules nobody); the miss is on the days the store opened.
+    const open = week.filter((d) => d.orders > 0).length;
+    const rung = sum(week.map((d) => d.net_sales));
+    if (fc && rung > 0) misses.push(rung / ((fc * open) / 7) - 1);
+  }
+  return misses.length >= 4 ? Math.sqrt(mean(misses.map((e) => e * e))) : null;
+}
+
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/**
+ * ADP's published schedule from today on, through its last scheduled day, and how far paid hours
+ * ran over (or under) the schedule in the last four weeks, with that ratio's week-to-week spread.
+ */
+export function laborSchedule(
+  rows: { date: string; hours: number }[],
+  trendDays: TrendDay[],
+  today: string,
+): { hours: Map<string, number>; through: string; overrun: number; overrunSd: number } {
+  const hours = new Map(rows.filter((r) => r.date >= today).map((r) => [r.date, r.hours]));
+  const through = rows.filter((r) => r.date >= today && r.hours > 0).map((r) => r.date).sort().pop() ?? "";
+  const planned = new Map(rows.filter((r) => r.date < today).map((r) => [r.date, r.hours]));
+  const weeks: number[] = [];
+  let worked = 0;
+  let plan = 0;
+  for (let w = 0; w < 4; w++) {
+    let a = 0;
+    let b = 0;
+    for (let i = 1; i <= 7; i++) {
+      const d = addDays(today, -(w * 7 + i));
+      const p = planned.get(d) ?? 0;
+      if (p <= 0) continue;
+      a += trendDays.find((t) => t.date === d)?.hours ?? 0;
+      b += p;
+    }
+    if (b > 0) weeks.push(a / b);
+    worked += a;
+    plan += b;
+  }
+  const raw = plan > 0 ? worked / plan : 1;
+  const overrun = raw >= 0.7 && raw <= 1.5 ? raw : 1;
+  return { hours, through, overrun, overrunSd: weeks.length >= 2 ? stdev(weeks) : 0.1 };
 }
 
 const label = (id: string) =>
@@ -456,7 +608,7 @@ export function cashflowForecast(input: ForecastInput): Forecast {
   for (const t of history) {
     if (modeledElsewhere(t) || !recent.includes(month(t.date))) continue;
     if (myRules.some((r) => ruleCovers(r, t))) continue;
-    const key = `${t.subcategoryId ?? t.categoryId}|${(t.counterparty ?? "").toLowerCase()}`;
+    const key = billKey(t);
     groups.set(key, [...(groups.get(key) ?? []), t]);
   }
   const suggestions: Suggestion[] = [];
@@ -469,7 +621,7 @@ export function cashflowForecast(input: ForecastInput): Forecast {
     const amt = mean(seen);
     const day = median(rows.map((t) => Number(t.date.slice(8, 10))));
     const sd = Math.max(stdev(seen), seen.length < recent.length ? Math.abs(amt) * 0.25 : Math.abs(amt) * 0.05);
-    const name = rows[0].counterparty!;
+    const name = rows.at(-1)!.counterparty!;
     suggestions.push({
       key,
       store,
@@ -487,10 +639,36 @@ export function cashflowForecast(input: ForecastInput): Forecast {
           (t) =>
             month(t.date) === thisMonth &&
             t.date <= today &&
-            `${t.subcategoryId ?? t.categoryId}|${(t.counterparty ?? "").toLowerCase()}` === key,
+            billKey(t) === key,
         )
         .map((t) => t.amount),
     );
+    // Three to six charges about a week apart last month: a weekly bill, forecast charge by charge.
+    const latest = rows.filter((t) => month(t.date) === recent.at(-1)).sort((a, b) => a.date.localeCompare(b.date));
+    const gaps = latest.slice(1).map((t, i) => monthsDays(latest[i].date, t.date) - 1);
+    if (latest.length >= 3 && latest.length <= 6 && gaps.slice(-2).every((g) => g >= 5 && g <= 9)) {
+      const charge = median(latest.map((t) => t.amount));
+      const wd = weekday(latest.at(-1)!.date);
+      for (const m of monthsAhead) {
+        let n = 0;
+        for (let d = m === thisMonth ? from : onDay(m, 1); month(d) === m; d = addDays(d, 1)) if (weekday(d) === wd) n++;
+        if (!n) continue;
+        push({
+          id: `detected:${key}:${m}`,
+          date: mid(m),
+          amount: n * charge,
+          sd: Math.abs(charge) * 0.15 * Math.sqrt(n),
+          categoryId: rows[0].categoryId,
+          subcategoryId: rows[0].subcategoryId,
+          name,
+          certainty: "recurring",
+          source: "detected",
+          basis: `Weekly: ${n} ${WEEKDAYS[wd]} charges × about $${Math.round(Math.abs(charge)).toLocaleString("en-US")} (last month's typical charge)`,
+          narrow: `Confirm ${name} as a rule`,
+        });
+      }
+      continue;
+    }
     for (const m of monthsAhead) {
       // Half the usual amount already out means this month's bill is paid; less is a part of it.
       if (m === thisMonth && paidThisMonth / amt >= 0.5) continue;
@@ -511,27 +689,91 @@ export function cashflowForecast(input: ForecastInput): Forecast {
   }
 
   // 3. Sales — the Labor page's forecast: 8-week weekday averages × the recent trend.
-  const { salesPerDay, laborPerDay, laborPct, nudged } = laborBase(input);
-  const salesOf = (m: string) => salesPerDay * daysLeft(m);
-  const salesSd = (m: string) => salesOf(m) * ratios.salesCv * Math.sqrt(k(m) / HISTORY_MONTHS) * width;
+  const { salesPerDay, laborPerDay, costPerHour, laborPct, nudged } = laborBase(input);
+  const sched = laborSchedule(input.scheduledHours ?? [], trendDays, today);
+  const tillSales = new Map(trendDays.map((d) => [d.date, d.net_sales]));
+  /** A day's net sales: the till's once the day is past; none on a day ADP schedules nobody; else the forecast. */
+  const salesOn = (d: string) =>
+    d < today ? (tillSales.get(d) ?? 0) : d <= sched.through && !(sched.hours.get(d) ?? 0) ? 0 : salesPerDay;
+  const salesOf = (m: string) => {
+    let s = 0;
+    for (let d = m === thisMonth ? from : onDay(m, 1); month(d) === m; d = addDays(d, 1)) s += salesOn(d);
+    return s;
+  };
+  // This month's sales spread is how far the Labor page's forecast has missed lately (taken as one
+  // miss for the whole rest of the month); later months add the month-to-month swing.
+  const miss = weeklySalesMiss(trendDays, today, input.staffing.trendWeights);
+  const salesRel = (m: string) => {
+    const swing = ratios.salesCv * Math.sqrt(k(m) / HISTORY_MONTHS);
+    return (m === thisMonth && miss != null ? miss : Math.max(miss ?? 0, swing)) * width;
+  };
+  const salesSd = (m: string) => salesOf(m) * salesRel(m);
   const storeName = store === "houston" ? "Houston" : "Austin";
   const thin = historyDays < 28 ? `Only ${historyDays} days of sales history` : null;
+  const salesSpan = (a: string, b: string) => {
+    let rung = 0;
+    let ahead = 0;
+    for (let d = a; d <= b; d = addDays(d, 1)) {
+      if (d < today) rung += salesOn(d);
+      else ahead += salesOn(d);
+    }
+    return { rung, ahead };
+  };
   for (const m of monthsAhead) {
     const s = salesOf(m);
     for (const [sub, r] of Object.entries(ratios.deposit)) {
-      const amt = s * r.ratio;
+      const tail = borrowed ? " (Austin's ratio until this store has 2 months)" : "";
+      const narrow = thin ? `${thin} — set expected orders/day` : "Sales track the Labor page forecast";
+      if (r.cadence === "monthly") {
+        push({
+          id: `sales:${sub}:${m}`,
+          date: addDays(mid(m), settings.depositLagDays),
+          amount: s * r.ratio,
+          sd: Math.hypot(r.sd * s, r.ratio * salesSd(m)),
+          categoryId: REVENUE,
+          subcategoryId: sub,
+          name: `${label(sub)} (forecast)`,
+          certainty: "modeled",
+          source: "sales",
+          basis: `$${Math.round(s).toLocaleString("en-US")} forecast net sales × ${r.ratio.toFixed(2)} deposits per sales dollar${tail}`,
+          narrow,
+        });
+        continue;
+      }
+      // Each payout pays a span of past sales: weekly ones the Monday–Sunday before, daily ones
+      // the days since the last business-day deposit.
+      const first = m === thisMonth ? from : onDay(m, 1);
+      const byWeek = new Map<string, number>();
+      let rung = 0;
+      let ahead = 0;
+      let n = 0;
+      for (let p = first; p <= onDay(m, 31) && month(p) === m; p = addDays(p, 1)) {
+        const w = weekday(p);
+        if (r.cadence === "weekly" ? w !== r.weekday : w === 0 || w === 6) continue;
+        const span =
+          r.cadence === "weekly"
+            ? salesSpan(addDays(monday(p), -7), addDays(monday(p), -1))
+            : salesSpan(w === 1 ? addDays(p, -3) : addDays(p, -1), addDays(p, -1));
+        rung += span.rung;
+        ahead += span.ahead;
+        n++;
+        byWeek.set(monday(p), (byWeek.get(monday(p)) ?? 0) + span.rung + span.ahead);
+      }
+      if (!n) continue;
+      const paid = rung + ahead;
+      const aheadSd = ahead * salesRel(m);
       push({
         id: `sales:${sub}:${m}`,
-        date: addDays(mid(m), settings.depositLagDays),
-        amount: amt,
-        sd: Math.hypot(r.sd * s, r.ratio * salesSd(m)),
+        date: mid(m),
+        amount: paid * r.ratio,
+        sd: Math.hypot(r.sd * Math.sqrt(sum([...byWeek.values()].map((x) => x * x))), r.ratio * aheadSd),
         categoryId: REVENUE,
         subcategoryId: sub,
         name: `${label(sub)} (forecast)`,
         certainty: "modeled",
         source: "sales",
-        basis: `$${Math.round(s).toLocaleString("en-US")} forecast net sales × ${r.ratio.toFixed(2)} deposits per sales dollar${borrowed ? " (Austin's ratio until this store has 2 months)" : ""}`,
-        narrow: thin ? `${thin} — set expected orders/day` : "Sales track the Labor page forecast",
+        basis: `${n} ${r.cadence === "weekly" ? `${WEEKDAYS[r.weekday]} payouts` : "business-day deposits"} × ${r.ratio.toFixed(2)} of the sales they pay ($${Math.round(rung).toLocaleString("en-US")} already rung up + $${Math.round(ahead).toLocaleString("en-US")} forecast)${tail}`,
+        narrow,
       });
     }
   }
@@ -576,20 +818,39 @@ export function cashflowForecast(input: ForecastInput): Forecast {
   while (pay < from) pay = addDays(pay, PAY_PERIOD_DAYS);
   const payDates: string[] = [];
   for (; pay <= to; pay = addDays(pay, PAY_PERIOD_DAYS)) payDates.push(pay);
+  // A period's labor: worked (Labor page cost) → scheduled in ADP × how far punches run past the
+  // schedule → the Labor page forecast. A labor lever replaces everything not yet worked.
   for (const d of payDates) {
-    const cost = laborPerDay * PAY_PERIOD_DAYS;
+    let worked = 0;
+    let scheduled = 0;
+    let ahead = 0;
+    for (let x = periodStart(d); x <= periodEnd(d); x = addDays(x, 1)) {
+      if (x < today) worked += trendDays.find((t) => t.date === x)?.labor_cost ?? 0;
+      else if (!nudged && x <= sched.through) scheduled += (sched.hours.get(x) ?? 0) * sched.overrun * costPerHour;
+      else ahead += laborPerDay;
+    }
+    const cost = worked + scheduled + ahead;
+    const costSd = Math.hypot(
+      scheduled * sched.overrunSd,
+      ahead * salesRel(month(d)),
+    );
+    const parts = [
+      worked ? `$${Math.round(worked).toLocaleString("en-US")} worked` : "",
+      scheduled ? `$${Math.round(scheduled).toLocaleString("en-US")} scheduled in ADP (× ${sched.overrun.toFixed(2)}, punches vs schedule lately)` : "",
+      ahead ? `$${Math.round(ahead).toLocaleString("en-US")} forecast${nudged ? " — lever" : ""}${laborPct != null ? ` at ${Math.round(laborPct * 100)}% of sales` : ""}` : "",
+    ].filter(Boolean);
     for (const [sub, r] of Object.entries(ratios.payroll)) {
       push({
         id: `labor:${sub}:${d}`,
         date: d,
         amount: cost * r.ratio,
-        sd: Math.hypot(r.sd * cost, r.ratio * cost * ratios.salesCv * Math.sqrt(k(month(d)) / HISTORY_MONTHS)) * width,
+        sd: Math.hypot(r.sd * cost * width, r.ratio * costSd),
         categoryId: PAYROLL,
         subcategoryId: sub,
         name: `${label(sub)} (forecast)`,
         certainty: "modeled",
         source: "labor",
-        basis: `${PAY_PERIOD_DAYS} days of labor ($${Math.round(cost).toLocaleString("en-US")}${laborPct != null ? `, ${Math.round(laborPct * 100)}% of sales` : ""}${nudged ? " — lever" : " — the last 4 weeks' hours × the Labor page's cost per hour"}) × ${Math.abs(r.ratio).toFixed(2)}; ADP pay day every ${PAY_PERIOD_DAYS} days`,
+        basis: `Pay period ${periodStart(d)} – ${periodEnd(d)}: ${parts.join(" + ")} × ${Math.abs(r.ratio).toFixed(2)}; ADP pay day every ${PAY_PERIOD_DAYS} days`,
       });
     }
   }
@@ -633,6 +894,27 @@ export function cashflowForecast(input: ForecastInput): Forecast {
     });
   }
 
+  // 6b. Frozen freight (California → Texas) rides each HQ delivery, on the card that has paid it.
+  const freight = history.filter((t) => t.subcategoryId === FROZEN_FREIGHT && t.amount < 0);
+  if (freight.length) {
+    const each = mean(freight.map((t) => t.amount));
+    for (const h of hq) {
+      push({
+        id: `freight:${h.date}`,
+        date: h.date,
+        amount: each,
+        sd: Math.max(stdev(freight.map((t) => t.amount)), Math.abs(each) * 0.1),
+        categoryId: "logistics_facilities_store_ops",
+        subcategoryId: FROZEN_FREIGHT,
+        name: `${freight.at(-1)!.counterparty ?? "Frozen freight"} · delivery ${h.date}`,
+        certainty: "modeled",
+        source: "hq",
+        basis: `One shipment per HQ delivery, at the average of the last ${freight.length} charges`,
+        narrow: `Enter the freight quote for the ${h.date} HQ order`,
+      });
+    }
+  }
+
   // 7. HQ dry goods every few months from the last order, invoiced per store.
   const dryCents = settings.dryGoodsCents[store] ?? 0;
   for (let n = 1; n <= 12 && dryCents > 0; n++) {
@@ -674,6 +956,37 @@ export function cashflowForecast(input: ForecastInput): Forecast {
     }
   }
 
+  // 8b. Bills paid once a year (the same vendor and amount, a year apart) come back a year on,
+  // and stay out of the monthly averages below.
+  const yearly = new Set<HistoryTxn>();
+  for (const t of history) {
+    if (t.amount >= 0 || modeledElsewhere(t) || t.date <= addDays(today, -366) || !t.counterparty) continue;
+    const before = history.find(
+      (o) =>
+        o !== t &&
+        sameBill(o, t) &&
+        Math.abs(monthsDays(o.date, t.date) - 366) <= 21 &&
+        Math.abs(o.amount - t.amount) <= Math.abs(t.amount) * 0.1,
+    );
+    if (!before) continue;
+    yearly.add(t);
+    yearly.add(before);
+    const next = addDays(t.date, monthsDays(before.date, t.date) - 1);
+    push({
+      id: `yearly:${billKey(t)}:${month(next)}`,
+      date: next < from ? from : next,
+      amount: t.amount,
+      sd: Math.abs(t.amount - before.amount),
+      categoryId: t.categoryId,
+      subcategoryId: t.subcategoryId,
+      name: t.counterparty,
+      certainty: "recurring",
+      source: "detected",
+      basis: `Paid once a year: ${before.date} and ${t.date}`,
+      narrow: `Confirm ${t.counterparty} as a yearly rule`,
+    });
+  }
+
   // 9. Everything else: the category's 3-month average.
   // A store open under a full month has only its days since opening: scaled to a month, wide.
   const young = recent.length === 0;
@@ -681,6 +994,7 @@ export function cashflowForecast(input: ForecastInput): Forecast {
     (t) =>
       !modeledElsewhere(t) &&
       !recurringRows.has(t) &&
+      !yearly.has(t) &&
       (young ? since != null && t.date >= since && t.date <= today : recent.includes(month(t.date))) &&
       !myRules.some((r) => ruleCovers(r, t)),
   );

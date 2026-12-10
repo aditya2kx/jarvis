@@ -2447,6 +2447,23 @@ export function laborDemandProfile(
   );
 }
 
+/** ADP scheduled hours per day between two dates — the cash flow forecast's pay periods. Issue #600. */
+export function adpScheduledHours(
+  startIso: string,
+  endIso: string,
+  store?: StoreId,
+): Promise<{ date: string; hours: number }[]> {
+  return read<{ date: string; hours: number }>(
+    store,
+    `SELECT CAST(date AS STRING) AS date, SUM(IFNULL(scheduled_hours, 0)) AS hours
+     FROM ${fq("adp_scheduled_daily")}
+     WHERE date BETWEEN @start AND @end
+     GROUP BY date
+     ORDER BY date`,
+    { start: dateParam(startIso), end: dateParam(endIso) },
+  );
+}
+
 /**
  * Daily orders, net sales and labor (cost + paid hours, same basis as Labor %) for the
  * `days` before `asOfIso` — the staffing forecast's recent trend and labor % cap. Issue #512.

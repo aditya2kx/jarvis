@@ -23,6 +23,7 @@ import {
 } from "@/app/accounting/actions";
 import { formatDollars } from "@/lib/format";
 import { InfoNote } from "@/components/shell/InfoNote";
+import { CollapsibleSection } from "@/components/shell/CollapsibleSection";
 import { formatBucket, grainDisplayLabel, truncateToGrain, type Grain } from "@/lib/filters/range";
 import { BarChartCard } from "@/components/charts/BarChartCard";
 import { ACCOUNTING_COLORS } from "@/lib/charts/palette";
@@ -760,6 +761,7 @@ export function AccountingLedger({
 
   return (
     <div className="flex flex-col gap-4">
+      <CollapsibleSection id="accounting-cash-flow" title="Cash flow" meta={formatDollars(cashFlow)}>
       <StatGrid
         caption={`Bank figures leave out excluded categories · ${periodLabel}`}
         stats={[
@@ -849,8 +851,10 @@ export function AccountingLedger({
           ]}
         />
       ) : null}
+      </CollapsibleSection>
 
       {categoryChart.data.length && categoryChart.series.length ? (
+        <CollapsibleSection id="accounting-spend" title="Spend by category">
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm font-semibold text-foreground">
@@ -911,8 +915,10 @@ export function AccountingLedger({
             </InfoNote>
           ) : null}
         </div>
+        </CollapsibleSection>
       ) : null}
 
+      <CollapsibleSection id="accounting-transactions" title="Transactions">
       <Card>
         <CardHeader className="flex-row flex-wrap items-center justify-between gap-2">
           <CardTitle className="text-sm font-semibold text-foreground">
@@ -965,6 +971,7 @@ export function AccountingLedger({
           )}
         </CardContent>
       </Card>
+      </CollapsibleSection>
 
       <Sheet
         open={!!explain}

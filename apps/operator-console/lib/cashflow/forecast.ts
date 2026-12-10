@@ -762,11 +762,20 @@ export function cashflowForecast(input: ForecastInput): Forecast {
     lines.push({ ...l, store, month: month(l.date), amount: round2(l.amount), sd: round2(l.sd) });
   };
 
-  // 1. Committed: your estimates and rules.
+  // 1. Committed: your estimates and rules. One dated this month but not yet in the bank (a
+  // payment "on its way") still has to land, so it moves to tomorrow.
+  const posted = (e: CashEstimate) =>
+    history.some(
+      (t) =>
+        t.date >= addDays(e.date, -7) &&
+        (t.subcategoryId ?? t.categoryId) === (e.subcategoryId ?? e.categoryId) &&
+        Math.abs(t.amount - e.amountCents / 100) <= Math.abs(e.amountCents / 100) * 0.1,
+    );
   for (const e of estimates.filter((e) => e.store === store)) {
+    const late = e.date < from && month(e.date) === thisMonth && !posted(e);
     push({
       id: `estimate:${e.id}`,
-      date: e.date,
+      date: late ? from : e.date,
       amount: e.amountCents / 100,
       sd: 0,
       categoryId: e.categoryId,
@@ -774,7 +783,7 @@ export function cashflowForecast(input: ForecastInput): Forecast {
       name: e.name,
       certainty: "committed",
       source: "estimate",
-      basis: e.note ?? "Entered on the Accounting page",
+      basis: `${e.note ?? "Entered on the Accounting page"}${late ? ` — dated ${e.date}, not in the bank yet` : ""}`,
       estimateId: e.id,
     });
   }

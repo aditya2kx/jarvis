@@ -1,5 +1,6 @@
 import "server-only";
 import {
+  austinFlavorFlow,
   inventoryStockLevels,
   laborTrendDays,
   poolDeliveries,
@@ -13,6 +14,7 @@ import {
   type RestockActualsRow,
 } from "@/lib/bq/queries";
 import {
+  addDays,
   austinRunToday,
   DEFAULT_WALK_IN_TUBS,
   poolSettings,
@@ -73,10 +75,30 @@ function storeStock(rows: InventoryStockRow[]): StoreStock[] {
   }));
 }
 
+/** Days of Austin counts behind each base's tubs per order. */
+const FLOW_DAYS = 28;
+
 /** Orders a day over the open days of the last four weeks. */
 async function recentOrdersPerDay(today: string, store: StoreId): Promise<number> {
   const open = (await laborTrendDays(today, 28, store)).filter((d) => Number(d.orders) > 0);
   return open.length ? open.reduce((a, d) => a + Number(d.orders), 0) / open.length : 0;
+}
+
+/** Each base's tubs per order at Austin: (first count − last count + runs) ÷ the orders in between. */
+async function austinTubsPerOrder(today: string): Promise<Record<string, number>> {
+  const [flow, days] = await Promise.all([
+    austinFlavorFlow(addDays(today, -FLOW_DAYS)),
+    laborTrendDays(today, FLOW_DAYS + 2, "palmetto"),
+  ]);
+  const out: Record<string, number> = {};
+  for (const f of flow) {
+    const orders = days
+      .filter((d) => d.date > f.first_date && d.date <= f.last_date)
+      .reduce((a, d) => a + Number(d.orders), 0);
+    const used = Number(f.first_qty) - Number(f.last_qty) + Number(f.runs);
+    if (orders > 0) out[f.item] = Math.max(0, used) / orders;
+  }
+  return out;
 }
 
 /** Both stores' stock, the pool's deliveries, settings and operator plan. */
@@ -88,7 +110,7 @@ async function poolInputs() {
     poolPlan(TEXAS_POOL),
   ]);
   const poolStart = deliveries.map((d) => d.delivery_date).sort()[0] ?? today;
-  const [houston, austin, runs, austinConfig, houstonConfig, austinOrders, houstonOrders] = await Promise.all([
+  const [houston, austin, runs, austinConfig, houstonConfig, austinOrders, houstonOrders, tubsPerOrder] = await Promise.all([
     inventoryStockLevels("houston"),
     inventoryStockLevels("palmetto"),
     poolRuns(poolStart),
@@ -96,6 +118,7 @@ async function poolInputs() {
     storeConfig("houston"),
     recentOrdersPerDay(today, "palmetto"),
     recentOrdersPerDay(today, "houston"),
+    austinTubsPerOrder(today),
   ]);
   const settings = poolSettings(settingRows);
   const latestClosing = [...houston, ...austin].map((r) => r.reported_date ?? "").sort().pop() ?? "";
@@ -120,6 +143,7 @@ async function poolInputs() {
       today,
       walkInMaxTubs: maxTubs(houstonConfig) ?? DEFAULT_WALK_IN_TUBS,
       ordersPerDay: { austin: austinOrders, houston: houstonOrders },
+      tubsPerOrder,
     } satisfies Omit<TexasPoolInput, "settings">,
   };
 }

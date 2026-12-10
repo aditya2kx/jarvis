@@ -509,3 +509,19 @@ describe("hqPlan", () => {
     expect(fewer[0].date > base[0].date).toBe(true);
   });
 });
+
+describe("estimates not yet in the bank", () => {
+  const est = { id: "hq-1", store: "palmetto" as const, date: TODAY, amountCents: -765000, categoryId: "inventory_food_supplies", subcategoryId: HQ_FROZEN, name: "HQ installment", note: null };
+
+  it("carries one dated today or earlier this month to tomorrow", () => {
+    const line = cashflowForecast({ ...base, estimates: [est] }).lines.find((l) => l.estimateId === "hq-1")!;
+    expect(line).toMatchObject({ date: addDays(TODAY, 1), amount: -7650 });
+    expect(line.basis).toContain("not in the bank yet");
+  });
+
+  it("drops it once the bank shows the payment", () => {
+    const paid = { date: TODAY, amount: -7650, categoryId: "inventory_food_supplies", subcategoryId: HQ_FROZEN, counterparty: "Chase" };
+    const f = cashflowForecast({ ...base, estimates: [est], history: [...base.history, paid] });
+    expect(f.lines.find((l) => l.estimateId === "hq-1")).toBeUndefined();
+  });
+});

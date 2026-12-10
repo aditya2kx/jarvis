@@ -79,14 +79,13 @@ describe("texasPool", () => {
     ]);
   });
 
-  it("takes Houston's use as Austin's tubs per order × Houston's orders when its count reads lower", () => {
+  it("plans each store's use as its orders × the base's tubs per order", () => {
+    // Houston's whole-tub count reads 0.1 a day; at 0.05 tubs an order its 20 orders use 1.
     const counted = { ...base, houston: [{ item: "Açaí", qty: 75, avgPerDay: 0.1 }] };
-    // Austin: 3 tubs a day over 60 orders; Houston's 20 orders use 1, not the 0.1 its count shows.
-    const acai = texasPool({ ...counted, ordersPerDay: { austin: 60, houston: 20 } }).items[0];
-    expect(acai.houstonUse).toBe(1);
-    expect(acai.use).toBe(4);
-    // A count already above what orders imply stands.
-    expect(texasPool({ ...base, ordersPerDay: { austin: 60, houston: 5 } }).items[0].houstonUse).toBe(1);
+    const acai = texasPool({ ...counted, ordersPerDay: { austin: 60, houston: 20 }, tubsPerOrder: { "Açaí": 0.05 } }).items[0];
+    expect(acai).toMatchObject({ austinUse: 3, houstonUse: 1, use: 4 });
+    // No tubs per order for a base: each store's Avg/day.
+    expect(texasPool({ ...counted, ordersPerDay: { austin: 60, houston: 20 } }).items[0]).toMatchObject({ austinUse: 3, houstonUse: 0.1 });
   });
 
   it("fills a smaller walk-in with less, so the next delivery comes sooner", () => {

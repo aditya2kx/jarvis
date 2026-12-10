@@ -2956,6 +2956,46 @@ export async function poolPlan(pool: string): Promise<PoolPlanRows> {
   return { schedule, pins, qty };
 }
 
+export interface FlavorFlowRow {
+  item: string;
+  first_date: string;
+  last_date: string;
+  first_qty: number;
+  last_qty: number;
+  runs: number;
+}
+
+/**
+ * Each base's Austin closing count on the first and last day since `since`, and the run tubs
+ * delivered between: first − last + runs is what Austin used. Every run is recorded, so only the
+ * two end counts need to be right — a miscount in between drops out.
+ */
+export function austinFlavorFlow(since: string): Promise<FlavorFlowRow[]> {
+  return qStore<FlavorFlowRow>(
+    "palmetto",
+    `WITH c AS (
+       SELECT item, submitted_date AS d, quantity_units AS q
+       FROM ${fq("inventory_closing_daily")}
+       WHERE store = 'palmetto' AND category = 'base' AND parse_ok = TRUE AND submitted_date >= @since
+       QUALIFY ROW_NUMBER() OVER (PARTITION BY submitted_date, item ORDER BY submitted_ts DESC) = 1
+     ),
+     f AS (
+       SELECT item, MIN(d) AS d0, MAX(d) AS d1,
+         ARRAY_AGG(q ORDER BY d LIMIT 1)[OFFSET(0)] AS first_qty,
+         ARRAY_AGG(q ORDER BY d DESC LIMIT 1)[OFFSET(0)] AS last_qty
+       FROM c GROUP BY item
+     )
+     SELECT f.item, CAST(f.d0 AS STRING) AS first_date, CAST(f.d1 AS STRING) AS last_date, f.first_qty, f.last_qty,
+       IFNULL(SUM(r.quantity_tubs), 0) AS runs
+     FROM f
+     LEFT JOIN ${fq("inventory_restock_orders")} r
+       ON r.item = f.item AND r.store = 'palmetto' AND r.quantity_tubs > 0
+      AND r.delivery_date > f.d0 AND r.delivery_date <= f.d1
+     GROUP BY f.item, f.d0, f.d1, f.first_qty, f.last_qty`,
+    { since: dateParam(since) },
+  );
+}
+
 /** Houston → Austin runs: Austin's restock actuals, delivered on or before today. */
 export function poolRuns(since: string): Promise<RestockActualsRow[]> {
   return qStore<RestockActualsRow>(

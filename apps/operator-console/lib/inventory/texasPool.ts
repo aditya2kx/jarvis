@@ -166,17 +166,17 @@ export interface TexasPoolInput {
   until?: string;
   /** Houston's capacity (its order_reco_max_tubs): HQ estimates are trimmed to fit. */
   walkInMaxTubs?: number;
-  /**
-   * Orders a day per store. Houston's walk-in is counted in whole tubs, so its Avg/day reads near
-   * zero for days at a time; with these, each base's Houston use is at least Austin's tubs per order
-   * × Houston's orders.
-   */
+  /** Orders a day per store: with `tubsPerOrder`, each store's use of a base is its orders × the base's tubs per order. */
   ordersPerDay?: { austin: number; houston: number };
+  /**
+   * Base → tubs per order, measured at Austin (its counts are in partial tubs; Houston's walk-in is
+   * counted in whole tubs and reads near zero for days). Without it, each store's Avg/day.
+   */
+  tubsPerOrder?: Record<string, number>;
 }
 
 export function texasPool(input: TexasPoolInput): TexasPool {
-  const { houston, austin, deliveries, settings, today, until, plan = NO_PLAN, walkInMaxTubs = DEFAULT_WALK_IN_TUBS, ordersPerDay } = input;
-  const houstonPerAustinOrder = ordersPerDay && ordersPerDay.austin > 0 ? ordersPerDay.houston / ordersPerDay.austin : null;
+  const { houston, austin, deliveries, settings, today, until, plan = NO_PLAN, walkInMaxTubs = DEFAULT_WALK_IN_TUBS, ordersPerDay, tubsPerOrder } = input;
   const items = ACTIVE_BASES.filter((b) => deliveries.some((d) => d.item === b));
   const stock = (rows: StoreStock[], item: string) => rows.find((r) => r.item === item);
 
@@ -186,10 +186,9 @@ export function texasPool(input: TexasPoolInput): TexasPool {
     const houstonOnHand = h?.qty ?? 0;
     const austinOnHand = a?.qty ?? 0;
     const onHand = plan.qty[item] ?? houstonOnHand + austinOnHand;
-    const au = a?.avgPerDay ?? null;
-    const counted = h?.avgPerDay ?? null;
-    const fromOrders = houstonPerAustinOrder != null && au != null ? round2(au * houstonPerAustinOrder) : null;
-    const hu = fromOrders != null && fromOrders > (counted ?? 0) ? fromOrders : counted;
+    const perOrder = ordersPerDay ? tubsPerOrder?.[item] : undefined;
+    const au = perOrder != null ? round2(perOrder * ordersPerDay!.austin) : (a?.avgPerDay ?? null);
+    const hu = perOrder != null ? round2(perOrder * ordersPerDay!.houston) : (h?.avgPerDay ?? null);
     const use = hu == null && au == null ? null : (hu ?? 0) + (au ?? 0);
 
     return {

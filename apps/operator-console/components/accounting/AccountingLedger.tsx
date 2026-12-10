@@ -43,6 +43,7 @@ import { useConsoleAction } from "@/lib/actions/useConsoleAction";
 import { okAck } from "@/lib/actions/types";
 import { StatGrid } from "@/components/kpi/StatGrid";
 import type { Certainty } from "@/lib/cashflow/types";
+import { rangeLabel } from "@/lib/cashflow/forecast";
 
 export interface AccountingTxnRow {
   transaction_id: string;
@@ -322,7 +323,9 @@ export function AccountingLedger({
         money_out_est: m.money_out,
         cash_flow_est: m.cash_flow,
         cash_flow_band: [m.cash_flow - m.low, m.high - m.cash_flow],
-        tooltipLines: [`Forecast for the whole month · 90% range ${formatDollars(m.low)} to ${formatDollars(m.high)}`],
+        tooltipLines: [
+          `Forecast for the whole month · ${rangeLabel({ cashFlow: m.cash_flow, low: m.low, high: m.high })} (${formatDollars(m.low)} to ${formatDollars(m.high)})`,
+        ],
       });
     }
     return [...byIso.values()].sort((a, b) => String(a.iso).localeCompare(String(b.iso)));
@@ -788,7 +791,7 @@ export function AccountingLedger({
               ? `Bank money in / out / cash flow as % of Square net sales for the same ${grainLabel} · green=in, red=out, sky/fuchsia=net`
               : `Cash flow is sky when positive, fuchsia when negative · excluded categories left out${
                   showForecast
-                    ? " · hatched = forecast for the whole month, whisker = 90% range"
+                    ? " · hatched = forecast for the whole month, whisker = its ± % range"
                     : forecast?.months.length
                       ? " · switch to Month to see the forecast"
                       : ""

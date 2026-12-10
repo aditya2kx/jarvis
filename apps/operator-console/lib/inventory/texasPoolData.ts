@@ -127,6 +127,8 @@ export interface TexasHq {
   byCoverWeeks: Record<number, HqDelivery[]>;
   /** Houston → Austin runs a month so far. */
   runsPerMonth: number;
+  /** The last delivery HQ shipped, and its tubs (freight is priced per tub from it). */
+  lastDelivery: { date: string; tubs: number } | null;
 }
 
 /** The pool's HQ deliveries for the cash flow forecast, re-planned for each cover-weeks lever value. */
@@ -151,5 +153,14 @@ export async function loadTexasHq(until: string, coverWeeks: number[]): Promise<
   }
   const runDays = new Set(runs.map((r) => r.delivery_date)).size;
   const days = Math.max(1, (Date.parse(`${today}T00:00:00Z`) - Date.parse(`${poolStart}T00:00:00Z`)) / 86_400_000);
-  return { coverWeeks: settings.coverWeeks, byCoverWeeks, runsPerMonth: (runDays / days) * 30.4 };
+  const lastDate = deliveries.map((d) => d.delivery_date).filter((d) => d <= today).sort().pop();
+  const lastDelivery = lastDate
+    ? {
+        date: lastDate,
+        tubs: deliveries
+          .filter((d) => d.delivery_date === lastDate)
+          .reduce((a, d) => a + Number(d.austin_tubs) + Number(d.houston_tubs), 0),
+      }
+    : null;
+  return { coverWeeks: settings.coverWeeks, byCoverWeeks, runsPerMonth: (runDays / days) * 30.4, lastDelivery };
 }

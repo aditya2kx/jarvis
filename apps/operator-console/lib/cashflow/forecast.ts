@@ -64,6 +64,11 @@ export interface CashLine {
   amount: number;
   /** One standard deviation, dollars. 0 for committed. */
   sd: number;
+  /**
+   * The part of `sd` that is one month's sales miss, signed (deposits +, costs −): lines sharing a
+   * sales month move together, so a sales miss nets out across them rather than adding up.
+   */
+  shock?: { month: string; dollars: number };
   categoryId: string;
   subcategoryId: string | null;
   name: string;
@@ -171,6 +176,8 @@ export interface ForecastInput {
   runsPerMonth: number;
   /** Ratios to borrow while the store has under two months of its own. */
   priors?: StoreRatios;
+  /** Set on the store whose card paid the last frozen freight: its cost per tub shipped. */
+  freight?: { perTub: number; charge: number; tubs: number; date: string };
   levers?: Levers;
 }
 
@@ -400,8 +407,13 @@ export function modeledElsewhere(t: HistoryTxn): boolean {
     t.categoryId === INVENTORY ||
     t.subcategoryId === RUNS ||
     t.subcategoryId === SALES_TAX ||
-    t.subcategoryId === FROZEN_FREIGHT
+    isFreight(t)
   );
+}
+
+/** Frozen freight from California, whichever card paid it or however it was categorized. */
+export function isFreight(t: { subcategoryId: string | null; counterparty: string | null }): boolean {
+  return t.subcategoryId === FROZEN_FREIGHT || /frozen food express/i.test(t.counterparty ?? "");
 }
 
 /** One vendor under the bank's varying names: "The Webstaurant Store Inc", "WebstaurantStore" → "webstauran". */
@@ -425,10 +437,17 @@ function sameBill(a: HistoryTxn, b: HistoryTxn): boolean {
   return Math.min(x.length, y.length) >= 5 && (x.startsWith(y) || y.startsWith(x));
 }
 
-/** A rule stands for bank rows only through its bank name; one without a name is a new bill on top. */
-function ruleCovers(rule: CashRule, t: { categoryId: string; subcategoryId: string | null; counterparty: string | null }) {
+/**
+ * A rule stands for bank rows only through its bank name, and only for rows within 10% of its amount:
+ * the landlord's extra charges on top of fixed rent stay forecast on their own. One without a name is a new bill on top.
+ */
+function ruleCovers(
+  rule: CashRule,
+  t: { categoryId: string; subcategoryId: string | null; counterparty: string | null; amount: number },
+) {
   if (rule.subcategoryId ? rule.subcategoryId !== t.subcategoryId : rule.categoryId !== t.categoryId) return false;
   if (!rule.counterparty || !t.counterparty) return false;
+  if (Math.abs(t.amount * 100 - rule.amountCents) > Math.abs(rule.amountCents) * 0.1) return false;
   const a = rule.counterparty.toLowerCase();
   const b = t.counterparty.toLowerCase();
   return a.includes(b) || b.includes(a) || vendor(a) === vendor(b);
@@ -690,6 +709,9 @@ export function cashflowForecast(input: ForecastInput): Forecast {
 
   // 3. Sales — the Labor page's forecast: 8-week weekday averages × the recent trend.
   const { salesPerDay, laborPerDay, costPerHour, laborPct, nudged } = laborBase(input);
+  // This month's sales spread is how far the Labor page's forecast has missed lately (taken as one
+  // miss for the whole rest of the month); later months add the month-to-month swing.
+  const miss = weeklySalesMiss(trendDays, today, input.staffing.trendWeights);
   const sched = laborSchedule(input.scheduledHours ?? [], trendDays, today);
   const tillSales = new Map(trendDays.map((d) => [d.date, d.net_sales]));
   /** A day's net sales: the till's once the day is past; none on a day ADP schedules nobody; else the forecast. */
@@ -700,9 +722,6 @@ export function cashflowForecast(input: ForecastInput): Forecast {
     for (let d = m === thisMonth ? from : onDay(m, 1); month(d) === m; d = addDays(d, 1)) s += salesOn(d);
     return s;
   };
-  // This month's sales spread is how far the Labor page's forecast has missed lately (taken as one
-  // miss for the whole rest of the month); later months add the month-to-month swing.
-  const miss = weeklySalesMiss(trendDays, today, input.staffing.trendWeights);
   const salesRel = (m: string) => {
     const swing = ratios.salesCv * Math.sqrt(k(m) / HISTORY_MONTHS);
     return (m === thisMonth && miss != null ? miss : Math.max(miss ?? 0, swing)) * width;
@@ -730,6 +749,7 @@ export function cashflowForecast(input: ForecastInput): Forecast {
           date: addDays(mid(m), settings.depositLagDays),
           amount: s * r.ratio,
           sd: Math.hypot(r.sd * s, r.ratio * salesSd(m)),
+          shock: { month: m, dollars: r.ratio * salesSd(m) },
           categoryId: REVENUE,
           subcategoryId: sub,
           name: `${label(sub)} (forecast)`,
@@ -767,6 +787,7 @@ export function cashflowForecast(input: ForecastInput): Forecast {
         date: mid(m),
         amount: paid * r.ratio,
         sd: Math.hypot(r.sd * Math.sqrt(sum([...byWeek.values()].map((x) => x * x))), r.ratio * aheadSd),
+        shock: { month: m, dollars: r.ratio * aheadSd },
         categoryId: REVENUE,
         subcategoryId: sub,
         name: `${label(sub)} (forecast)`,
@@ -798,6 +819,7 @@ export function cashflowForecast(input: ForecastInput): Forecast {
         date: onDay(m, t.day) < from ? from : onDay(m, t.day),
         amount: prevSales * t.ratio,
         sd: Math.hypot(t.sd * prevSales, t.ratio * (prev === thisMonth ? 0 : salesSd(prev))),
+        shock: { month: prev, dollars: t.ratio * (prev === thisMonth ? 0 : salesSd(prev)) },
         categoryId: "logistics_facilities_store_ops",
         subcategoryId: SALES_TAX,
         name: "Sales tax (forecast)",
@@ -830,10 +852,8 @@ export function cashflowForecast(input: ForecastInput): Forecast {
       else ahead += laborPerDay;
     }
     const cost = worked + scheduled + ahead;
-    const costSd = Math.hypot(
-      scheduled * sched.overrunSd,
-      ahead * salesRel(month(d)),
-    );
+    const aheadSd = ahead * salesRel(month(d));
+    const costSd = Math.hypot(scheduled * sched.overrunSd, aheadSd);
     const parts = [
       worked ? `$${Math.round(worked).toLocaleString("en-US")} worked` : "",
       scheduled ? `$${Math.round(scheduled).toLocaleString("en-US")} scheduled in ADP (× ${sched.overrun.toFixed(2)}, punches vs schedule lately)` : "",
@@ -845,6 +865,7 @@ export function cashflowForecast(input: ForecastInput): Forecast {
         date: d,
         amount: cost * r.ratio,
         sd: Math.hypot(r.sd * cost * width, r.ratio * costSd),
+        shock: { month: month(d), dollars: r.ratio * aheadSd },
         categoryId: PAYROLL,
         subcategoryId: sub,
         name: `${label(sub)} (forecast)`,
@@ -864,6 +885,7 @@ export function cashflowForecast(input: ForecastInput): Forecast {
         date: mid(m),
         amount: s * r.ratio,
         sd: Math.hypot(r.sd * s, r.ratio * salesSd(m)),
+        shock: { month: m, dollars: r.ratio * salesSd(m) },
         categoryId: INVENTORY,
         subcategoryId: sub,
         name: `${label(sub)} (forecast)`,
@@ -894,22 +916,22 @@ export function cashflowForecast(input: ForecastInput): Forecast {
     });
   }
 
-  // 6b. Frozen freight (California → Texas) rides each HQ delivery, on the card that has paid it.
-  const freight = history.filter((t) => t.subcategoryId === FROZEN_FREIGHT && t.amount < 0);
-  if (freight.length) {
-    const each = mean(freight.map((t) => t.amount));
+  // 6b. Frozen freight (California → Texas) rides each HQ delivery, priced per tub from the last
+  // shipment, on the card that paid it.
+  const freight = input.freight;
+  if (freight) {
     for (const h of hq) {
       push({
         id: `freight:${h.date}`,
         date: h.date,
-        amount: each,
-        sd: Math.max(stdev(freight.map((t) => t.amount)), Math.abs(each) * 0.1),
+        amount: -freight.perTub * h.tubs,
+        sd: freight.perTub * h.tubs * 0.15,
         categoryId: "logistics_facilities_store_ops",
         subcategoryId: FROZEN_FREIGHT,
-        name: `${freight.at(-1)!.counterparty ?? "Frozen freight"} · delivery ${h.date}`,
+        name: `Frozen Food Express · delivery ${h.date}`,
         certainty: "modeled",
         source: "hq",
-        basis: `One shipment per HQ delivery, at the average of the last ${freight.length} charges`,
+        basis: `${h.tubs} tubs × $${freight.perTub.toFixed(2)} a tub — the ${freight.date} shipment cost $${Math.round(freight.charge).toLocaleString("en-US")} for ${freight.tubs} tubs`,
         narrow: `Enter the freight quote for the ${h.date} HQ order`,
       });
     }
@@ -1062,13 +1084,27 @@ export function cashflowForecast(input: ForecastInput): Forecast {
   return { lines: kept, months: bands(kept, monthsAhead), ratios: own, suggestions, historyDays };
 }
 
+/** The range's half-width as a share of the month's cash flow: the ± % the forecast is narrowing to 5%. */
+export function rangePct(m: { cashFlow: number; low: number; high: number }): number | null {
+  return Math.abs(m.cashFlow) >= 1 ? (m.high - m.low) / 2 / Math.abs(m.cashFlow) : null;
+}
+
+/** "± 18%", or the dollars when the month nets to about zero. */
+export function rangeLabel(m: { cashFlow: number; low: number; high: number }): string {
+  const p = rangePct(m);
+  return p == null ? `± $${Math.round((m.high - m.low) / 2).toLocaleString("en-US")}` : `± ${Math.round(p * 100)}%`;
+}
+
 export function bands(lines: CashLine[], months: string[]): MonthBand[] {
   return months.map((m) => {
     const ls = lines.filter((l) => l.month === m);
     const moneyIn = sum(ls.filter((l) => l.amount > 0).map((l) => l.amount));
     const moneyOut = -sum(ls.filter((l) => l.amount < 0).map((l) => l.amount));
     const cashFlow = moneyIn - moneyOut;
-    const half = Z90 * Math.sqrt(sum(ls.map((l) => l.sd ** 2)));
+    const shared = new Map<string, number>();
+    for (const l of ls) if (l.shock) shared.set(l.shock.month, (shared.get(l.shock.month) ?? 0) + l.shock.dollars);
+    const own = sum(ls.map((l) => l.sd ** 2 - (l.shock?.dollars ?? 0) ** 2));
+    const half = Z90 * Math.sqrt(Math.max(0, own + sum([...shared.values()].map((x) => x * x))));
     return {
       month: m,
       moneyIn: round2(moneyIn),

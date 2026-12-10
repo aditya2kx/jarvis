@@ -29,6 +29,8 @@ import {
   laborBase,
   leverTable,
   narrowing,
+  rangeLabel,
+  rangePct,
   withMonthToDate,
   type CashLine,
   type ForecastInput,
@@ -153,7 +155,12 @@ export function AccountingForecast({
   const avg = averageCashFlow(combined.months, today);
   const weakest = full.reduce<(typeof full)[number] | null>((a, m) => (!a || m.cashFlow < a.cashFlow ? m : a), null);
   const strongest = full.reduce<(typeof full)[number] | null>((a, m) => (!a || m.cashFlow > a.cashFlow ? m : a), null);
-  const halfWidth = full.length ? full.reduce((a, m) => a + (m.high - m.low) / 2, 0) / full.length : 0;
+  const pcts = full.flatMap((m) => rangePct(m) ?? []);
+  const typicalPct = pcts.length ? `± ${Math.round((pcts.reduce((a, p) => a + p, 0) / pcts.length) * 100)}%` : "—";
+  const widest = full.reduce<(typeof full)[number] | null>(
+    (a, m) => (!a || (rangePct(m) ?? 0) > (rangePct(a) ?? 0) ? m : a),
+    null,
+  );
   const narrow = useMemo(() => narrowing(combined.lines), [combined]);
   const leverRows = useMemo(() => leverTable(inputs.map((i) => ({ ...i, levers })), today), [inputs, levers, today]);
   const suggestions = runs.flatMap((r) => r.suggestions);
@@ -249,7 +256,7 @@ export function AccountingForecast({
       <CollapsibleSection
         id="accounting-forecast"
         title="Cash flow forecast"
-        meta={`Average month ${whole(avg)} · ± ${whole(halfWidth)}`}
+        meta={`Average month ${whole(avg)} · ${typicalPct}`}
         defaultCollapsed
       >
       <Card>
@@ -284,7 +291,10 @@ export function AccountingForecast({
                 value: strongest ? `${whole(strongest.cashFlow)} · ${monthLabel(strongest.month)}` : "—",
                 tone: tone(strongest?.cashFlow),
               },
-              { label: "90% range, typical month", value: `± ${whole(halfWidth)}` },
+              {
+                label: "Range, typical month · target ± 5%",
+                value: widest ? `${typicalPct} · widest ${rangeLabel(widest)} ${monthLabel(widest.month)}` : typicalPct,
+              },
             ]}
             caption={`Next ${full.length} full months${Object.keys(levers).length ? " · with your what-ifs (not saved)" : ""}`}
           />
@@ -426,7 +436,7 @@ function TrackRecord({ months }: { months: TrackRecordMonth[] }) {
         <>
           <p className="text-xs text-muted-foreground">
             {scored.length
-              ? `${inRange} of ${scored.length} closed months landed inside the 90% range`
+              ? `${inRange} of ${scored.length} closed months landed inside the range`
               : "No closed month has bank data yet"}{" "}
             · each month is compared with the last forecast saved before it began
           </p>
@@ -745,7 +755,7 @@ function LineSheet({
                 </div>
                 {line.sd > 0 ? (
                   <p className="text-xs text-muted-foreground">
-                    90% range for this line: {whole(line.amount - 1.645 * line.sd)} to {whole(line.amount + 1.645 * line.sd)}
+                    Range for this line: {whole(line.amount - 1.645 * line.sd)} to {whole(line.amount + 1.645 * line.sd)}
                   </p>
                 ) : null}
                 <p className="text-xs">{line.basis}</p>

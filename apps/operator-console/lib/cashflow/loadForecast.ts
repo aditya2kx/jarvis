@@ -13,6 +13,7 @@ import type { StoreId } from "@/lib/config/stores";
 import {
   actualByMonth,
   addDays,
+  isFreight,
   modeledElsewhere,
   storeRatios,
   type ForecastInput,
@@ -100,7 +101,8 @@ async function storeHistory(store: StoreId, today: string): Promise<HistoryTxn[]
 /** Everything the forecast needs for these stores; Houston borrows Austin's ratios while it is new. */
 export async function loadForecast(stores: StoreId[]): Promise<ForecastData> {
   const today = todayCentral();
-  const want: StoreId[] = stores.includes("palmetto") ? stores : ["palmetto", ...stores];
+  // Both stores always: Houston borrows Austin's ratios, and freight goes to whichever card paid it last.
+  const want: StoreId[] = ["palmetto", "houston"];
   const [estimateRows, ruleRows, settingRows, hq, perStore, snapshots] = await Promise.all([
     cashEstimates(),
     cashRules(),
@@ -145,6 +147,15 @@ export async function loadForecast(stores: StoreId[]): Promise<ForecastData> {
     enabled: Boolean(r.enabled),
   }));
   const austin = perStore.find((p) => p.store === "palmetto")!;
+  const freight = perStore
+    .flatMap((p) => p.history.filter((t) => isFreight(t) && t.amount < 0).map((t) => ({ store: p.store, ...t })))
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .pop();
+  const shipped = hq.lastDelivery;
+  const freightFor =
+    freight && shipped && shipped.tubs > 0 && Math.abs(Date.parse(shipped.date) - Date.parse(freight.date)) <= 14 * 86_400_000
+      ? { store: freight.store, perTub: -freight.amount / shipped.tubs, charge: -freight.amount, tubs: shipped.tubs, date: freight.date }
+      : null;
   const priors = storeRatios(austin.history, austin.trendDays, today);
   const inputs: ForecastInput[] = perStore
     .filter((p) => stores.includes(p.store))
@@ -162,6 +173,7 @@ export async function loadForecast(stores: StoreId[]): Promise<ForecastData> {
       coverWeeks: hq.coverWeeks,
       runsPerMonth: p.store === "palmetto" ? hq.runsPerMonth : 0,
       priors: p.store === "palmetto" ? undefined : priors,
+      freight: freightFor?.store === p.store ? freightFor : undefined,
     }));
   const actual = actualByMonth(inputs.flatMap((i) => i.history));
   const trackRecord = snapshots.map((r) => ({

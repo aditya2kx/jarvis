@@ -15,6 +15,8 @@ import {
   SALES_TAX,
   storeRatios,
   actualByMonth,
+  bands,
+  type CashLine,
   withMonthToDate,
 } from "@/lib/cashflow/forecast";
 import { DEFAULT_CASH_SETTINGS } from "@/lib/cashflow/types";
@@ -178,17 +180,21 @@ describe("cashflowForecast", () => {
     expect(cintas("2027-01").amount).toBe(-1250);
   });
 
-  it("charges frozen freight once per HQ delivery, not as a monthly bill", () => {
-    const rows: HistoryTxn[] = ["2026-09-15", "2026-09-22", "2026-10-13"].map((d) => ({
+  it("prices frozen freight per tub of each HQ delivery, only on the card that paid the last one", () => {
+    const rows: HistoryTxn[] = ["2026-09-15", "2026-10-13"].map((d) => ({
       date: d,
       amount: -1300,
       categoryId: "logistics_facilities_store_ops",
       subcategoryId: FROZEN_FREIGHT,
       counterparty: "Frozen Food Express",
     }));
-    const f2 = cashflowForecast({ ...base, history: [...base.history, ...rows] });
-    const freight = f2.lines.filter((l) => l.subcategoryId === FROZEN_FREIGHT);
-    expect(freight.map((l) => [l.date, l.amount])).toEqual([["2027-01-06", -1300]]);
+    const freightOf = (f2: ReturnType<typeof cashflowForecast>) =>
+      f2.lines.filter((l) => l.subcategoryId === FROZEN_FREIGHT).map((l) => [l.date, l.amount]);
+    // Past charges alone aren't a monthly bill, and without the last shipment there's no freight.
+    expect(freightOf(cashflowForecast({ ...base, history: [...base.history, ...rows] }))).toEqual([]);
+    const paid = cashflowForecast({ ...base, freight: { perTub: 10, charge: 3000, tubs: 300, date: "2026-11-06" } });
+    const tubs = base.hqByCoverWeeks[4][0].tubs;
+    expect(freightOf(paid)).toEqual([["2027-01-06", -10 * tubs]]);
   });
 
   it("turns a bill seen every month into a recurring line and a suggestion", () => {
@@ -249,6 +255,30 @@ describe("what you tell it", () => {
     ]);
     expect(f.lines.some((l) => l.source === "detected")).toBe(false);
     expect(f.suggestions).toEqual([]);
+  });
+
+  it("nets one month's sales miss across the deposits and costs it moves", () => {
+    const line = (amount: number, shock?: number): CashLine => ({
+      id: String(amount), store: "palmetto", date: "2027-01-15", month: "2027-01", amount, sd: 100,
+      ...(shock != null ? { shock: { month: "2027-01", dollars: shock } } : {}),
+      categoryId: "revenue_deposits", subcategoryId: null, name: "x", certainty: "modeled", source: "sales", basis: "",
+    });
+    const [apart] = bands([line(1000), line(-400)], ["2027-01"]);
+    const [together] = bands([line(1000, 100), line(-400, -100)], ["2027-01"]);
+    expect(apart.high - apart.cashFlow).toBeCloseTo(1.645 * Math.SQRT2 * 100, 1);
+    expect(together.high - together.cashFlow).toBeCloseTo(0, 1);
+  });
+
+  it("keeps a vendor's charges off the rule's amount forecast on their own", () => {
+    const extras: HistoryTxn[] = ["2026-09-28", "2026-10-28", "2026-11-28"].map((date) => ({ date, amount: -480, categoryId: "logistics_facilities_store_ops", subcategoryId: "logistics_facilities_store_ops__rent_landlord", counterparty: "Nineteen Hundred" }));
+    const f = cashflowForecast({
+      ...base,
+      history: [...base.history, ...extras],
+      rules: [
+        { id: "rent", store: "palmetto", name: "Rent", categoryId: "logistics_facilities_store_ops", subcategoryId: "logistics_facilities_store_ops__rent_landlord", counterparty: "Nineteen Hundred", amountCents: -700000, everyMonths: 1, dayOfMonth: 4, startDate: "2027-01-01", endDate: null, enabled: true },
+      ],
+    });
+    expect(f.lines.filter((l) => l.source === "detected" && l.month === "2027-01").map((l) => [l.name, l.amount])).toEqual([["Nineteen Hundred", -480]]);
   });
 
   it("adds a rule without a bank name on top of the bills the bank shows", () => {

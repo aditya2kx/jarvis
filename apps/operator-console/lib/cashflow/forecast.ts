@@ -20,6 +20,8 @@ export const HQ_FROZEN = "inventory_food_supplies__hq_frozen_tubs";
 export const HQ_DRY = "inventory_food_supplies__hq_dry_goods";
 export const RUNS = "logistics_facilities_store_ops__houston_austin_runs";
 export const SALES_TAX = "logistics_facilities_store_ops__franchise_filing_tax";
+/** Cups, lids and smallwares: they track orders like food does, so they forecast as a share of sales. */
+export const RESTAURANT_SUPPLIES = "logistics_facilities_store_ops__restaurant_supplies";
 export const FROZEN_FREIGHT = "logistics_facilities_store_ops__frozen_freight";
 /** Buildout and equipment: one-offs by definition, never projected — add them as estimates. */
 export const ONE_OFF = "one_off_equipment_setup";
@@ -387,7 +389,9 @@ export function storeRatios(history: HistoryTxn[], trendDays: TrendDay[], today:
     deposit: payouts(history, trendDays, months, sales),
     payroll,
     cogs: collect(
-      (t) => t.categoryId === INVENTORY && t.subcategoryId !== HQ_FROZEN && t.subcategoryId !== HQ_DRY,
+      (t) =>
+        (t.categoryId === INVENTORY && t.subcategoryId !== HQ_FROZEN && t.subcategoryId !== HQ_DRY) ||
+        t.subcategoryId === RESTAURANT_SUPPLIES,
       sales,
     ),
     salesTax: tax && taxRows.length ? { ...tax, day: median(taxRows.map((t) => Number(t.date.slice(8, 10)))) } : null,
@@ -407,6 +411,7 @@ export function modeledElsewhere(t: HistoryTxn): boolean {
     t.categoryId === INVENTORY ||
     t.subcategoryId === RUNS ||
     t.subcategoryId === SALES_TAX ||
+    t.subcategoryId === RESTAURANT_SUPPLIES ||
     isFreight(t)
   );
 }
@@ -886,7 +891,7 @@ export function cashflowForecast(input: ForecastInput): Forecast {
         amount: s * r.ratio,
         sd: Math.hypot(r.sd * s, r.ratio * salesSd(m)),
         shock: { month: m, dollars: r.ratio * salesSd(m) },
-        categoryId: INVENTORY,
+        categoryId: sub === RESTAURANT_SUPPLIES ? "logistics_facilities_store_ops" : INVENTORY,
         subcategoryId: sub,
         name: `${label(sub)} (forecast)`,
         certainty: "modeled",

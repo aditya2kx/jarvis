@@ -3,6 +3,7 @@ import {
   addBusinessDays,
   addDays,
   FROZEN_FREIGHT,
+  RESTAURANT_SUPPLIES,
   averageCashFlow,
   cashflowForecast,
   combine,
@@ -151,18 +152,32 @@ describe("cashflowForecast", () => {
   });
 
   it("treats one vendor's different bank names as one bill", () => {
-    const names = ["The Webstaurant Store Inc", "WebstaurantStore", "Webstaurant Store Learning Center"];
+    const names = ["Spectrum", "SPECTRUM BUSINESS", "Spectrum Business Internet"];
     const rows: HistoryTxn[] = ["2026-09", "2026-10", "2026-11"].map((m, i) => ({
       date: `${m}-08`,
       amount: -300,
       categoryId: "logistics_facilities_store_ops",
-      subcategoryId: "logistics_facilities_store_ops__restaurant_supplies",
+      subcategoryId: "logistics_facilities_store_ops__internet_utility",
       counterparty: names[i],
     }));
     const f2 = cashflowForecast({ ...base, history: [...base.history, ...rows] });
-    const jan = f2.lines.filter((l) => l.month === "2027-01" && l.subcategoryId === "logistics_facilities_store_ops__restaurant_supplies");
+    const jan = f2.lines.filter((l) => l.month === "2027-01" && l.subcategoryId === "logistics_facilities_store_ops__internet_utility");
     expect(jan).toHaveLength(1);
-    expect(jan[0]).toMatchObject({ name: "Webstaurant Store Learning Center", amount: -300, source: "detected" });
+    expect(jan[0]).toMatchObject({ name: "Spectrum Business Internet", amount: -300, source: "detected" });
+  });
+
+  it("forecasts restaurant supplies as a share of sales, like food", () => {
+    const rows: HistoryTxn[] = ["2026-09", "2026-10", "2026-11"].map((m) => ({
+      date: `${m}-08`,
+      amount: -1400 * 30 * 0.04,
+      categoryId: "logistics_facilities_store_ops",
+      subcategoryId: RESTAURANT_SUPPLIES,
+      counterparty: "WebstaurantStore",
+    }));
+    const f2 = cashflowForecast({ ...base, history: [...base.history, ...rows] });
+    const jan = f2.lines.filter((l) => l.month === "2027-01" && l.subcategoryId === RESTAURANT_SUPPLIES);
+    expect(jan.map((l) => [l.source, l.categoryId])).toEqual([["cogs", "logistics_facilities_store_ops"]]);
+    expect(jan[0].shock?.dollars).toBeLessThan(0);
   });
 
   it("forecasts a bill charged weekly last month charge by charge", () => {
@@ -323,7 +338,7 @@ describe("a store open under a month", () => {
   const rows: HistoryTxn[] = [
     { date: "2026-11-15", amount: -20000, categoryId: "logistics_facilities_store_ops", subcategoryId: "logistics_facilities_store_ops__buildout", counterparty: "Builder" },
     { date: "2026-12-02", amount: -7393.2, categoryId: "logistics_facilities_store_ops", subcategoryId: "logistics_facilities_store_ops__rent_landlord", counterparty: "ASAN" },
-    { date: "2026-12-06", amount: -915.16, categoryId: "logistics_facilities_store_ops", subcategoryId: "logistics_facilities_store_ops__restaurant_supplies", counterparty: "WebstaurantStore" },
+    { date: "2026-12-06", amount: -915.16, categoryId: "logistics_facilities_store_ops", subcategoryId: "logistics_facilities_store_ops__cintas_facility_service", counterparty: "Cintas" },
     { date: "2026-12-03", amount: -5000, categoryId: "one_off_equipment_setup", subcategoryId: null, counterparty: "Taylor" },
   ];
   const f = cashflowForecast({ ...base, store: "houston", history: rows, trendDays: young, priors: storeRatios(base.history, base.trendDays, TODAY) });
@@ -338,7 +353,7 @@ describe("a store open under a month", () => {
   it("suggests its bills as rules", () => {
     expect(f.suggestions.map((x) => [x.name, x.amountCents])).toEqual([
       ["ASAN", -739320],
-      ["WebstaurantStore", -91516],
+      ["Cintas", -91516],
     ]);
   });
 });

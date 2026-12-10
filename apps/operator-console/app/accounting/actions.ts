@@ -26,7 +26,16 @@ import {
   upsertPlaidTransaction,
   type PlaidTxnWrite,
 } from "@/lib/bq/writes";
-import { plaidAccountsForItem, plaidItems, plaidTxnHintsForItem } from "@/lib/bq/queries";
+import { cashEstimates, plaidAccountsForItem, plaidItems, plaidTxnHintsForItem } from "@/lib/bq/queries";
+import { saveCashEstimate, saveCashRule, setCashSetting } from "@/lib/bq/writes";
+import { STORE_IDS, type StoreId } from "@/lib/config/stores";
+import {
+  CASH_SETTING_KEYS,
+  dryGoodsKey,
+  type CashEstimate,
+  type CashRule,
+  type CashSettings,
+} from "@/lib/cashflow/types";
 import { suggestInternal } from "@/lib/plaid/internal";
 import { reapplyPlaidCategories } from "@/lib/plaid/reapply-categories";
 import { mutate } from "@/lib/bq/client";
@@ -832,4 +841,139 @@ export async function setTaxonomyExcludeAction(
     revalidatePath("/accounting");
     revalidatePath("/home");
   }, "Exclude flag updated.");
+}
+
+// ── Cash flow forecast (Issue #600): estimates, estimate rules, settings — every change is a new row ──
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function checkStore(store: string): StoreId {
+  if (!(STORE_IDS as readonly string[]).includes(store)) throw new Error(`Unknown store ${store}.`);
+  return store as StoreId;
+}
+
+function checkCents(n: number, what: string): number {
+  if (!Number.isInteger(n) || n === 0 || Math.abs(n) > 100_000_000) throw new Error(`${what} must be a non-zero amount.`);
+  return n;
+}
+
+function newId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+/** Add or edit an estimate; an `ovr:<line id>:…` id replaces that forecast line. */
+export async function saveCashEstimateAction(
+  e: Omit<CashEstimate, "id"> & { id?: string },
+): Promise<ActionAck<{ id: string }>> {
+  const denied = await actionDenied("saveCashEstimateAction");
+  if (denied) return denied;
+  return asAck(async () => {
+    if (!FEATURES.writePlaidLink) throw new Error("Accounting writes disabled");
+    if (!ISO_DATE.test(e.date)) throw new Error("Pick a date.");
+    if (!e.categoryId) throw new Error("Pick a category.");
+    if (!e.name.trim()) throw new Error("Give the estimate a name.");
+    const id = e.id?.trim() || newId("est");
+    await saveCashEstimate(
+      {
+        ...e,
+        id,
+        store: checkStore(e.store),
+        amountCents: checkCents(e.amountCents, "Amount"),
+        name: e.name.trim(),
+        note: e.note?.trim() || null,
+      },
+      "active",
+      await operatorEmail(),
+    );
+    revalidatePath("/accounting");
+    return { id };
+  }, "Estimate saved.");
+}
+
+export async function deleteCashEstimateAction(id: string): Promise<ActionAck> {
+  const denied = await actionDenied("deleteCashEstimateAction");
+  if (denied) return denied;
+  return asAck(async () => {
+    if (!FEATURES.writePlaidLink) throw new Error("Accounting writes disabled");
+    const row = (await cashEstimates()).find((r) => r.id === id);
+    if (!row) throw new Error("That estimate is already gone.");
+    await saveCashEstimate(
+      {
+        id,
+        store: checkStore(row.store),
+        date: row.date,
+        amountCents: Number(row.amount_cents),
+        categoryId: row.category_id,
+        subcategoryId: row.subcategory_id,
+        name: row.name,
+        note: row.note,
+      },
+      "deleted",
+      await operatorEmail(),
+    );
+    revalidatePath("/accounting");
+  }, "Estimate deleted.");
+}
+
+/** Add or edit a repeating estimate (e.g. rent every month on the 1st). */
+export async function saveCashRuleAction(
+  r: Omit<CashRule, "id"> & { id?: string },
+): Promise<ActionAck<{ id: string }>> {
+  const denied = await actionDenied("saveCashRuleAction");
+  if (denied) return denied;
+  return asAck(async () => {
+    if (!FEATURES.writePlaidLink) throw new Error("Accounting writes disabled");
+    if (!r.categoryId) throw new Error("Pick a category.");
+    if (!r.name.trim()) throw new Error("Give the rule a name.");
+    if (!Number.isInteger(r.everyMonths) || r.everyMonths < 1 || r.everyMonths > 12) throw new Error("Every 1–12 months.");
+    if (!Number.isInteger(r.dayOfMonth) || r.dayOfMonth < 1 || r.dayOfMonth > 31) throw new Error("Day of month 1–31.");
+    for (const d of [r.startDate, r.endDate]) if (d && !ISO_DATE.test(d)) throw new Error("Dates are YYYY-MM-DD.");
+    if (r.startDate && r.endDate && r.endDate < r.startDate) throw new Error("The rule ends before it starts.");
+    const id = r.id?.trim() || newId("rule");
+    await saveCashRule(
+      {
+        ...r,
+        id,
+        store: checkStore(r.store),
+        amountCents: checkCents(r.amountCents, "Amount"),
+        name: r.name.trim(),
+        counterparty: r.counterparty?.trim() || null,
+      },
+      await operatorEmail(),
+    );
+    revalidatePath("/accounting");
+    return { id };
+  }, "Rule saved.");
+}
+
+/** HQ split, payment terms, dry-goods cadence and amounts, run cost — only the changed ones. */
+export async function setCashSettingsAction(changes: Partial<CashSettings>): Promise<ActionAck> {
+  const denied = await actionDenied("setCashSettingsAction");
+  if (denied) return denied;
+  return asAck(async () => {
+    if (!FEATURES.writePlaidLink) throw new Error("Accounting writes disabled");
+    const writes: [string, string][] = [];
+    const num = (k: keyof typeof CASH_SETTING_KEYS, min: number, max: number) => {
+      const v = changes[k];
+      if (v === undefined) return;
+      if (typeof v !== "number" || !Number.isFinite(v) || v < min || v > max) throw new Error(`${k} must be ${min}–${max}.`);
+      writes.push([CASH_SETTING_KEYS[k], String(v)]);
+    };
+    num("hqSplitAustinPct", 0, 100);
+    num("hqTermsBusinessDays", 0, 90);
+    num("dryGoodsEveryMonths", 1, 12);
+    num("runCostCents", 0, 1_000_000);
+    num("depositLagDays", 0, 14);
+    if (changes.dryGoodsLastOrder !== undefined) {
+      if (!ISO_DATE.test(changes.dryGoodsLastOrder)) throw new Error("Last dry-goods order is YYYY-MM-DD.");
+      writes.push([CASH_SETTING_KEYS.dryGoodsLastOrder, changes.dryGoodsLastOrder]);
+    }
+    for (const [store, cents] of Object.entries(changes.dryGoodsCents ?? {})) {
+      if (!Number.isInteger(cents) || cents < 0) throw new Error("Dry-goods amounts are whole cents.");
+      writes.push([dryGoodsKey(checkStore(store)), String(cents)]);
+    }
+    const by = await operatorEmail();
+    for (const [key, value] of writes) await setCashSetting(key, value, by);
+    revalidatePath("/accounting");
+  }, "Saved.");
 }

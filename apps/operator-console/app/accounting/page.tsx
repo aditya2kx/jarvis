@@ -1,15 +1,16 @@
 import {
   laborByGrain,
+  laborTrendDays,
   plaidCategoryRules,
   plaidItems,
   plaidTaxonomyNodes,
   plaidTransactions,
 } from "@/lib/bq/queries";
 import { dedupePlaidTransactions } from "@/lib/bq/writes";
-import { currentStore } from "@/lib/config/current-store";
+import { currentScope, currentStore } from "@/lib/config/current-store";
 import { FEATURES } from "@/lib/config/features";
 import { isConsolePreview } from "@/lib/config/preview";
-import { storeDisplayName } from "@/lib/config/stores";
+import { scopeDisplayName, STORE_IDS, type StoreId } from "@/lib/config/stores";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { ManageAccess } from "@/components/access/ManageAccess";
 import { pageDenied, sectionAccess } from "@/components/access/guards";
@@ -21,15 +22,24 @@ import { RANGE_PRESETS, truncateToGrain, wantsCustom } from "@/lib/filters/range
 import { resolvePageGrain, resolvePageRange } from "@/lib/filters/period";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PlaidLinkButton } from "@/components/drawers/PlaidLinkButton";
-import {
-  AccountingLedger,
-  type AccountingTxnRow,
-} from "@/components/accounting/AccountingLedger";
+import { type AccountingTxnRow } from "@/components/accounting/AccountingLedger";
+import { AccountingForecast } from "@/components/accounting/AccountingForecast";
+import { loadForecast, type ForecastData } from "@/lib/cashflow/loadForecast";
 import { dateSortKey, formatDateTime, formatDollars } from "@/lib/format";
 import { excludedFromAccountingRollup } from "@/lib/plaid/exclude-accounting";
 import { resolveFromTo } from "@/lib/plaid/account-parties";
+import { DEFAULT_CASH_SETTINGS } from "@/lib/cashflow/types";
 
 export const dynamic = "force-dynamic";
+
+/** Both stores' Square net sales by day (laborByGrain reads one store's dataset). */
+async function texasNetSales(start: string, end: string, stores: StoreId[]) {
+  const day = (d: string) => Date.parse(`${d}T00:00:00Z`);
+  const days = Math.round((day(end) - day(start)) / 86_400_000) + 1;
+  const after = new Date(day(end) + 86_400_000).toISOString().slice(0, 10);
+  const rows = await Promise.all(stores.map((s) => laborTrendDays(after, days, s).catch(() => [])));
+  return rows.flat().map((r) => ({ date: r.date, net_sales: Number(r.net_sales) }));
+}
 
 export default async function AccountingPage({
   searchParams,
@@ -37,6 +47,9 @@ export default async function AccountingPage({
   searchParams: Promise<{ range?: string; from?: string; to?: string; grain?: string }>;
 }) {
   const store = await currentStore();
+  const scope = await currentScope();
+  const texas = scope === "texas";
+  const stores: StoreId[] = texas ? [...STORE_IDS] : [store];
   const denied = await pageDenied("accounting");
   if (denied) return denied;
   const can = await sectionAccess("accounting");
@@ -68,6 +81,8 @@ export default async function AccountingPage({
   let institution: string | null = null;
   let lastSynced: string | null = null;
   let error: string | undefined;
+  let forecast: ForecastData | null = null;
+  let forecastError: string | undefined;
 
   try {
     // Prod webhook/nightly may still race-insert until this branch deploys
@@ -79,14 +94,28 @@ export default async function AccountingPage({
         );
       });
     }
-    const [items, transactions, nodes, ruleRows, labor] = await Promise.all([
+    const [items, transactions, nodes, ruleRows, labor, cash] = await Promise.all([
       plaidItems(store),
-      plaidTransactions(win),
+      texas
+        ? Promise.all(stores.map((s) => plaidTransactions(win, s))).then((r) => r.flat())
+        : plaidTransactions(win),
       plaidTaxonomyNodes().catch(() => []),
       plaidCategoryRules().catch(() => []),
-      laborByGrain(win, grain).catch(() => []),
+      texas
+        ? texasNetSales(win.start, win.end, stores)
+        : laborByGrain(win, grain).catch(() => []),
+      loadForecast(stores).then(
+        (data) => ({ data, error: undefined }),
+        (e: unknown) => {
+          const msg = e instanceof Error ? e.message : String(e);
+          console.error(`cashflow forecast load failed scope=${scope}: ${msg}`);
+          return { data: null, error: msg };
+        },
+      ),
     ]);
     txns = transactions;
+    forecast = cash.data;
+    forecastError = cash.error;
     taxonomy = nodes;
     rules = ruleRows;
     linked = items.length > 0;
@@ -210,7 +239,7 @@ export default async function AccountingPage({
     <div className="flex flex-col gap-4">
       <PageHeader
         title="Accounting"
-        subtitle={`Linked bank accounts · ${storeDisplayName(store)}`}
+        subtitle={`Linked bank accounts · ${scopeDisplayName(scope)}`}
         right={
           <>
             <AggregationSelect
@@ -264,7 +293,7 @@ export default async function AccountingPage({
         </p>
       ) : null}
 
-      {can("bank-link") ? (
+      {can("bank-link") && !texas ? (
         <Card>
           <CardHeader className="flex-row items-center justify-between">
             <CardTitle className="text-sm font-semibold text-foreground">Bank link</CardTitle>
@@ -290,16 +319,26 @@ export default async function AccountingPage({
         </Card>
       ) : null}
 
+      {forecastError ? (
+        <p className="text-sm text-muted-foreground">Forecast unavailable: {forecastError}</p>
+      ) : null}
+
       {can("ledger") ? (
-        <AccountingLedger
-          periodLabel={win.label}
-          grain={grain}
-          rows={txnRows}
-          canWrite={FEATURES.writePlaidLink}
+        <AccountingForecast
+          forecast={forecast ?? { today: "", inputs: [], settings: DEFAULT_CASH_SETTINGS, estimates: [], rules: [] }}
           taxonomy={taxonomyOpts}
-          rules={ruleList}
-          squareNetSalesTotal={squareTotal}
-          squareNetSalesByIso={squareByIso}
+          canWrite={FEATURES.writePlaidLink}
+          ledger={{
+            periodLabel: win.label,
+            grain,
+            rows: txnRows,
+            // Texas shows both stores' rows; category edits write to one store's dataset.
+            canWrite: FEATURES.writePlaidLink && !texas,
+            taxonomy: taxonomyOpts,
+            rules: ruleList,
+            squareNetSalesTotal: squareTotal,
+            squareNetSalesByIso: squareByIso,
+          }}
         />
       ) : null}
     </div>

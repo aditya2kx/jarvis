@@ -175,7 +175,7 @@ describe("what you tell it", () => {
     const h = cashflowForecast({ ...base, store: "houston", history: [], trendDays: young, priors });
     const sq = h.lines.find((l) => l.source === "sales" && l.month === "2027-01")!;
     expect(sq.amount).toBeCloseTo(1400 * 31 * 0.9, 0);
-    expect(sq.narrow).toBe("Houston: 10 days of sales history — set expected orders/day");
+    expect(sq.narrow).toBe("Only 10 days of sales history — set expected orders/day");
     const a = cashflowForecast(base).lines.find((l) => l.id === sq.id)!;
     expect(sq.sd).toBeCloseTo(a.sd * 2, 0);
   });
@@ -194,7 +194,7 @@ describe("a store open under a month", () => {
   it("counts the days since opening as its first month, leaving out buildout and one-offs", () => {
     const jan = f.lines.find((l) => l.source === "irregular" && l.month === "2027-01")!;
     expect(jan.amount).toBeCloseTo(-7393.2 - 915.16, 1);
-    expect(jan.narrow).toBe("Houston: open 10 days — add rent and regular bills as rules");
+    expect(jan.narrow).toBe("Open 10 days — add rent and regular bills as rules");
     expect(f.lines.some((l) => l.categoryId === "one_off_equipment_setup")).toBe(false);
   });
 

@@ -6,6 +6,7 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  ErrorBar,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -154,6 +155,7 @@ export function BarChartCard({
   valueFormat = "dollars",
   headerRight,
   signedValueColors,
+  band,
 }: {
   title: string;
   data: Record<string, unknown>[];
@@ -170,6 +172,8 @@ export function BarChartCard({
   headerRight?: ReactNode;
   /** When set, that series’ bars turn green/red from the signed value. */
   signedValueColors?: SignedValueColors;
+  /** A range whisker on one series: each row's `dataKey` is `[below, above]` its value. */
+  band?: { seriesKey: string; dataKey: string };
 }) {
   const multilineX = data.some((row) => String(row[xKey] ?? "").includes("\n"));
   // Every multi-line day tick fits on desktop up to about a month of bars; past that, and at
@@ -288,6 +292,9 @@ export function BarChartCard({
                   radius={stackId && i < series.length - 1 ? 0 : [3, 3, 0, 0]}
                   stackId={stackId}
                 >
+                  {band?.seriesKey === s.key ? (
+                    <ErrorBar dataKey={band.dataKey} width={10} strokeWidth={1.5} stroke="var(--foreground)" direction="y" />
+                  ) : null}
                   {useSigned
                     ? data.map((row, idx) => (
                         <Cell

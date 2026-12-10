@@ -760,6 +760,8 @@ export function DataTable<TData>({
     if (!enableColumnFilters) return null;
     let spend = 0;
     let earned = 0;
+    let estSpend = 0;
+    let estEarned = 0;
     for (const r of filteredRows as Record<string, unknown>[]) {
       // S1: business-only strip — skip excluded / legacy internal even if rows visible.
       if (
@@ -770,12 +772,18 @@ export function DataTable<TData>({
       ) {
         continue;
       }
-      const s = r.spend;
-      const e = r.earned;
-      if (typeof s === "number" && !Number.isNaN(s)) spend += s;
-      if (typeof e === "number" && !Number.isNaN(e)) earned += e;
+      const s = typeof r.spend === "number" && !Number.isNaN(r.spend) ? r.spend : 0;
+      const e = typeof r.earned === "number" && !Number.isNaN(r.earned) ? r.earned : 0;
+      // Forecast rows (Accounting) are totalled apart so actual spend stays what the bank saw.
+      if (r.estimate) {
+        estSpend += s;
+        estEarned += e;
+      } else {
+        spend += s;
+        earned += e;
+      }
     }
-    return { spend, earned };
+    return { spend, earned, estSpend, estEarned };
   }, [enableColumnFilters, filteredRows]);
 
   const multiOptionsByCol = useMemo(() => {
@@ -953,6 +961,9 @@ export function DataTable<TData>({
           {filterActive ? " (filtered)" : ""}
           {filteredSpendEarned
             ? ` · spend ${formatDollars(filteredSpendEarned.spend)} · earned ${formatDollars(filteredSpendEarned.earned)}`
+            : null}
+          {filteredSpendEarned && (filteredSpendEarned.estSpend || filteredSpendEarned.estEarned)
+            ? ` · estimated spend ${formatDollars(filteredSpendEarned.estSpend)} · earned ${formatDollars(filteredSpendEarned.estEarned)}`
             : null}
           {filterActive ? (
             <button

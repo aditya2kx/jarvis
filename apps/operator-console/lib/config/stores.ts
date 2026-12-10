@@ -14,10 +14,10 @@ export const STORE_DISPLAY: Record<string, string> = {
 /**
  * Views over several stores, picked in the same switcher. Only the pages listed offer one;
  * everywhere else the selection reads as the default store. Texas = the frozen-tub pool both
- * stores draw from (Issue #599).
+ * stores draw from (Issue #599), and both stores' cash flow (Issue #600).
  */
 export const REGION_SCOPES = {
-  texas: { label: "Texas", pages: ["/inventory"] },
+  texas: { label: "Texas", pages: ["/inventory", "/accounting"] },
 } as const;
 export type RegionId = keyof typeof REGION_SCOPES;
 export type StoreScope = StoreId | RegionId;

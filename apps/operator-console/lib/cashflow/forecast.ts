@@ -501,7 +501,7 @@ export function cashflowForecast(input: ForecastInput): Forecast {
   const salesOf = (m: string) => salesPerDay * daysLeft(m);
   const salesSd = (m: string) => salesOf(m) * ratios.salesCv * Math.sqrt(k(m) / HISTORY_MONTHS) * width;
   const storeName = store === "houston" ? "Houston" : "Austin";
-  const thin = historyDays < 28 ? `${storeName}: ${historyDays} days of sales history` : null;
+  const thin = historyDays < 28 ? `Only ${historyDays} days of sales history` : null;
   for (const m of monthsAhead) {
     const s = salesOf(m);
     for (const [sub, r] of Object.entries(ratios.deposit)) {
@@ -713,7 +713,7 @@ export function cashflowForecast(input: ForecastInput): Forecast {
           ? `${storeName} has been open ${daysOpen} days: its ${label(cat).toLowerCase()} spend since ${since}${daysOpen < 31 ? " as one month" : ", scaled to a month"}`
           : `Average of the last ${recent.length} months' other ${label(cat).toLowerCase()} spend`,
         narrow: young
-          ? `${storeName}: open ${daysOpen} days — add rent and regular bills as rules`
+          ? `Open ${daysOpen} days — add rent and regular bills as rules`
           : `Add known ${label(cat).toLowerCase()} spend as estimates`,
       });
     }
@@ -777,6 +777,7 @@ export function narrowing(lines: CashLine[], top = 5): NarrowItem[] {
   }
   return [...by.entries()]
     .map(([key, { text, v }]) => ({ key, text, share: v / total, sd: Math.sqrt(v) }))
+    .filter((n) => n.share >= 0.01)
     .sort((a, b) => b.share - a.share)
     .slice(0, top);
 }

@@ -37,6 +37,8 @@ export interface Series {
    * fill + dashed outline (proposed, not yet booked).
    */
   pattern?: "hatch" | "outline";
+  /** BarChartCard only: shares this series' legend chip and show/hide (e.g. a category's forecast). */
+  legendWith?: string;
 }
 
 export type LineValueFormat = "dollars" | "percent" | "number";

@@ -34,4 +34,19 @@ describe("spendByCategoryGrain", () => {
     expect(rest).toEqual([]);
     expect(series).toHaveLength(3);
   });
+
+  it("adds the forecast by month: this month is bank spend so far plus the rest, later months forecast only", () => {
+    const bank = [{ date: "2026-12-03", spend: 100, excluded: false, category: "Payroll", category_detail: "—" }];
+    const ahead = [
+      { date: "2026-12-17", spend: 400, excluded: false, category: "Payroll", category_detail: "—" },
+      { date: "2027-01-08", spend: 500, excluded: false, category: "Payroll", category_detail: "—" },
+      { date: "2027-01-15", spend: 50, excluded: false, category: "Rent", category_detail: "—" },
+    ];
+    const { data, series } = spendByCategoryGrain(bank, "month", "category", ahead);
+    expect(series.map((s) => s.key)).toEqual(["Payroll", "Rent"]);
+    expect(data).toEqual([
+      { iso: "2026-12-01", date: expect.any(String), values: { Payroll: 100, Rent: 0 }, forecast: { Payroll: 500, Rent: 0 } },
+      { iso: "2027-01-01", date: expect.any(String), values: {}, forecast: { Payroll: 500, Rent: 50 } },
+    ]);
+  });
 });

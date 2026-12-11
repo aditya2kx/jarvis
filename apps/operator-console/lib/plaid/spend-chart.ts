@@ -17,7 +17,10 @@ export interface SpendChartRow {
 export interface SpendChartBucket {
   iso: string;
   date: string;
+  /** Bank spend; empty for a month that is all forecast. */
   values: Record<string, number>;
+  /** The whole month with the forecast: bank spend so far plus the forecast rest. */
+  forecast?: Record<string, number>;
 }
 
 function spendSeriesLabel(row: SpendChartRow, grain: SpendChartGrain): string {
@@ -39,6 +42,8 @@ export function spendByCategoryGrain(
   rows: SpendChartRow[],
   grain: Grain,
   seriesGrain: SpendChartGrain = "category",
+  /** Forecast spend rows, by month: they rank the series with the bank's and fill `forecast`. */
+  forecastRows: SpendChartRow[] = [],
 ): {
   data: SpendChartBucket[];
   series: { key: string; label: string; color: string }[];
@@ -63,7 +68,22 @@ export function spendByCategoryGrain(
     cats.set(cat, (cats.get(cat) || 0) + r.spend);
   }
 
-  const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1]);
+  const forecastBy = new Map<string, Map<string, number>>();
+  const ranking = new Map(totals);
+  for (const r of forecastRows) {
+    if (r.excluded || !(typeof r.spend === "number" && r.spend > 0)) continue;
+    const cat = spendSeriesLabel(r, seriesGrain);
+    ranking.set(cat, (ranking.get(cat) || 0) + r.spend);
+    const bucket = truncateToGrain(r.date, "month");
+    let cats = forecastBy.get(bucket);
+    if (!cats) {
+      cats = new Map(byBucket.get(bucket));
+      forecastBy.set(bucket, cats);
+    }
+    cats.set(cat, (cats.get(cat) || 0) + r.spend);
+  }
+
+  const ranked = [...ranking.entries()].sort((a, b) => b[1] - a[1]);
   const top = ranked.slice(0, TOP_SPEND_SERIES).map(([c]) => c);
   const topSet = new Set(top);
   const restCount = ranked.length - top.length;
@@ -74,23 +94,33 @@ export function spendByCategoryGrain(
     ...(restLabel ? [{ key: restLabel, label: restLabel, color: expenseCategoryColor(0, true) }] : []),
   ];
 
-  const data = [...byBucket.entries()]
-    .sort(([a], [b]) => (a < b ? -1 : 1))
-    .map(([iso, cats]) => {
-      const values: Record<string, number> = {};
-      for (const s of series) values[s.key] = 0;
-      for (const [cat, amt] of cats) {
-        if (topSet.has(cat)) {
-          values[cat] = round2(amt);
-        } else if (restLabel) {
-          values[restLabel] = round2(values[restLabel]! + amt);
-        }
+  const fold = (cats: Map<string, number>) => {
+    const values: Record<string, number> = {};
+    for (const s of series) values[s.key] = 0;
+    for (const [cat, amt] of cats) {
+      if (topSet.has(cat)) {
+        values[cat] = round2(amt);
+      } else if (restLabel) {
+        values[restLabel] = round2(values[restLabel]! + amt);
       }
-      return { iso, date: formatBucket(iso, grain), values };
-    });
+    }
+    return values;
+  };
+  const isos = [...new Set([...byBucket.keys(), ...forecastBy.keys()])].sort();
+  const data = isos.map((iso) => {
+    const cats = byBucket.get(iso);
+    const ahead = forecastBy.get(iso);
+    return {
+      iso,
+      date: formatBucket(iso, grain),
+      values: cats ? fold(cats) : {},
+      ...(ahead ? { forecast: fold(ahead) } : {}),
+    };
+  });
 
-  const rest = ranked
-    .slice(TOP_SPEND_SERIES)
+  const rest = [...totals.entries()]
+    .filter(([label]) => !topSet.has(label))
+    .sort((a, b) => b[1] - a[1])
     .map(([label, amount]) => ({ label, amount: round2(amount) }));
   return { data, series, restLabel, rest };
 }

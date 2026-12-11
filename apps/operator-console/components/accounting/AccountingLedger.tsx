@@ -289,13 +289,18 @@ export function AccountingLedger({
   const kpis = useMemo(() => moneyTotals(chartRows), [chartRows]);
   const cashFlow = kpis.earned - kpis.spend;
   const cashChartBase = useMemo(() => cashFlowByGrain(chartRows, grain), [chartRows, grain]);
-  const categoryChartBase = useMemo(
-    () => spendByCategoryGrain(chartRows, grain, spendChartGrain),
-    [chartRows, grain, spendChartGrain],
-  );
   const asPct = chartUnit === "pct_net_sales";
-
   const showForecast = Boolean(forecast?.months.length) && grain === "month" && !asPct;
+  const forecastSpendRows = useMemo(() => {
+    if (!showForecast) return [];
+    const visibleIds = new Set(filtered.map((r) => r.transaction_id));
+    return tableData.filter((r) => r.estimate && visibleIds.has(r.transaction_id));
+  }, [showForecast, tableData, filtered]);
+  const categoryChartBase = useMemo(
+    () => spendByCategoryGrain(chartRows, grain, spendChartGrain, forecastSpendRows),
+    [chartRows, grain, spendChartGrain, forecastSpendRows],
+  );
+
   const cashChart = useMemo(() => {
     const actual = cashChartBase.map((row) => {
       const denom = squareNetSalesByIso[row.iso] ?? 0;
@@ -337,17 +342,28 @@ export function AccountingLedger({
   }, [cashChartBase, squareNetSalesByIso, asPct, showForecast, forecast]);
 
   const categoryChart = useMemo(() => {
-    const series = categoryChartBase.series;
+    const base = categoryChartBase.series;
+    // Forecast twins: a plain key (the hatch's SVG id), the category's colour, its own stack.
+    const ahead = categoryChartBase.data.some((row) => row.forecast)
+      ? base.map((s, i) => ({ key: `forecast_${i}`, label: `${s.label} (forecast)`, color: s.color, stackId: "forecast", pattern: "hatch" as const, legendWith: s.key }))
+      : [];
     const data = categoryChartBase.data.map((row) => {
       const denom = squareNetSalesByIso[row.iso] ?? 0;
       const out: Record<string, unknown> = { date: row.date };
-      for (const s of series) {
+      for (const s of base) {
+        if (!(s.key in row.values)) continue;
         const dollars = row.values[s.key] ?? 0;
         out[s.key] = asPct ? pctOf(dollars, denom) : dollars;
       }
+      if (row.forecast) {
+        base.forEach((s, i) => {
+          out[`forecast_${i}`] = row.forecast![s.key] ?? 0;
+        });
+        out.tooltipLines = ["Forecast for the whole month: bank spend so far plus the rest forecast"];
+      }
       return out;
     });
-    return { data, series };
+    return { data, series: [...base.map((s) => (ahead.length ? { ...s, stackId: "bank" } : s)), ...ahead] };
   }, [categoryChartBase, squareNetSalesByIso, asPct]);
 
   const grainLabel = grainDisplayLabel(grain);
@@ -897,7 +913,13 @@ export function AccountingLedger({
             subtitle={
               asPct
                 ? `Each ${spendChartGrain === "subcategory" ? "subcategory" : "category"} as % of Square net sales for the same ${grainLabel} · follows ledger filters · warm = money leaving`
-                : `Stacked spend · follows ledger filters · excludes excluded categories · largest ${TOP_SPEND_SERIES} shown, the rest grouped and listed below`
+                : `Stacked spend · follows ledger filters · excludes excluded categories · largest ${TOP_SPEND_SERIES} shown, the rest grouped and listed below${
+                    showForecast
+                      ? " · hatched = forecast for the whole month"
+                      : forecast?.months.length
+                        ? " · switch to Month to see the forecast"
+                        : ""
+                  }`
             }
             data={categoryChart.data}
             xKey="date"

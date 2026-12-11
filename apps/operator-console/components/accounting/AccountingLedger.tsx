@@ -309,14 +309,15 @@ export function AccountingLedger({
         return {
           date: row.date,
           money_in: row.money_in,
-          money_out: row.money_out,
+          money_out: -row.money_out,
           cash_flow: row.cash_flow,
         };
       }
+      const outPct = pctOf(row.money_out, denom);
       return {
         date: row.date,
         money_in: pctOf(row.money_in, denom),
-        money_out: pctOf(row.money_out, denom),
+        money_out: outPct == null ? outPct : -outPct,
         cash_flow: pctOf(row.cash_flow, denom),
       };
     });
@@ -326,11 +327,14 @@ export function AccountingLedger({
     );
     for (const m of forecast.months) {
       const row = byIso.get(m.iso) ?? { iso: m.iso, date: formatBucket(m.iso, "month") };
+      // A month with bank rows stacks the forecast rest on them, so the bar tops out at the whole month.
+      const sofar = (k: string) => (typeof row[k] === "number" ? (row[k] as number) : 0);
+      const round2 = (n: number) => Math.round(n * 100) / 100;
       byIso.set(m.iso, {
         ...row,
-        money_in_est: m.money_in,
-        money_out_est: m.money_out,
-        cash_flow_est: m.cash_flow,
+        money_in_est: round2(m.money_in - sofar("money_in")),
+        money_out_est: round2(-m.money_out - sofar("money_out")),
+        cash_flow_est: round2(m.cash_flow - sofar("cash_flow")),
         cash_flow_band: [m.cash_flow - m.low, m.high - m.cash_flow],
         tooltipLines: [
           `Forecast for the whole month · at your orders a day, money ${inOutLabel({ moneyIn: m.money_in, moneyOut: m.money_out, inHalf: m.in_half, outHalf: m.out_half })}`,
@@ -811,9 +815,9 @@ export function AccountingLedger({
           subtitle={
             asPct
               ? `Bank money in / out / cash flow as % of Square net sales for the same ${grainLabel} · green=in, red=out, sky/fuchsia=net`
-              : `Cash flow is sky when positive, fuchsia when negative · excluded categories left out${
+              : `Side by side each ${grainLabel}: money in up, money out down, cash flow sky when positive and fuchsia when negative · excluded categories left out${
                   showForecast
-                    ? " · hatched = forecast for the whole month, whisker = its ± % range"
+                    ? " · hatched = forecast; this month stacks the forecast rest on the bank so far, so the bar is the whole month · whisker = cash flow's ± range"
                     : forecast?.months.length
                       ? " · switch to Month to see the forecast"
                       : ""
@@ -824,6 +828,7 @@ export function AccountingLedger({
           xKey="date"
           height={280}
           valueFormat={asPct ? "percent" : "dollars"}
+          stackOffset="sign"
           signedValueColors={{
             dataKey: "cash_flow",
             positive: ACCOUNTING_COLORS.cashFlowGain,
@@ -834,18 +839,19 @@ export function AccountingLedger({
               key: "money_in",
               label: "Money in",
               color: ACCOUNTING_COLORS.moneyIn,
-              stackId: "inout",
+              stackId: "in",
             },
             {
               key: "money_out",
               label: "Money out",
               color: ACCOUNTING_COLORS.moneyOut,
-              stackId: "inout",
+              stackId: "out",
             },
             {
               key: "cash_flow",
               label: "Cash flow",
               color: ACCOUNTING_COLORS.cashFlowGain,
+              stackId: "net",
             },
             ...(showForecast
               ? [
@@ -853,15 +859,17 @@ export function AccountingLedger({
                     key: "money_in_est",
                     label: "Money in (forecast)",
                     color: ACCOUNTING_COLORS.moneyIn,
-                    stackId: "inout_est",
+                    stackId: "in",
                     pattern: "hatch" as const,
+                    legendWith: "money_in",
                   },
                   {
                     key: "money_out_est",
                     label: "Money out (forecast)",
                     color: ACCOUNTING_COLORS.moneyOut,
-                    stackId: "inout_est",
+                    stackId: "out",
                     pattern: "hatch" as const,
+                    legendWith: "money_out",
                   },
                   {
                     key: "cash_flow_est",
@@ -869,7 +877,9 @@ export function AccountingLedger({
                     color: forecast!.months.some((m) => m.cash_flow < 0)
                       ? ACCOUNTING_COLORS.cashFlowLoss
                       : ACCOUNTING_COLORS.cashFlowGain,
+                    stackId: "net",
                     pattern: "hatch" as const,
+                    legendWith: "cash_flow",
                   },
                 ]
               : []),

@@ -156,6 +156,7 @@ export function BarChartCard({
   headerRight,
   signedValueColors,
   band,
+  stackOffset,
 }: {
   title: string;
   data: Record<string, unknown>[];
@@ -174,6 +175,8 @@ export function BarChartCard({
   signedValueColors?: SignedValueColors;
   /** A range whisker on one series: each row's `dataKey` is `[below, above]` its value. */
   band?: { seriesKey: string; dataKey: string };
+  /** `sign`: stack values above zero up and values below zero down (Recharts stackOffset). */
+  stackOffset?: "sign";
 }) {
   const multilineX = data.some((row) => String(row[xKey] ?? "").includes("\n"));
   // Every multi-line day tick fits on desktop up to about a month of bars; past that, and at
@@ -213,6 +216,7 @@ export function BarChartCard({
         <ResponsiveContainer width="100%" height={height} className="touch-pan-y">
           <BarChart
             data={data}
+            stackOffset={stackOffset}
             margin={{ top: 8, right: 12, left: -4, bottom: multilineX ? 8 : 0 }}
           >
             {hatched.length ? (

@@ -249,8 +249,9 @@ export function AccountingLedger({
       seen.add(r.transaction_id);
       return true;
     });
+    // The table reports its visible rows (forecast included) whenever its data changes;
+    // resetting `filtered` here would run after that report and drop the forecast rows.
     setRows(unique);
-    setFiltered(unique);
   }, [initialRows]);
 
   useEffect(() => {

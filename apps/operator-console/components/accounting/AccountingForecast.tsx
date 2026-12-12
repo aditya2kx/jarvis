@@ -1,12 +1,13 @@
 "use client";
 
-import { useMemo, useState, type ComponentProps, type ReactNode } from "react";
+import { useMemo, useState, type ComponentProps } from "react";
 import {
   AccountingLedger,
   type AccountingTxnRow,
   type ForecastMonth,
   type TaxonomyOption,
 } from "@/components/accounting/AccountingLedger";
+import { CashPlanner } from "@/components/accounting/CashPlanner";
 import { StatGrid } from "@/components/kpi/StatGrid";
 import { CollapsibleSection } from "@/components/shell/CollapsibleSection";
 import { Badge } from "@/components/ui/badge";
@@ -26,17 +27,12 @@ import {
   bands,
   cashflowForecast,
   combine,
-  demandBase,
-  staffHoursWeek,
-  staffRule,
-  leverTable,
   narrowing,
   inOutLabel,
   inOutPct,
   volumePct,
   withMonthToDate,
   type CashLine,
-  type ForecastInput,
   type Levers,
   type Suggestion,
 } from "@/lib/cashflow/forecast";
@@ -142,6 +138,7 @@ export function AccountingForecast({
 
   const runs = useMemo(() => inputs.map((i) => cashflowForecast({ ...i, levers })), [inputs, levers]);
   const combined = useMemo(() => combine(runs), [runs]);
+  const baseMonths = useMemo(() => combine(inputs.map((i) => cashflowForecast(i))).months, [inputs]);
   const months: ForecastMonth[] = useMemo(
     () =>
       withMonthToDate(combined.months, inputs.flatMap((i) => [...i.history, ...(i.unsorted ?? [])]), today).map((m) => ({
@@ -173,7 +170,6 @@ export function AccountingForecast({
     : "—";
   const widest = full.reduce<(typeof full)[number] | null>((a, m) => (!a || worst(m) > worst(a) ? m : a), null);
   const narrow = useMemo(() => narrowing(combined.lines), [combined]);
-  const leverRows = useMemo(() => leverTable(inputs.map((i) => ({ ...i, levers })), today), [inputs, levers, today]);
   const suggestions = runs.flatMap((r) => r.suggestions);
   const tableRows = useMemo(
     () => combined.lines.map((l) => lineRow(l, labels)),
@@ -277,10 +273,8 @@ export function AccountingForecast({
               Cash flow forecast · {monthLabel(full[0]?.month ?? month(today))} – {monthLabel(full.at(-1)?.month ?? month(today))}
             </CardTitle>
             <p className="text-xs text-muted-foreground">
-              Business money in − money out, owner money and transfers left out. Each estimate is a
-              row in Transactions below. The ± 5% target is on money in and on money out at your
-              orders a day (set them in Levers); how far orders could miss is shown on its own.
-              Cash flow is the difference, so its range in dollars follows from both.
+              Business money in − money out; owner money and transfers left out. Every estimate is a
+              row in Transactions below, with why it is that number.
             </p>
           </div>
           <CardAction>
@@ -310,7 +304,13 @@ export function AccountingForecast({
             ]}
             caption={`Next ${full.length} full months · if orders miss, money in could move ${volumeText} more${Object.keys(levers).length ? " · with your what-ifs (not saved)" : ""}`}
           />
-          <div className="grid gap-4 lg:grid-cols-2">
+          <CashPlanner inputs={inputs} today={today} levers={levers} onChange={setLevers} base={baseMonths} now={combined.months} />
+          <details className="group rounded-xl border">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 text-sm font-medium text-foreground">
+              How sure is this forecast
+              <span className="text-xs font-normal text-muted-foreground">{typicalPct} · track record</span>
+            </summary>
+            <div className="grid gap-4 border-t p-3 lg:grid-cols-2">
             <section className="flex min-w-0 flex-col gap-2">
               <h3 className="text-sm font-medium text-foreground">What would narrow the range</h3>
               {narrow.length ? (
@@ -342,49 +342,9 @@ export function AccountingForecast({
                 <p className="text-sm text-muted-foreground">Every line is committed — nothing left to pin down.</p>
               )}
             </section>
-            <section className="flex min-w-0 flex-col gap-2">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-medium text-foreground">Levers</h3>
-                {Object.keys(levers).length ? (
-                  <Button type="button" size="sm" variant="ghost" onClick={() => setLevers({})}>
-                    Reset what-ifs
-                  </Button>
-                ) : null}
-              </div>
-              <LeverControls inputs={inputs} months={combined.months.map((m) => m.month)} levers={levers} onChange={setLevers} />
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Lever</TableHead>
-                    <TableHead>Nudge</TableHead>
-                    <TableHead className="text-right">Average month</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {leverRows.map((r) => (
-                    <TableRow key={`${r.key}-${r.change}`}>
-                      <TableCell className="whitespace-normal">{r.label}</TableCell>
-                      <TableCell className="whitespace-normal text-muted-foreground">{r.change}</TableCell>
-                      <TableCell
-                        className={cn(
-                          "text-right tabular-nums",
-                          r.delta > 0 ? "text-emerald-700 dark:text-emerald-400" : r.delta < 0 ? "text-red-700 dark:text-red-400" : "",
-                        )}
-                      >
-                        {r.delta > 0 ? "+" : ""}
-                        {whole(r.delta)}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-              <p className="text-xs text-muted-foreground">
-                Each row re-runs the forecast with that one change. Timing levers (terms, cadence)
-                move cash between months, so their effect over six months is smaller than the bill.
-              </p>
-            </section>
-          </div>
-          <TrackRecord months={trackRecord} />
+              <TrackRecord months={trackRecord} />
+            </div>
+          </details>
         </CardContent>
       </Card>
       </CollapsibleSection>
@@ -492,109 +452,6 @@ function TrackRecord({ months }: { months: TrackRecordMonth[] }) {
         </p>
       )}
     </section>
-  );
-}
-
-function LeverControls({
-  inputs,
-  months,
-  levers,
-  onChange,
-}: {
-  inputs: ForecastInput[];
-  /** The forecast's months, the one in progress first. */
-  months: string[];
-  levers: Levers;
-  onChange: (l: Levers) => void;
-}) {
-  const s = inputs[0];
-  const set = (patch: Levers) => onChange({ ...levers, ...patch });
-  const field = (label: string, hint: string, control: ReactNode) => (
-    <label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
-      <span className="text-foreground">{label}</span>
-      {control}
-      <span>{hint}</span>
-    </label>
-  );
-  const num = (value: number, onValue: (n: number) => void, opts: { min: number; max: number; step: number }) => (
-    <input
-      type="number"
-      inputMode="decimal"
-      className={FIELD}
-      value={Number.isFinite(value) ? value : ""}
-      min={opts.min}
-      max={opts.max}
-      step={opts.step}
-      onChange={(e) => {
-        const n = Number(e.target.value);
-        if (Number.isFinite(n)) onValue(Math.min(opts.max, Math.max(opts.min, n)));
-      }}
-    />
-  );
-  const perStore = <K extends "ordersPerDay" | "ticket" | "hoursPerWeek">(key: K, store: StoreId, value: NonNullable<Levers[K]>[StoreId]) =>
-    set({ [key]: { ...levers[key], [store]: value } } as Levers);
-  return (
-    <div className="flex flex-col gap-4">
-      {inputs.map((i) => {
-        const base = demandBase(i);
-        const rule = staffRule(i);
-        const orders = levers.ordersPerDay?.[i.store] ?? {};
-        const ticket = levers.ticket?.[i.store] ?? base.ticket;
-        const hours = staffHoursWeek({ ...i, levers });
-        return (
-          <div key={i.store} className="flex min-w-0 flex-col gap-2">
-            {inputs.length > 1 ? <h4 className="text-xs font-medium text-foreground">{storeName(i.store)}</h4> : null}
-            <div className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
-              <span className="text-foreground">Orders a day, by month</span>
-              <div className="grid grid-cols-4 gap-2 sm:grid-cols-7">
-                {months.map((m) => (
-                  <label key={m} className="flex min-w-0 flex-col gap-1">
-                    <span>{monthLabel(m)}</span>
-                    {num(Math.round(orders[m] ?? base.ordersPerDay), (n) => perStore("ordersPerDay", i.store, { ...orders, [m]: n }), { min: 0, max: 1000, step: 1 })}
-                  </label>
-                ))}
-              </div>
-              <span>{`Starts at ${Math.round(base.ordersPerDay)} a day, the Labor page forecast. ${monthLabel(months[0])} is the days still ahead.`}</span>
-            </div>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-              {field(
-                "Average order ($)",
-                `$${base.ticket.toFixed(2)} over the last 4 weeks`,
-                num(Math.round(ticket * 100) / 100, (n) => perStore("ticket", i.store, n), { min: 0, max: 200, step: 0.25 }),
-              )}
-              {field(
-                "Staff hours a week",
-                levers.hoursPerWeek?.[i.store] != null
-                  ? "your hours, for every day not yet worked"
-                  : rule.kind === "cap"
-                    ? `the Labor page's ${Math.round((i.staffing.laborCapPct ?? 0) * 100)}% cap on these sales — moves with orders until you set it`
-                    : rule.kind === "schedule"
-                      ? "the last published ADP week"
-                      : "the last 4 weeks worked",
-                num(Math.round(hours), (n) => perStore("hoursPerWeek", i.store, n), { min: 0, max: 1000, step: 5 }),
-              )}
-            </div>
-          </div>
-        );
-      })}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-      {field(
-        "Austin's HQ share",
-        "% of each HQ frozen invoice",
-        num(levers.splitAustinPct ?? s.settings.hqSplitAustinPct, (n) => set({ splitAustinPct: n }), { min: 0, max: 100, step: 5 }),
-      )}
-      {field(
-        "Dry goods every",
-        "months between HQ dry-goods orders",
-        num(levers.dryGoodsEveryMonths ?? s.settings.dryGoodsEveryMonths, (n) => set({ dryGoodsEveryMonths: n }), { min: 1, max: 12, step: 1 }),
-      )}
-      {field(
-        "HQ payment terms",
-        "business days after delivery",
-        num(levers.termsBusinessDays ?? s.settings.hqTermsBusinessDays, (n) => set({ termsBusinessDays: n }), { min: 0, max: 60, step: 1 }),
-      )}
-      </div>
-    </div>
   );
 }
 

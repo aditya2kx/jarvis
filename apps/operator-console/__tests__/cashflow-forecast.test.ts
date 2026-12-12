@@ -10,13 +10,14 @@ import {
   hqPlan,
   inOutPct,
   type ChannelDay,
-  staffHoursWeek,
+  monthPlan,
+  solveGoal,
   combine,
   type ForecastInput,
+  type LaborLever,
   HQ_DRY,
   HQ_FROZEN,
   type HistoryTxn,
-  leverTable,
   narrowing,
   SALES_TAX,
   storeRatios,
@@ -382,13 +383,20 @@ describe("Texas and levers", () => {
     // 175 h a week worked lately is 30% of sales; a 25% cap staffs the weeks ahead to 25/30 of that.
     const capped = { ...base, staffing: { laborCapPct: 0.25, trendWeights: null } };
     expect(wage(capped).amount / wage(base).amount).toBeCloseTo(25 / 30, 3);
-    expect(staffHoursWeek(capped)).toBeCloseTo((175 * 25) / 30, 1);
+    expect(monthPlan(capped, "2027-03").hoursPerWeek).toBeCloseTo((175 * 25) / 30, 1);
+    expect(monthPlan(capped, "2027-03").laborPct).toBeCloseTo(25, 1);
     // Capped hours follow orders; hours you set don't.
     const busy = { ordersPerDay: { palmetto: { "2027-01": 80, "2027-02": 80 } } };
     expect(wage({ ...capped, levers: busy }).amount / wage(capped).amount).toBeCloseTo(80 / 40, 3);
-    const fixed = { hoursPerWeek: { palmetto: 100 } };
+    const every = (l: LaborLever) => ({ labor: { palmetto: Object.fromEntries(["2027-01", "2027-02", "2027-03"].map((m) => [m, l])) } });
+    const fixed = every({ kind: "hours", value: 100 });
     expect(wage({ ...base, levers: fixed }).amount / wage(base).amount).toBeCloseTo(100 / 175, 3);
     expect(wage({ ...base, levers: { ...fixed, ...busy } }).amount).toBe(wage({ ...base, levers: fixed }).amount);
+    // Labor as a % of sales: 15% is half the 30% worked lately, and it follows orders.
+    const pct = every({ kind: "pct", value: 15 });
+    expect(wage({ ...base, levers: pct }).amount / wage(base).amount).toBeCloseTo(0.5, 3);
+    expect(wage({ ...base, levers: { ...pct, ...busy } }).amount / wage({ ...base, levers: pct }).amount).toBeCloseTo(2, 3);
+    expect(wage({ ...base, levers: pct }).basis).toContain("your labor (15% of sales)");
   });
 
   it("takes orders a day for one month and the average order for all of them", () => {
@@ -402,17 +410,19 @@ describe("Texas and levers", () => {
     expect(square({ ticket: { palmetto: 42 } }, "2027-04") / square({}, "2027-04")).toBeCloseTo(1.2, 3);
   });
 
-  it("ranks levers by their effect on average monthly cash flow, matching a re-run", () => {
-    const table = leverTable([base], TODAY);
-    expect(table.map((r) => r.key)).toContain("ordersMult");
-    const orders = table.find((r) => r.key === "ordersMult")!;
-    const rerun =
-      averageCashFlow(cashflowForecast({ ...base, levers: { ordersMult: 1.1 } }).months, TODAY) -
-      averageCashFlow(cashflowForecast(base).months, TODAY);
-    expect(orders.delta).toBeCloseTo(rerun, 1);
-    expect(orders.delta).toBeGreaterThan(0);
-    const abs = table.map((r) => Math.abs(r.delta));
-    expect(abs).toEqual([...abs].sort((p, q) => q - p));
+  it("solves one lever for a goal on the average month, or says it can't", () => {
+    const avg = averageCashFlow(cashflowForecast(base).months, TODAY);
+    const up = solveGoal([base], {}, { target: avg + 1000, lever: "orders", stores: ["palmetto"], today: TODAY });
+    expect(up.reached).toBe(true);
+    expect(up.x).toBeGreaterThan(1);
+    expect(up.after).toBeGreaterThanOrEqual(avg + 1000);
+    expect(averageCashFlow(cashflowForecast({ ...base, levers: up.levers }).months, TODAY)).toBeCloseTo(up.after, 2);
+    // Less labor, more cash: the largest % that still gets there.
+    const labor = solveGoal([base], {}, { target: avg + 1000, lever: "labor", stores: ["palmetto"], today: TODAY });
+    expect(labor.reached).toBe(true);
+    expect(labor.x).toBeLessThan(30);
+    const never = solveGoal([base], {}, { target: avg + 1e7, lever: "food", stores: ["palmetto"], today: TODAY });
+    expect(never).toMatchObject({ reached: false, x: 5 });
   });
 
   it("adds the bank's month-to-date to the current month only, and sums actuals by month", () => {
@@ -498,6 +508,13 @@ describe("hqPlan", () => {
     const [first] = hqPlan(pool, {}, months);
     expect(first.date).toBe("2027-01-09");
     expect(first.cents).toBe(first.tubs * 9000);
+  });
+
+  it("splits each delivery by the tubs each store uses, which follows its orders", () => {
+    const [first] = hqPlan(pool, {}, months);
+    expect(first.austinShare).toBeCloseTo(0.75, 3);
+    const [half] = hqPlan(pool, { ordersPerDay: { palmetto: Object.fromEntries(months.map((m) => [m, 30])) } }, months);
+    expect(half.austinShare).toBeCloseTo(1.5 / 2.5, 3);
   });
 
   it("brings deliveries sooner when the orders lever rises", () => {

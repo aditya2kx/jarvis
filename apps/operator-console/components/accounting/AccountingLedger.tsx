@@ -217,14 +217,9 @@ export function AccountingLedger({
       return true;
     });
   });
-  const [filtered, setFiltered] = useState(() => {
-    const seen = new Set<string>();
-    return initialRows.filter((r) => {
-      if (seen.has(r.transaction_id)) return false;
-      seen.add(r.transaction_id);
-      return true;
-    });
-  });
+  // The rows the table is showing, only while one of its column filters narrows them; null = all.
+  // Feeding every report back into state stalls the page after hydration, so "no filter" stays null.
+  const [visibleRows, setVisibleRows] = useState<AccountingTxnRow[] | null>(null);
   const [taxonomyState, setTaxonomy] = useState(taxonomy);
   const [explain, setExplain] = useState<AccountingTxnRow | null>(null);
   const { isPending: pending, stage, error, run } = useConsoleAction();
@@ -249,8 +244,6 @@ export function AccountingLedger({
       seen.add(r.transaction_id);
       return true;
     });
-    // The table reports its visible rows (forecast included) whenever its data changes;
-    // resetting `filtered` here would run after that report and drop the forecast rows.
     setRows(unique);
   }, [initialRows]);
 
@@ -258,6 +251,8 @@ export function AccountingLedger({
     setTaxonomy(taxonomy);
   }, [taxonomy]);
 
+  const hasForecast = Boolean(forecast);
+  const forecastRows = forecast?.rows;
   const tableData = useMemo(() => {
     const seen = new Set<string>();
     const actual = rows
@@ -266,26 +261,32 @@ export function AccountingLedger({
         seen.add(r.transaction_id);
         return true;
       })
-      .map((r) => (forecast ? { ...r, kind_label: "Actual", certainty_label: "—" } : r));
-    return forecast ? [...actual, ...forecast.rows] : actual;
-  }, [rows, forecast]);
+      .map((r) => (hasForecast ? { ...r, kind_label: "Actual", certainty_label: "—" } : r));
+    return hasForecast ? [...actual, ...(forecastRows ?? [])] : actual;
+    // `forecast` is a new object every render; only its rows decide the table's data, and a new
+    // array here makes the table report "new" visible rows forever.
+  }, [rows, hasForecast, forecastRows]);
 
-  const onFilteredRowsChange = useCallback((next: AccountingTxnRow[]) => {
-    setFiltered((prev) => {
-      if (
-        prev.length === next.length &&
-        prev.every((r, i) => r.transaction_id === next[i]?.transaction_id && r === next[i])
-      ) {
-        return prev;
-      }
-      return next;
-    });
-  }, []);
+  const totalRows = tableData.length;
+  const onFilteredRowsChange = useCallback(
+    (next: AccountingTxnRow[]) => {
+      setVisibleRows((prev) => {
+        if (next.length === totalRows) return null;
+        if (prev && prev.length === next.length && prev.every((r, i) => r === next[i])) return prev;
+        return next;
+      });
+    },
+    [totalRows],
+  );
 
-  const chartRows = useMemo(() => {
-    const visibleIds = new Set(filtered.map((r) => r.transaction_id));
-    return tableData.filter((r) => !r.excluded && !r.estimate && visibleIds.has(r.transaction_id));
-  }, [tableData, filtered]);
+  const visibleIds = useMemo(
+    () => (visibleRows ? new Set(visibleRows.map((r) => r.transaction_id)) : null),
+    [visibleRows],
+  );
+  const chartRows = useMemo(
+    () => tableData.filter((r) => !r.excluded && !r.estimate && (!visibleIds || visibleIds.has(r.transaction_id))),
+    [tableData, visibleIds],
+  );
 
   const kpis = useMemo(() => moneyTotals(chartRows), [chartRows]);
   const cashFlow = kpis.earned - kpis.spend;
@@ -294,9 +295,8 @@ export function AccountingLedger({
   const showForecast = Boolean(forecast?.months.length) && grain === "month" && !asPct;
   const forecastSpendRows = useMemo(() => {
     if (!showForecast) return [];
-    const visibleIds = new Set(filtered.map((r) => r.transaction_id));
-    return tableData.filter((r) => r.estimate && visibleIds.has(r.transaction_id));
-  }, [showForecast, tableData, filtered]);
+    return tableData.filter((r) => r.estimate && (!visibleIds || visibleIds.has(r.transaction_id)));
+  }, [showForecast, tableData, visibleIds]);
   const categoryChartBase = useMemo(
     () => spendByCategoryGrain(chartRows, grain, spendChartGrain, forecastSpendRows),
     [chartRows, grain, spendChartGrain, forecastSpendRows],

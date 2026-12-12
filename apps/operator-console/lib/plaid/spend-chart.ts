@@ -118,7 +118,7 @@ export function spendByCategoryGrain(
     };
   });
 
-  const rest = [...totals.entries()]
+  const rest = [...ranking.entries()]
     .filter(([label]) => !topSet.has(label))
     .sort((a, b) => b[1] - a[1])
     .map(([label, amount]) => ({ label, amount: round2(amount) }));

@@ -1,6 +1,6 @@
-import { Check, CircleDot, MousePointerClick, Play, Plus, Search, Send, UserPlus, X } from "lucide-react";
+import { Check, ChevronDown, CircleDot, MousePointerClick, Play, Plus, Search, Send, UserPlus, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { Avatar, Button, cx, firstName, inputClass, Sheet, Tick, time } from "./ui";
+import { addDays, Avatar, Button, cx, type DoneWindow, firstName, inputClass, Sheet, Tick, time } from "./ui";
 
 /** The pieces every list in the app is built from (a store's shifts, a project), so they look and work alike. */
 
@@ -381,65 +381,179 @@ export const matchesWords = (words: string[], ...text: (string | null | undefine
   return words.every((w) => hay.includes(w));
 };
 
-/** All / Mine / Unassigned with counts, and Hide done. `children` go beside Hide done. */
-export function FilterBar<F extends string>({ options, value, onChange, hideDone, onHideDone, children }: {
+const SEGMENT = "min-h-9 whitespace-nowrap rounded-md px-2.5 text-sm font-medium transition sm:px-3";
+const segmentTone = (on: boolean) => (on ? "bg-card text-foreground shadow-card" : "text-muted-foreground hover:text-foreground");
+
+/** The last segment of the filter tabs: "Person ▾" opens the list of people; once one is picked the segment
+ * shows their name and count and is the lit one. Another tab puts it back. */
+export function PersonSegment({ people, value, active, n, onPick }: {
+  people: { id: string; label: string }[];
+  value: string;
+  active: boolean;
+  n: number;
+  onPick: (id: string) => void;
+}) {
+  const picked = people.find((p) => p.id === value);
+  return (
+    <span className={cx(SEGMENT, "relative flex items-center gap-1 focus-within:outline-2 focus-within:outline-ring", segmentTone(active))}>
+      {active && picked ? (
+        <>
+          {picked.label} <span className="tabular-nums opacity-60">{n}</span>
+        </>
+      ) : (
+        "Person"
+      )}
+      <ChevronDown aria-hidden className="size-3.5 opacity-60" />
+      <select
+        aria-label="Show one person's tasks"
+        value={picked ? value : ""}
+        onChange={(e) => onPick(e.target.value)}
+        className="absolute inset-0 size-full cursor-pointer opacity-0"
+      >
+        <option value="" disabled>
+          Pick a person
+        </option>
+        {people.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.label}
+          </option>
+        ))}
+      </select>
+    </span>
+  );
+}
+
+/** All / Mine / Unassigned with counts, plus `extra` (the person segment) in the same group so who is doing
+ * it is one choice. `children` (the narrowings) share one row that fills a phone's width; `below` is a
+ * full-width line under it, such as the Done date range. */
+export function FilterBar<F extends string>({ options, value, onChange, extra, children, below }: {
   options: { id: F; label: string; n: number }[];
   value: F;
   onChange: (f: F) => void;
-  hideDone: boolean;
-  onHideDone: (on: boolean) => void;
+  extra?: ReactNode;
   children?: ReactNode;
+  below?: ReactNode;
 }) {
   return (
-    <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-      <div role="group" aria-label="Show" className="flex gap-1 rounded-lg bg-muted p-1">
-        {options.map((f) => (
-          <button
-            key={f.id}
-            aria-pressed={value === f.id}
-            onClick={() => onChange(f.id)}
-            className={cx("min-h-9 rounded-md px-3 text-sm font-medium transition", value === f.id ? "bg-card text-foreground shadow-card" : "text-muted-foreground hover:text-foreground")}
-          >
-            {f.label} <span className="tabular-nums opacity-60">{f.n}</span>
-          </button>
-        ))}
+    <div className="mb-3 space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div role="group" aria-label="Show" className="flex max-w-full gap-0.5 rounded-lg bg-muted p-1 sm:gap-1">
+          {options.map((f) => (
+            <button key={f.id} aria-pressed={value === f.id} onClick={() => onChange(f.id)} className={cx(SEGMENT, segmentTone(value === f.id))}>
+              {f.label} <span className="tabular-nums opacity-60">{f.n}</span>
+            </button>
+          ))}
+          {extra}
+        </div>
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">{children}</div>
       </div>
-      <div className="flex items-center gap-3">
-        <label className="flex min-h-9 items-center gap-2 text-sm text-muted-foreground">
-          <input type="checkbox" checked={hideDone} onChange={(e) => onHideDone(e.target.checked)} className="size-4 accent-primary" />
-          Hide done
-        </label>
-        {children}
-      </div>
+      {below}
     </div>
   );
 }
 
-/** A narrowing beside the filter tabs (who, priority). The first option shows everything; any other is
- * highlighted so a narrowed list is never mistaken for the whole one. */
-export function FilterSelect<V extends string>({ label, value, options, onChange }: {
+/** A narrowing beside the filter tabs (who, priority, done). `plain` (the first option unless given) is the
+ * resting choice; any other is highlighted so a narrowed list is never mistaken for the whole one. */
+export function FilterSelect<V extends string>({ label, value, options, onChange, plain }: {
   label: string;
   value: V;
   options: { id: V; label: string }[];
   onChange: (v: V) => void;
+  plain?: V;
 }) {
-  const narrowed = value !== options[0]?.id;
+  const narrowed = value !== (plain ?? options[0]?.id);
   return (
-    <select
-      aria-label={label}
+    <span className="relative flex min-w-0 flex-auto sm:flex-none">
+      <select
+        aria-label={label}
+        value={value}
+        onChange={(e) => onChange(e.target.value as V)}
+        className={cx(
+          "h-10 w-full min-w-0 cursor-pointer appearance-none truncate rounded-lg border bg-card pl-3 pr-7 text-sm font-medium shadow-card transition focus-visible:outline-2 focus-visible:outline-ring sm:w-auto",
+          narrowed ? "border-primary bg-primary/5 text-primary" : "border-border text-foreground hover:bg-muted/60",
+        )}
+      >
+        {options.map((o) => (
+          <option key={o.id} value={o.id}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+      <ChevronDown aria-hidden className={cx("pointer-events-none absolute right-2 top-1/2 size-4 -translate-y-1/2", narrowed ? "text-primary" : "text-muted-foreground")} />
+    </span>
+  );
+}
+
+const DONE_WINDOWS: { id: DoneWindow; label: string }[] = [
+  { id: "hide", label: "Hide done" },
+  { id: "1", label: "Done · 1 day" },
+  { id: "3", label: "Done · 3 days" },
+  { id: "7", label: "Done · 7 days" },
+  { id: "custom", label: "Done · dates" },
+  { id: "all", label: "All done" },
+];
+
+/** Which done work to list beside the open work, which always shows. Picking dates starts at the last
+ * week up to today. */
+export function DoneFilter({ value, onChange, from, onRange, today, plain }: {
+  value: DoneWindow;
+  onChange: (w: DoneWindow) => void;
+  from: string;
+  onRange: (from: string, to: string) => void;
+  today: string;
+  plain: DoneWindow;
+}) {
+  return (
+    <FilterSelect
+      label="Done tasks"
       value={value}
-      onChange={(e) => onChange(e.target.value as V)}
-      className={cx(
-        "min-h-9 max-w-40 rounded-lg border bg-card px-2 text-sm font-medium transition focus-visible:outline-2 focus-visible:outline-ring",
-        narrowed ? "border-primary text-primary" : "border-border text-muted-foreground hover:text-foreground",
-      )}
-    >
-      {options.map((o) => (
-        <option key={o.id} value={o.id}>
-          {o.label}
-        </option>
-      ))}
-    </select>
+      plain={plain}
+      options={DONE_WINDOWS}
+      onChange={(w) => {
+        if (w === "custom" && !from) onRange(addDays(today, -6), today);
+        onChange(w);
+      }}
+    />
+  );
+}
+
+/** The Done date range: From is any past day, To is today unless moved back. */
+export function DoneRange({ from, to, today, onRange }: { from: string; to: string; today: string; onRange: (from: string, to: string) => void }) {
+  const box = "h-10 w-full min-w-0 rounded-lg border border-border bg-card px-2 text-sm text-foreground sm:w-40";
+  const caption = "flex h-5 items-center justify-between text-xs font-medium text-muted-foreground";
+  return (
+    <div className="fade grid grid-cols-2 gap-2 rounded-xl bg-muted p-2 sm:ml-auto sm:flex sm:w-fit sm:items-end">
+      <div className="min-w-0">
+        <div className={caption}>Done from</div>
+        <input
+          type="date"
+          aria-label="Done from"
+          value={from}
+          max={to || today}
+          onChange={(e) => onRange(e.target.value, to && e.target.value > to ? e.target.value : to)}
+          className={box}
+        />
+      </div>
+      <div className="min-w-0">
+        <div className={caption}>
+          To
+          {to !== today && (
+            <button onClick={() => onRange(from, today)} className="rounded px-1 text-primary hover:underline">
+              Today
+            </button>
+          )}
+        </div>
+        <input
+          type="date"
+          aria-label="Done to"
+          value={to}
+          min={from || undefined}
+          max={today}
+          onChange={(e) => onRange(from, e.target.value || today)}
+          className={box}
+        />
+      </div>
+    </div>
   );
 }
 

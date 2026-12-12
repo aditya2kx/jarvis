@@ -5,13 +5,13 @@ import { CountForm } from "./Count";
 import { FeedbackButton } from "./Feedback";
 import { ProjectSwitch, storeKey, usePlaces } from "./Projects";
 import { shrink } from "./Photos";
-import { AddRow, DetailPane, FilterBar, FilterSelect, matchesWords, SearchBox, searchWords, TaskRow } from "./parts";
+import { AddRow, DetailPane, DoneFilter, DoneRange, FilterBar, matchesWords, SearchBox, searchWords, TaskRow } from "./parts";
 import { PersonPicker } from "./People";
 import { applyPending, flush, loadQueue, push, type Pending } from "./queue";
 import { setWhere, track } from "./steps";
 import { TaskDetail } from "./TaskDetail";
 import { blankDraft, TaskForm, type TaskDraft } from "./TaskForm";
-import { addDays, Avatar, Button, cx, dayLabel, firstName, Notice, shiftTone, time, Toast, updatedLabel, updatedWithinOk, useWide } from "./ui";
+import { addDays, Avatar, Button, cx, dayLabel, doneShown, type DoneWindow, firstName, Notice, shiftTone, time, Toast, updatedLabel, useWide } from "./ui";
 
 const REFRESH_MS = 60 * 1000;
 const TOAST_MS = 2800;
@@ -29,16 +29,6 @@ function cheer(key: string) {
 
 const FILTERS = ["all", "mine", "unassigned"] as const;
 type Filter = (typeof FILTERS)[number];
-/** How far back `updated_at` may be to stay on the list. */
-const UPDATED = ["any", "1", "3", "7", "custom"] as const;
-type UpdatedWindow = (typeof UPDATED)[number];
-const UPDATED_LABEL: Record<UpdatedWindow, string> = {
-  any: "Updated · any time",
-  "1": "Updated · last day",
-  "3": "Updated · last 3 days",
-  "7": "Updated · last 7 days",
-  custom: "Updated · custom…",
-};
 
 const cacheKey = (date: string) => `st.day.${date}`;
 const readCache = (date: string): Day | null => JSON.parse(localStorage.getItem(cacheKey(date)) ?? "null");
@@ -79,10 +69,9 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
   const [queue, setQueue] = useState<Pending[]>(loadQueue);
   const [shift, setShift] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
-  const [hideDone, setHideDone] = useState(false);
-  const [updatedWithin, setUpdatedWithin] = useState<UpdatedWindow>("any");
-  const [customFrom, setCustomFrom] = useState("");
-  const [customTo, setCustomTo] = useState("");
+  const [doneWindow, setDoneWindow] = useState<DoneWindow>("all");
+  const [doneFrom, setDoneFrom] = useState("");
+  const [doneTo, setDoneTo] = useState("");
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
   const [query, setQuery] = useState("");
   const [unfolded, setUnfolded] = useState<Set<string>>(() => new Set());
@@ -139,7 +128,7 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
 
   useEffect(() => {
     setPicked(new Set());
-  }, [activeShift, filter, updatedWithin, hideDone]);
+  }, [activeShift, filter, doneWindow]);
   const tasks = useMemo(() => (day ? day.tasks.filter((t) => t.shift === activeShift) : []), [day, activeShift]);
   const scheduled = useMemo(() => new Set(Object.values(day?.teams ?? {}).flatMap((team) => team.map((m) => m.id ?? ""))), [day]);
   const openTask = day?.tasks.find((t) => t.id === open) ?? null;
@@ -242,7 +231,11 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
       return next;
     });
 
-  const updatedOk = (t: Task) => updatedWithinOk(t.updated_at, updatedWithin, customFrom, customTo);
+  const doneOk = (t: Task) => doneShown(t.status !== "open", t.completed_at || t.updated_at, doneWindow, doneFrom, doneTo);
+  const setRange = (from: string, to: string) => {
+    setDoneFrom(from);
+    setDoneTo(to);
+  };
 
   const bulkDone = () => {
     const chosen = tasks.filter((t) => picked.has(t.id) && t.status === "open" && !isPlanned(t));
@@ -321,8 +314,7 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
   const matches = (t: Task) =>
     found(t) &&
     (filter === "all" || (filter === "mine" ? t.assignee_id === me : !t.assignee_id)) &&
-    (!hideDone || t.status === "open") &&
-    updatedOk(t);
+    doneOk(t);
   const shows = (t: Task) => matches(t) || childrenOf(t.id).some(matches);
   // Groups start folded; one opens by itself when only its steps match the search or filter.
   const isOpen = (t: Task) => unfolded.has(t.id) || ((words.length > 0 || !matches(t)) && childrenOf(t.id).some(matches));
@@ -543,27 +535,19 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
             options={FILTERS.filter((f) => !(shop && f === "mine")).map((f) => ({ id: f, label: labels[f], n: counts[f] }))}
             value={filter}
             onChange={setFilter}
-            hideDone={hideDone}
-            onHideDone={setHideDone}
+            below={doneWindow === "custom" && <DoneRange from={doneFrom} to={doneTo} today={boot.today} onRange={setRange} />}
           >
-            <FilterSelect
-              label="Updated"
-              value={updatedWithin}
-              options={UPDATED.map((id) => ({ id, label: UPDATED_LABEL[id] }))}
-              onChange={setUpdatedWithin}
+            <DoneFilter
+              value={doneWindow}
+              onChange={(w) => {
+                track("action", `done ${w}`);
+                setDoneWindow(w);
+              }}
+              from={doneFrom}
+              onRange={setRange}
+              today={boot.today}
+              plain="all"
             />
-            {updatedWithin === "custom" && (
-              <span className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-                <label className="flex items-center gap-1">
-                  From
-                  <input type="date" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} className="min-h-9 rounded-lg border border-border bg-card px-2" />
-                </label>
-                <label className="flex items-center gap-1">
-                  To
-                  <input type="date" value={customTo} onChange={(e) => setCustomTo(e.target.value)} className="min-h-9 rounded-lg border border-border bg-card px-2" />
-                </label>
-              </span>
-            )}
             {!readOnly && unassigned.length > 0 && (
               <Button
                 variant="outline"
@@ -663,7 +647,7 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
                       ? `No ${shiftInfo?.label ?? ""} task matches “${query.trim()}”.`
                     : filter === "mine"
                       ? "Nothing here is yours yet. Tap the person icon on a task to take it."
-                      : hideDone && left === 0
+                      : doneWindow === "hide" && left === 0
                         ? "All done for this shift."
                         : "Nothing to show."}
                 </p>

@@ -1,3 +1,7 @@
+## 2026-12-11 — Store Tasks: one Done filter; open work always shows
+
+The Updated filter hid open tasks that had not changed lately. It is now one **Done** control in place of Hide done + Updated, on store days and projects: open and in-progress work always shows; done work by Hide / last 1 / 3 / 7 days / date range (To defaults to today) / All. Who is one choice on projects: All / Mine / Unassigned / Person ▾ replaces the separate Anyone dropdown (Mine + Liz used to show nothing). New project tasks with no due date or priority get a week out and Normal; `admin project-defaults` backfills open ones. Projects open on Done · 7 days, sorted by due date then priority (done below). Filter row redone for phones (no wrapped "Hide done", no cut-off dates).
+
 ## 2026-12-08 — Store Tasks: Updated filter on Leadership (projects)
 
 #591 put Updated (last 1/3/7 days or custom) on the store day list; Leadership `/p/leadership` still had only Anyone + priority. Same filter + Updated meta line now live on project lists; `updated_at` is stamped on create, note and photo too (filter falls back to `created_at`).

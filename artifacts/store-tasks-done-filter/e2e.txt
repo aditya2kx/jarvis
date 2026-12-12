@@ -1,0 +1,11 @@
+Done filter e2e (mock API :8092 + Vite :5176 /p/leadership)
+default (done 7 days): {'old_open': True, 'old_done': False, 'fresh_done': True}
+default order: ['Next Frozen Order', 'Setup Doordash', 'Old open task', 'Freshly finished']
+hide: {'old_open': True, 'old_done': False, 'fresh_done': False}
+done7d: {'old_open': True, 'old_done': False, 'fresh_done': True}
+custom defaults from=2026-12-05 to=2026-12-11 today=2026-12-11
+custom last week: {'old_open': True, 'old_done': False, 'fresh_done': True}
+custom from Oct 1: {'old_open': True, 'old_done': True, 'fresh_done': True}
+all: {'old_open': True, 'old_done': True, 'fresh_done': True}
+who: mine_shows_liz=False person_liz_shows_liz=True person_liz_shows_mine=False mine_pressed=false
+E2E OK

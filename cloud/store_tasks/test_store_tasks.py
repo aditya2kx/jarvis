@@ -1700,3 +1700,36 @@ def test_promote_one_off_to_repeating_removes_the_day_copy(env):
     assert c.delete(f"/v1/tasks/{one['id']}", headers=env.boss_h).status_code == 200
     assert env.tasks.docs.get(st.TASKS, one["id"]) is None
     assert env.tasks.docs.get(st.TEMPLATES, saved["id"]) is not None
+
+
+def test_an_open_project_task_with_no_date_or_priority_gets_a_week_and_normal(env):
+    lee, _ = _project(env)
+    c = env.client  # the clock is Thu Nov 19
+    bare = c.post("/v1/projects/leads/items", json={"items": [{"title": "Bare"}]}, headers=lee).get_json()["items"][0]
+    assert (bare["due"], bare["priority"]) == ("2026-11-26", "normal")
+    set_ = c.post("/v1/projects/leads/items", json={"items": [{"title": "Set", "due": "2026-12-02", "priority": "urgent"}]},
+                  headers=lee).get_json()["items"][0]
+    assert (set_["due"], set_["priority"]) == ("2026-12-02", "urgent")
+    # A repeat's first day replaces a date the app filled in, but not one a person chose.
+    weekly = {"weekdays": [0], "every_weeks": 1, "month_days": [], "start_date": None, "end_date": None}
+    assert c.patch(f"/v1/projects/leads/items/{bare['id']}", json={"repeat": weekly}, headers=lee).get_json()["due"] == "2026-11-23"
+    assert c.patch(f"/v1/projects/leads/items/{set_['id']}", json={"repeat": weekly}, headers=lee).get_json()["due"] == "2026-12-02"
+
+
+def test_filling_defaults_touches_only_open_items_missing_them(env):
+    _project(env)
+    t = tr.Tracker(env.tasks)
+    base = {"project": "leads", "detail": "", "owners": [], "tags": [], "order": 1, "created_by": "cu77",
+            "created_at": "2026-11-01T00:00:00+00:00", "updated_at": "2026-11-01T00:00:00+00:00", "notes": [], "log": []}
+    rows = {"old": {"status": "open", "due": None, "priority": None}, "half": {"status": "in_progress", "due": "2026-12-01", "priority": None},
+            "full": {"status": "open", "due": "2026-12-01", "priority": "low"}, "done": {"status": "done", "due": None, "priority": None}}
+    for k, v in rows.items():
+        env.tasks.docs.set(st.TRACKER_ITEMS, k, {**base, "id": k, "title": k, **v})
+    assert sorted(i["id"] for i in t.fill_defaults("leads")) == ["half", "old"]
+    assert env.tasks.docs.get(st.TRACKER_ITEMS, "old")["due"] is None  # a dry run writes nothing
+    t.fill_defaults("leads", apply=True)
+    old, half, done = (env.tasks.docs.get(st.TRACKER_ITEMS, k) for k in ("old", "half", "done"))
+    assert (old["due"], old["priority"], old["updated_at"]) == ("2026-11-26", "normal", base["updated_at"])
+    assert (half["due"], half["priority"]) == ("2026-12-01", "normal")
+    assert (done["due"], done["priority"]) == (None, None)
+    assert t.fill_defaults("leads") == []

@@ -10,6 +10,7 @@
     python3 -m cloud.store_tasks.admin photo-rules --store palmetto [--apply]
     python3 -m cloud.store_tasks.admin count-sections --store palmetto --channel 8cr6661-737
     python3 -m cloud.store_tasks.admin link-templates --store palmetto
+    python3 -m cloud.store_tasks.admin project-defaults --id leadership [--apply]
     python3 -m cloud.store_tasks.admin project --id leadership --name Leadership \
         --admin "First Last=a@b.com" --member "First Last=c@d.com" --tag Austin --tag Houston
 """
@@ -83,8 +84,12 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("seed", "manager", "account", "cutover", "photo-rules", "count-sections", "link-templates",
-                 "photo-sizes", "project", "copy-templates"):
+                 "photo-sizes", "project", "project-defaults", "copy-templates"):
         sp = sub.add_parser(name)
+        if name == "project-defaults":
+            sp.add_argument("--id", required=True, help="the project's address: /p/<id>")
+            sp.add_argument("--apply", action="store_true", help="write the defaults; without it, only list them")
+            continue
         if name == "project":
             sp.add_argument("--id", required=True, help="the project's address: /p/<id>")
             sp.add_argument("--name", required=True, help="what the project is called")
@@ -189,6 +194,11 @@ def main(argv: list[str] | None = None) -> int:
         for person in people:
             print(person["name"], "Google sign-in:", access.Access(SIGNIN_SERVICE).set(person["email"].lower(), True))
         print(f"project {p['name']!r} at /p/{p['id']}: {len(p['members'])} members")
+    elif args.cmd == "project-defaults":
+        filled = tr.Tracker(tasks).fill_defaults(args.id, args.apply)
+        for i in filled:
+            print(f"{i['status']:<11} due {i['due']} {i['priority']:<7} {i['title'][:70]}")
+        print(f"{'filled' if args.apply else 'would fill'} {len(filled)} open items in {args.id}")
     elif args.cmd == "photo-sizes":
         print(f"made smaller copies of {photo_sizes(tasks, args.store)} photos")
     return 0

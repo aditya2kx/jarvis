@@ -731,6 +731,26 @@ const label = (id: string) =>
     .map((w) => (w.length > 2 ? w[0].toUpperCase() + w.slice(1) : w.toUpperCase()))
     .join(" ");
 
+const dollars = (n: number) => `$${Math.round(Math.abs(n)).toLocaleString("en-US")}`;
+const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const monthShort = (m: string) => MONTH_SHORT[Number(m.slice(5, 7)) - 1] ?? m;
+
+/** The biggest payees in some bank rows, for a line's basis: "Webstaurant $640 · Amazon $410". */
+export function biggestPayees(rows: HistoryTxn[], n = 3): string {
+  const by = new Map<string, number>();
+  for (const t of rows) {
+    if (t.amount >= 0) continue;
+    const raw = t.counterparty?.trim() || "no name";
+    const name = (/orig co name:\s*(.+?)\s+orig id/i.exec(raw)?.[1] ?? raw).slice(0, 28);
+    by.set(name, (by.get(name) ?? 0) + t.amount);
+  }
+  return [...by]
+    .sort((a, b) => a[1] - b[1])
+    .slice(0, n)
+    .map(([name, amount]) => `${name} ${dollars(amount)}`)
+    .join(" · ");
+}
+
 export function cashflowForecast(input: ForecastInput): Forecast {
   const { store, today, history, trendDays, estimates, rules, runsPerMonth, levers = {} } = input;
   const settings: CashSettings = {
@@ -1104,6 +1124,14 @@ export function cashflowForecast(input: ForecastInput): Forecast {
   }
 
   // 5. Food and supplies other than HQ: a share of sales.
+  const cogsBasis = (sub: string, ratio: number, sales: number) => {
+    const past = history.filter((t) => (t.subcategoryId ?? t.categoryId) === sub && recent.includes(month(t.date)));
+    const top = biggestPayees(past);
+    const lately = borrowed
+      ? "Austin's share until this store has 2 months of its own"
+      : `its share of sales over ${recent.map(monthShort).join("–")} (${dollars(sum(past.map((t) => t.amount)))} in the bank)`;
+    return `${(Math.abs(ratio) * 100).toFixed(1)}% of ${dollars(sales)} forecast sales — ${lately}${top ? `. Biggest: ${top}` : ""}`;
+  };
   for (const m of monthsAhead) {
     const s = salesOf(m);
     for (const [sub, r] of Object.entries(ratios.cogs)) {
@@ -1118,7 +1146,7 @@ export function cashflowForecast(input: ForecastInput): Forecast {
         name: `${label(sub)} (forecast)`,
         certainty: "modeled",
         source: "cogs",
-        basis: `${(Math.abs(r.ratio) * 100).toFixed(1)}% of forecast sales`,
+        basis: cogsBasis(sub, r.ratio, s),
       });
     }
   }
@@ -1278,6 +1306,11 @@ export function cashflowForecast(input: ForecastInput): Forecast {
       ? [sum(rows.map((t) => t.amount)) * (daysOpen < 31 ? 1 : 30.4 / daysOpen)]
       : recent.map((m) => sum(rows.filter((t) => month(t.date) === m).map((t) => t.amount)));
     const avg = mean(totals);
+    const lc = label(cat).toLowerCase();
+    const top = biggestPayees(rows);
+    const basis = young
+      ? `${storeName} has been open ${daysOpen} days: ${dollars(totals[0])} of ${lc} spend since ${since}${daysOpen < 31 ? " counted as one month" : ", scaled to a month"} — anything bought once for the opening inflates it${top ? `. Biggest: ${top}` : ""}`
+      : `${recent.map((m, i) => `${monthShort(m)} ${dollars(totals[i])}`).join(" · ")} → ${dollars(avg)} a month of ${lc} spend that no rule or monthly bill covers (those are forecast on their own lines)${top ? `. Biggest: ${top}` : ""}`;
     for (const m of monthsAhead) {
       const part = daysLeft(m) / daysIn(m);
       push({
@@ -1290,9 +1323,7 @@ export function cashflowForecast(input: ForecastInput): Forecast {
         name: `${label(cat)} — other (forecast)`,
         certainty: "modeled",
         source: "irregular",
-        basis: young
-          ? `${storeName} has been open ${daysOpen} days: its ${label(cat).toLowerCase()} spend since ${since}${daysOpen < 31 ? " as one month" : ", scaled to a month"}`
-          : `Average of the last ${recent.length} months' other ${label(cat).toLowerCase()} spend`,
+        basis: part < 1 ? `${basis}; × ${Math.round(part * 100)}% for the days left this month` : basis,
         narrow: young
           ? `Open ${daysOpen} days — add rent and regular bills as rules`
           : `Add known ${label(cat).toLowerCase()} spend as estimates`,

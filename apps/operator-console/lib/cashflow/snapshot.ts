@@ -10,9 +10,9 @@ export type SnapshotRow = Parameters<typeof writeForecastSnapshot>[1][number];
 export function snapshotRows(data: ForecastData): SnapshotRow[] {
   const runs = data.inputs.map((i) => cashflowForecast(i));
   const scopes = [
-    ...runs.map((r, n) => ({ store: data.inputs[n].store as string, months: r.months, history: data.inputs[n].history })),
+    ...runs.map((r, n) => ({ store: data.inputs[n].store as string, months: r.months, history: [...data.inputs[n].history, ...(data.inputs[n].unsorted ?? [])] })),
     ...(runs.length > 1
-      ? [{ store: "texas", months: combine(runs).months, history: data.inputs.flatMap((i) => i.history) }]
+      ? [{ store: "texas", months: combine(runs).months, history: data.inputs.flatMap((i) => [...i.history, ...(i.unsorted ?? [])]) }]
       : []),
   ];
   return scopes.flatMap((s) =>

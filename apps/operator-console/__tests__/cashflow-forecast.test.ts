@@ -524,4 +524,48 @@ describe("estimates not yet in the bank", () => {
     const f = cashflowForecast({ ...base, estimates: [est], history: [...base.history, paid] });
     expect(f.lines.find((l) => l.estimateId === "hq-1")).toBeUndefined();
   });
+
+  it("drops it when the payment is in the bank uncategorized (still pending) at the same amount", () => {
+    const pending = { date: "2026-12-08", amount: -7650, categoryId: "", subcategoryId: null, counterparty: null };
+    const f = cashflowForecast({ ...base, estimates: [est], unsorted: [pending] });
+    expect(f.lines.find((l) => l.estimateId === "hq-1")).toBeUndefined();
+  });
+
+  it("drops one dated later this month that was paid early, and lets one bank row pay only one line", () => {
+    const later = { ...est, id: "hq-2", date: "2026-12-20" };
+    const pending = { date: "2026-12-08", amount: -7650, categoryId: "", subcategoryId: null, counterparty: null };
+    const f = cashflowForecast({ ...base, estimates: [est, later], unsorted: [pending] });
+    expect(f.lines.filter((l) => l.estimateId).map((l) => l.estimateId)).toEqual(["hq-2"]);
+  });
+
+  it("keeps an uncategorized row of another amount from paying it", () => {
+    const other = { date: "2026-12-08", amount: -7000, categoryId: "", subcategoryId: null, counterparty: null };
+    const f = cashflowForecast({ ...base, estimates: [est], unsorted: [other] });
+    expect(f.lines.find((l) => l.estimateId === "hq-1")).toBeDefined();
+  });
+});
+
+describe("rules against this month's bank rows", () => {
+  const rule = { id: "sw", store: "palmetto" as const, name: "Software", categoryId: "marketing_software_tools", subcategoryId: null, counterparty: "Acme Soft", amountCents: -20000, everyMonths: 1, dayOfMonth: 15, startDate: null, endDate: null, enabled: true };
+  const thisMonth = (f: ReturnType<typeof cashflowForecast>) => f.lines.filter((l) => l.ruleId === "sw" && l.month === "2026-12");
+
+  it("drops this month's date when the bill was paid early", () => {
+    const paid = { date: "2026-12-07", amount: -200, categoryId: "marketing_software_tools", subcategoryId: null, counterparty: "ACME SOFT INC" };
+    expect(thisMonth(cashflowForecast({ ...base, rules: [rule], history: [...base.history, paid] }))).toEqual([]);
+  });
+
+  it("drops it when the bill is in the bank uncategorized at the same amount", () => {
+    const pending = { date: "2026-12-09", amount: -200, categoryId: "", subcategoryId: null, counterparty: null };
+    expect(thisMonth(cashflowForecast({ ...base, rules: [rule], unsorted: [pending] }))).toEqual([]);
+  });
+
+  it("carries a date already past and not in the bank to tomorrow", () => {
+    const due = cashflowForecast({ ...base, rules: [{ ...rule, dayOfMonth: 5 }] });
+    expect(thisMonth(due)).toMatchObject([{ date: addDays(TODAY, 1), amount: -200 }]);
+    expect(thisMonth(due)[0].basis).toContain("not in the bank yet");
+  });
+
+  it("forecasts it on its day when nothing has been paid", () => {
+    expect(thisMonth(cashflowForecast({ ...base, rules: [rule] }))).toMatchObject([{ date: "2026-12-15", amount: -200 }]);
+  });
 });

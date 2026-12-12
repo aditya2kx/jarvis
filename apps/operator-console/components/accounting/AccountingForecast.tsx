@@ -144,7 +144,7 @@ export function AccountingForecast({
   const combined = useMemo(() => combine(runs), [runs]);
   const months: ForecastMonth[] = useMemo(
     () =>
-      withMonthToDate(combined.months, inputs.flatMap((i) => i.history), today).map((m) => ({
+      withMonthToDate(combined.months, inputs.flatMap((i) => [...i.history, ...(i.unsorted ?? [])]), today).map((m) => ({
         iso: `${m.month}-01`,
         money_in: m.moneyIn,
         money_out: m.moneyOut,

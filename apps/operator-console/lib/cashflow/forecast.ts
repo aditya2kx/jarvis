@@ -216,6 +216,8 @@ export interface ForecastInput {
   today: string;
   months?: number;
   history: HistoryTxn[];
+  /** Bank rows with no category yet (often still pending): real money, but only used to spot bills already paid. */
+  unsorted?: HistoryTxn[];
   trendDays: TrendDay[];
   /** ADP scheduled hours by day: the last four weeks (to measure overrun) and what's published ahead. */
   scheduledHours?: { date: string; hours: number }[];
@@ -762,17 +764,26 @@ export function cashflowForecast(input: ForecastInput): Forecast {
     lines.push({ ...l, store, month: month(l.date), amount: round2(l.amount), sd: round2(l.sd) });
   };
 
-  // 1. Committed: your estimates and rules. One dated this month but not yet in the bank (a
-  // payment "on its way") still has to land, so it moves to tomorrow.
-  const posted = (e: CashEstimate) =>
-    history.some(
-      (t) =>
-        t.date >= addDays(e.date, -7) &&
-        (t.subcategoryId ?? t.categoryId) === (e.subcategoryId ?? e.categoryId) &&
-        Math.abs(t.amount - e.amountCents / 100) <= Math.abs(e.amountCents / 100) * 0.1,
-    );
-  for (const e of estimates.filter((e) => e.store === store)) {
-    const late = e.date < from && month(e.date) === thisMonth && !posted(e);
+  // 1. Committed: your estimates and rules. One already in the bank — categorized, or still
+  // uncategorized / pending at (almost) the same amount — is actual, not forecast; each bank row
+  // pays one line. One dated this month but not in the bank yet is "on its way" and moves to tomorrow.
+  const unsorted = input.unsorted ?? [];
+  const claimed = new Set<HistoryTxn>();
+  const near = (t: HistoryTxn, amount: number, share: number) => Math.abs(t.amount - amount) <= Math.abs(amount) * share;
+  const sameSub = (t: HistoryTxn, l: { categoryId: string; subcategoryId: string | null }) =>
+    (t.subcategoryId ?? t.categoryId) === (l.subcategoryId ?? l.categoryId);
+  const paidBy = (amount: number, earliest: string, covers: (t: HistoryTxn) => boolean) => {
+    const hit = [...history.filter(covers), ...unsorted.filter((t) => near(t, amount, 0.01))]
+      .filter((t) => !claimed.has(t) && t.date >= earliest && t.date <= today)
+      .sort((a, b) => Math.abs(a.amount - amount) - Math.abs(b.amount - amount))[0];
+    if (hit) claimed.add(hit);
+    return hit;
+  };
+  const myEstimates = estimates.filter((e) => e.store === store).sort((a, b) => a.date.localeCompare(b.date));
+  for (const e of myEstimates) {
+    const amount = e.amountCents / 100;
+    if (e.date <= to && paidBy(amount, addDays(e.date, -7), (t) => sameSub(t, e) && near(t, amount, 0.1))) continue;
+    const late = e.date < from && month(e.date) === thisMonth;
     push({
       id: `estimate:${e.id}`,
       date: late ? from : e.date,
@@ -789,10 +800,17 @@ export function cashflowForecast(input: ForecastInput): Forecast {
   }
   const myRules = rules.filter((r) => r.store === store && r.enabled);
   for (const r of myRules) {
-    for (const d of ruleDates(r, from, to)) {
+    const amount = r.amountCents / 100;
+    for (const d of ruleDates(r, onDay(thisMonth, 1), to)) {
+      if (
+        month(d) === thisMonth &&
+        paidBy(amount, addDays(d, -10), (t) => ruleCovers(r, t) || (sameSub(t, r) && near(t, amount, 0.02)))
+      )
+        continue;
+      const late = d < from;
       push({
         id: `rule:${r.id}:${d}`,
-        date: d,
+        date: late ? from : d,
         amount: r.amountCents / 100,
         sd: 0,
         categoryId: r.categoryId,
@@ -800,7 +818,7 @@ export function cashflowForecast(input: ForecastInput): Forecast {
         name: r.name,
         certainty: "committed",
         source: "rule",
-        basis: `Rule: every ${r.everyMonths === 1 ? "month" : `${r.everyMonths} months`} on day ${r.dayOfMonth}`,
+        basis: `Rule: every ${r.everyMonths === 1 ? "month" : `${r.everyMonths} months`} on day ${r.dayOfMonth}${late ? ` — due ${d}, not in the bank yet` : ""}`,
         ruleId: r.id,
       });
     }
@@ -839,14 +857,10 @@ export function cashflowForecast(input: ForecastInput): Forecast {
       dayOfMonth: day,
       months: seen.length,
     });
+    const who = vendor(rows[0].counterparty);
     const paidThisMonth = sum(
-      history
-        .filter(
-          (t) =>
-            month(t.date) === thisMonth &&
-            t.date <= today &&
-            billKey(t) === key,
-        )
+      [...history.filter((t) => billKey(t) === key), ...unsorted.filter((t) => who && vendor(t.counterparty) === who)]
+        .filter((t) => month(t.date) === thisMonth && t.date <= today)
         .map((t) => t.amount),
     );
     // Three to six charges about a week apart last month: a weekly bill, forecast charge by charge.

@@ -70,14 +70,18 @@ function sixMonthsOut(today: string): string {
  * Business rows only: the Accounting page's exclusions (internal, transfers, owner money). Before
  * the last `HISTORY_MONTHS`, only bills of $250+ a yearly bill could be (the page re-runs this).
  */
-async function storeHistory(store: StoreId, today: string): Promise<HistoryTxn[]> {
+async function storeHistory(
+  store: StoreId,
+  today: string,
+): Promise<{ history: HistoryTxn[]; unsorted: HistoryTxn[] }> {
   const [rows, nodes] = await Promise.all([
     plaidTransactions({ start: monthStart(today, YEARLY_MONTHS), end: today, label: "", preset: "custom" }, store),
     plaidTaxonomyNodes(store),
   ]);
   const tax = nodes.map((n) => ({ id: n.id, parent_id: n.parent_id, exclude_from_accounting: n.exclude_from_accounting ?? null }));
   const recentFrom = monthStart(today, HISTORY_MONTHS);
-  return rows.flatMap((t) => {
+  const unsorted: HistoryTxn[] = [];
+  const history = rows.flatMap((t) => {
     const categoryId = t.override_category_id || t.category_id;
     const subcategoryId = t.override_subcategory_id || t.subcategory_id || null;
     const excluded = excludedFromAccountingRollup({
@@ -86,17 +90,19 @@ async function storeHistory(store: StoreId, today: string): Promise<HistoryTxn[]
       isInternal: Boolean(t.is_internal),
       categoryId,
     });
-    if (excluded || !categoryId) return [];
     const row: HistoryTxn = {
       date: String(t.date).slice(0, 10),
       amount: -(t.amount ?? 0),
-      categoryId,
+      categoryId: categoryId ?? "",
       subcategoryId,
       counterparty: (t.merchant_name || t.counterparty_name || t.name || "").trim() || null,
     };
+    if (!categoryId && !t.is_internal && row.date >= monthStart(today, 1)) unsorted.push(row);
+    if (excluded || !categoryId) return [];
     if (row.date < recentFrom && (row.amount > -250 || !row.counterparty || modeledElsewhere(row))) return [];
     return [row];
   });
+  return { history, unsorted };
 }
 
 /** Everything the forecast needs for these stores; Houston borrows Austin's ratios while it is new. */
@@ -111,7 +117,7 @@ export async function loadForecast(stores: StoreId[]): Promise<ForecastData> {
     loadTexasHq(sixMonthsOut(today)),
     Promise.all(
       want.map(async (store) => {
-        const [history, trendDays, rules, scheduledHours, channels] = await Promise.all([
+        const [{ history, unsorted }, trendDays, rules, scheduledHours, channels] = await Promise.all([
           storeHistory(store, today),
           laborTrendDays(today, TREND_DAYS, store),
           currentScheduleRules(store),
@@ -126,7 +132,7 @@ export async function loadForecast(stores: StoreId[]): Promise<ForecastData> {
           collected: Number(c.collected),
           fees: Number(c.fees),
         }));
-        return { store, history, trendDays, scheduledHours, channelDays, staffing: rules.rules.staffing };
+        return { store, history, unsorted, trendDays, scheduledHours, channelDays, staffing: rules.rules.staffing };
       }),
     ),
     cashSnapshotsForClosedMonths(stores.length > 1 ? "texas" : stores[0]),
@@ -184,6 +190,7 @@ export async function loadForecast(stores: StoreId[]): Promise<ForecastData> {
       store: p.store,
       today,
       history: p.history,
+      unsorted: p.unsorted,
       trendDays: p.trendDays,
       scheduledHours: p.scheduledHours.map((r) => ({ date: r.date, hours: Number(r.hours) })),
       staffing: staffingOf(p),
@@ -197,7 +204,7 @@ export async function loadForecast(stores: StoreId[]): Promise<ForecastData> {
       priors: p.store === "palmetto" ? undefined : priors,
       freight: freightFor?.store === p.store ? freightFor : undefined,
     }));
-  const actual = actualByMonth(inputs.flatMap((i) => i.history));
+  const actual = actualByMonth(inputs.flatMap((i) => [...i.history, ...(i.unsorted ?? [])]));
   const trackRecord = snapshots.map((r) => ({
     month: r.month,
     snapshotDate: r.snapshot_date,

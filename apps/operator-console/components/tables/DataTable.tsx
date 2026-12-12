@@ -62,6 +62,7 @@ import { OK_BADGE_CLASS, runTone, WARN_BADGE_CLASS } from "@/lib/run-status";
 import {
   facetedMultiOptions,
   filterTextOrMulti,
+  type FilterGroup,
 } from "@/lib/tables/column-filter";
 import {
   accumulateDomPinOffsets,
@@ -116,6 +117,8 @@ declare module "@tanstack/react-table" {
     filterable?: boolean;
     /** text (default) or multi-select checkboxes for categorical columns. */
     filterVariant?: "text" | "multi";
+    /** Multi-select choices are groups of the cell value (`month`: an ISO date's YYYY-MM). */
+    filterGroup?: FilterGroup;
     /** Allow multi-line cell text (overrides table `whitespace-nowrap`). */
     wrap?: boolean;
     /** Cap column width in px (use with `wrap` for long ACH/description strings). */
@@ -294,8 +297,9 @@ function filterIncludesString(
   row: { getValue: (columnId: string) => unknown },
   columnId: string,
   filterValue: unknown,
+  groups: Partial<Record<string, FilterGroup>> = {},
 ): boolean {
-  return filterTextOrMulti(row.getValue(columnId), filterValue);
+  return filterTextOrMulti(row.getValue(columnId), filterValue, groups[columnId]);
 }
 
 /** Compact trigger + floating checklist (Linear / Airtable faceted filter). */
@@ -719,6 +723,16 @@ export function DataTable<TData>({
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
   const [rowLimit, setRowLimit] = useState(TABLE_PAGE);
 
+  const filterGroups = useMemo(() => {
+    const out: Partial<Record<string, FilterGroup>> = {};
+    for (const col of columns) {
+      const id = (col as { accessorKey?: string; id?: string }).accessorKey || (col as { id?: string }).id;
+      const group = col.meta?.filterGroup;
+      if (id && group) out[id] = group;
+    }
+    return out;
+  }, [columns]);
+
   const table = useReactTable({
     data,
     columns,
@@ -734,7 +748,7 @@ export function DataTable<TData>({
     onColumnFiltersChange: setColumnFilters,
     enableColumnFilters,
     defaultColumn: {
-      filterFn: filterIncludesString,
+      filterFn: (row, id, value) => filterIncludesString(row, id, value, filterGroups),
       enableColumnFilter: enableColumnFilters,
     },
   });
@@ -799,10 +813,10 @@ export function DataTable<TData>({
       if (meta?.filterVariant !== "multi") continue;
 
       const selected = columnFilters.find((f) => f.id === id)?.value;
-      map.set(id, facetedMultiOptions(rows, id, columnFilters, selected));
+      map.set(id, facetedMultiOptions(rows, id, columnFilters, selected, filterGroups));
     }
     return map;
-  }, [columns, data, enableColumnFilters, columnFilters]);
+  }, [columns, data, enableColumnFilters, columnFilters, filterGroups]);
 
   // Drop multi-select choices that no longer appear in the faceted option set
   // (e.g. subcategory after narrowing Category).
@@ -1082,6 +1096,11 @@ export function DataTable<TData>({
                               columnId={header.column.id}
                               label={String(header.column.columnDef.header)}
                               options={multiOptionsByCol.get(header.column.id) || []}
+                              formatOption={
+                                meta?.filterGroup === "month"
+                                  ? (v) => formatBucket(`${v}-01`, "month")
+                                  : undefined
+                              }
                               value={
                                 Array.isArray(header.column.getFilterValue())
                                   ? (header.column.getFilterValue() as string[])

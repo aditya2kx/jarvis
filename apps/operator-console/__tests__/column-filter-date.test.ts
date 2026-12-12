@@ -23,4 +23,11 @@ describe("typed filters on ISO dates", () => {
     ];
     expect(facetedMultiOptions(rows, "kind", [{ id: "date", value: "dec" }])).toEqual(["Actual", "Estimate"]);
   });
+
+  it("offers and matches ISO dates by month when the column groups by month", () => {
+    const rows = [{ date: "2026-12-12" }, { date: "2026-12-10" }, { date: "2027-01-08" }];
+    expect(facetedMultiOptions(rows, "date", [], undefined, { date: "month" })).toEqual(["2026-12", "2027-01"]);
+    expect(filterTextOrMulti("2026-12-12", ["2026-12"], "month")).toBe(true);
+    expect(filterTextOrMulti("2027-01-08", ["2026-12"], "month")).toBe(false);
+  });
 });

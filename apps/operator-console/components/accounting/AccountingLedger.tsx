@@ -667,7 +667,7 @@ export function AccountingLedger({
       {
         accessorKey: "date",
         header: "Date",
-        meta: { format: { kind: "date" }, filterable: true, width: 88 },
+        meta: { format: { kind: "date" }, filterable: true, filterVariant: "multi", filterGroup: "month", width: 104 },
       },
       {
         accessorKey: "from_account",

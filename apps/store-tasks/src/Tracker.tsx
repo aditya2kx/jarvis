@@ -3,13 +3,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, ApiError, device, isOffline, PRIORITIES, type Priority, type Project, type TrackerDraft, type TrackerItem } from "./api";
 import { GoogleSignIn } from "./App";
 import { FeedbackButton } from "./Feedback";
-import { AddRow, DetailPane, DoneBar, FilterBar, FilterSelect, matchesWords, Notes, SearchBox, searchWords, Section, TaskRow, TaskSteps, WhoButton } from "./parts";
+import { AddRow, DetailPane, DoneBar, DoneFilter, DoneRange, FilterBar, FilterSelect, matchesWords, Notes, PersonSegment, SearchBox, searchWords, Section, TaskRow, TaskSteps, WhoButton } from "./parts";
 import { PersonPicker } from "./People";
 import { AddPhotos, PhotoGrid } from "./Photos";
 import { ProjectSwitch, usePlaces } from "./Projects";
 import { RepeatFields, repeatLabel } from "./Repeat";
 import { setWhere, track } from "./steps";
-import { Avatar, Button, cx, dayLabel, Field, firstName, Input, inputClass, Notice, Sheet, time, updatedLabel, updatedWithinOk, useWide } from "./ui";
+import { Avatar, Button, cx, dayLabel, doneShown, type DoneWindow, Field, firstName, Input, inputClass, Notice, Sheet, time, updatedLabel, useWide } from "./ui";
 
 const said = (e: unknown, offline: string) => (isOffline(e) ? offline : (e as Error).message);
 const when = (iso: string) =>
@@ -46,19 +46,10 @@ const priorityRank = (i: TrackerItem) => (i.priority ? PRIORITY[i.priority].rank
 type PriorityPick = "any" | Priority | "none";
 
 const FILTERS = ["all", "mine", "unassigned"] as const;
-type Filter = (typeof FILTERS)[number];
-const FILTER_LABEL: Record<Filter, string> = { all: "All", mine: "Mine", unassigned: "Unassigned" };
-/** Same windows as the store day list — last N days or a custom Chicago From/To. */
-const UPDATED = ["any", "1", "3", "7", "custom"] as const;
-type UpdatedWindow = (typeof UPDATED)[number];
-const UPDATED_LABEL: Record<UpdatedWindow, string> = {
-  any: "Updated · any time",
-  "1": "Updated · last day",
-  "3": "Updated · last 3 days",
-  "7": "Updated · last 7 days",
-  custom: "Updated · custom…",
-};
-/** Prefer last change; fall back to created so older items without updated_at still filter. */
+/** Who is doing it is one choice: a tab, or one person's id. */
+type Filter = string;
+const FILTER_LABEL: Record<(typeof FILTERS)[number], string> = { all: "All", mine: "Mine", unassigned: "Unassigned" };
+/** Prefer last change; fall back to created for older items without updated_at. */
 const touchedAt = (i: TrackerItem) => i.updated_at || i.created_at;
 
 /** A private project: the same list, detail and people picker as a store's day, apart from the stores. */
@@ -67,13 +58,11 @@ export function ProjectScreen({ id, signInError }: { id: string; signInError: st
   const [door, setDoor] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("mine");
-  // A project never starts over like a day does, so what is done stays out of the way unless asked for.
-  const [hideDone, setHideDone] = useState(true);
-  const [who, setWho] = useState("anyone");
+  // A project never starts over like a day does, so only the last week of done work stays in view.
+  const [doneWindow, setDoneWindow] = useState<DoneWindow>("7");
   const [priority, setPriority] = useState<PriorityPick>("any");
-  const [updatedWithin, setUpdatedWithin] = useState<UpdatedWindow>("any");
-  const [customFrom, setCustomFrom] = useState("");
-  const [customTo, setCustomTo] = useState("");
+  const [doneFrom, setDoneFrom] = useState("");
+  const [doneTo, setDoneTo] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [picking, setPicking] = useState<TrackerItem | null>(null);
   const [adding, setAdding] = useState<TrackerDraft[] | null>(null);
@@ -104,10 +93,15 @@ export function ProjectScreen({ id, signInError }: { id: string; signInError: st
       });
   }, [id, signInError]);
   useEffect(load, [load]);
-  useEffect(() => setWhere({ screen: `Project · ${FILTER_LABEL[filter]}`, task_id: open ?? undefined }), [filter, open]);
-  useEffect(() => {
-    track("action", `updated ${updatedWithin}${hideDone ? "" : " + show done"}`);
-  }, [updatedWithin, hideDone]);
+  useEffect(() => setWhere({ screen: `Project · ${FILTER_LABEL[filter as keyof typeof FILTER_LABEL] ?? "Person"}`, task_id: open ?? undefined }), [filter, open]);
+  const pickDone = (w: DoneWindow) => {
+    track("action", `done ${w}`);
+    setDoneWindow(w);
+  };
+  const setRange = (from: string, to: string) => {
+    setDoneFrom(from);
+    setDoneTo(to);
+  };
 
   const put = (item: TrackerItem) => setData((d) => d && { ...d, items: d.items.map((i) => (i.id === item.id ? item : i)) });
   const save = async (item: TrackerItem, patch: Partial<TrackerDraft>, offline: string) => {
@@ -157,18 +151,21 @@ export function ProjectScreen({ id, signInError }: { id: string; signInError: st
   const me = data.me;
   const words = searchWords(query);
   const found = (i: TrackerItem) => matchesWords(words, i.title, i.detail);
-  const updatedOk = (i: TrackerItem) => updatedWithinOk(touchedAt(i), updatedWithin, customFrom, customTo);
   const narrowed = (i: TrackerItem) =>
-    (who === "anyone" || i.owners.includes(who)) &&
-    (priority === "any" || (priority === "none" ? !i.priority : i.priority === priority)) &&
-    updatedOk(i);
-  const inFilter = (i: TrackerItem, f: Filter) => narrowed(i) && (f === "all" || (f === "mine" ? i.owners.includes(me) : !i.owners.length));
-  const visible = (i: TrackerItem) => !hideDone || i.status !== "done" || justDone.has(i.id);
-  const counts = Object.fromEntries(FILTERS.map((f) => [f, data.items.filter((i) => found(i) && visible(i) && inFilter(i, f)).length])) as Record<Filter, number>;
-  // Grouped by who is doing it, in the order the members are listed; no one last.
-  const order = data.members.map((m) => m.id);
-  const rank = (i: TrackerItem) => (i.owners.length ? Math.min(...i.owners.map((o) => order.indexOf(o))) * 10 + i.owners.length : 1e6);
-  const shown = data.items.filter((i) => found(i) && visible(i) && inFilter(i, filter)).sort((a, b) => rank(a) - rank(b) || priorityRank(a) - priorityRank(b));
+    (priority === "any" || (priority === "none" ? !i.priority : i.priority === priority));
+  const inFilter = (i: TrackerItem, f: Filter) =>
+    narrowed(i) && (f === "all" || (f === "mine" ? i.owners.includes(me) : f === "unassigned" ? !i.owners.length : i.owners.includes(f)));
+  const person = !(FILTERS as readonly string[]).includes(filter);
+  const others = data.members.filter((m) => m.id !== me).map((m) => ({ id: m.id, label: firstName(m.name) }));
+  const visible = (i: TrackerItem) =>
+    justDone.has(i.id) || doneShown(i.status === "done", i.done_at || touchedAt(i), doneWindow, doneFrom, doneTo);
+  const count = (f: Filter) => data.items.filter((i) => found(i) && visible(i) && inFilter(i, f)).length;
+  // Open work first, soonest due first (no date last), then most urgent; done work sits below, newest first.
+  const byDue = (a: TrackerItem, b: TrackerItem) => (a.due ?? "9999").localeCompare(b.due ?? "9999");
+  const order = (a: TrackerItem, b: TrackerItem) =>
+    Number(a.status === "done") - Number(b.status === "done") ||
+    (a.status === "done" ? (b.done_at ?? "").localeCompare(a.done_at ?? "") : byDue(a, b) || priorityRank(a) - priorityRank(b));
+  const shown = data.items.filter((i) => found(i) && visible(i) && inFilter(i, filter)).sort(order);
   const left = data.items.filter((i) => i.status !== "done" && inFilter(i, filter)).length;
   const item = data.items.find((i) => i.id === open) ?? null;
   const switchable = places.length > 1;
@@ -209,37 +206,20 @@ export function ProjectScreen({ id, signInError }: { id: string; signInError: st
       <div className="flex min-h-0 flex-1">
         <main className="min-w-0 flex-1 overflow-y-auto px-4 pb-10 pt-3 sm:px-6">
           <SearchBox query={query} onChange={setQuery} onDone={() => query.trim() && track("action", `search "${query.trim()}"`)} />
-          <FilterBar options={FILTERS.map((f) => ({ id: f, label: FILTER_LABEL[f], n: counts[f] }))} value={filter} onChange={setFilter} hideDone={hideDone} onHideDone={setHideDone}>
-            <FilterSelect
-              label="Who is doing it"
-              value={who}
-              onChange={setWho}
-              options={[{ id: "anyone", label: "Anyone" }, ...data.members.map((m) => ({ id: m.id, label: firstName(m.name) }))]}
-            />
+          <FilterBar
+            options={FILTERS.map((f) => ({ id: f as Filter, label: FILTER_LABEL[f], n: count(f) }))}
+            value={filter}
+            onChange={setFilter}
+            extra={<PersonSegment people={others} value={filter} active={person} n={person ? count(filter) : 0} onPick={setFilter} />}
+            below={doneWindow === "custom" && <DoneRange from={doneFrom} to={doneTo} today={today()} onRange={setRange} />}
+          >
             <FilterSelect<PriorityPick>
               label="Priority"
               value={priority}
               onChange={setPriority}
               options={[{ id: "any", label: "Any priority" }, ...PRIORITIES.map((p) => ({ id: p, label: PRIORITY[p].label })), { id: "none", label: "No priority" }]}
             />
-            <FilterSelect
-              label="Updated"
-              value={updatedWithin}
-              options={UPDATED.map((id) => ({ id, label: UPDATED_LABEL[id] }))}
-              onChange={setUpdatedWithin}
-            />
-            {updatedWithin === "custom" && (
-              <span className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-                <label className="flex items-center gap-1">
-                  From
-                  <input type="date" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} className="min-h-9 rounded-lg border border-border bg-card px-2" />
-                </label>
-                <label className="flex items-center gap-1">
-                  To
-                  <input type="date" value={customTo} onChange={(e) => setCustomTo(e.target.value)} className="min-h-9 rounded-lg border border-border bg-card px-2" />
-                </label>
-              </span>
-            )}
+            <DoneFilter value={doneWindow} onChange={pickDone} from={doneFrom} onRange={setRange} today={today()} plain="7" />
           </FilterBar>
           <p className="mb-2 text-sm text-muted-foreground">
             {left} left · {seenBy}
@@ -276,7 +256,9 @@ export function ProjectScreen({ id, signInError }: { id: string; signInError: st
                     ? `No task matches “${query.trim()}”.`
                     : filter === "mine"
                       ? "Nothing open for you. Tap the person icon on a task to take it."
-                      : hideDone && left === 0
+                      : person
+                        ? `Nothing here for ${others.find((o) => o.id === filter)?.label ?? "them"}.`
+                      : left === 0
                         ? "All done."
                         : "Nothing to show."}
               </li>

@@ -26,6 +26,8 @@ EDITABLE = ("title", "detail", "owners", "tags", "due", "repeat", "priority")
 STATUSES = ("open", "in_progress", "done")
 PRIORITIES = ("urgent", "high", "normal", "low")  # ClickUp's four; unset = no priority
 TZ = ZoneInfo("America/Chicago")  # a project belongs to no store; the leads all work in Texas
+DEFAULT_DUE_DAYS = 7  # an open task with no date is due a week out; no priority means Normal
+DEFAULT_PRIORITY = "normal"
 MAX_LOOKAHEAD_DAYS = 400  # a schedule with no day in the next year (it ended) makes no next copy
 # Photo paths start with this instead of a store id, so no store's photo route can reach them.
 PHOTO_ROOT = "_projects"
@@ -192,6 +194,28 @@ class Tracker:
     def today(self) -> datetime.date:
         return self.tasks.now().astimezone(TZ).date()
 
+    def _default_due(self) -> str:
+        return (self.today() + datetime.timedelta(days=DEFAULT_DUE_DAYS)).isoformat()
+
+    def fill_defaults(self, pid: str, apply: bool = False) -> list[dict]:
+        """Open and in-progress items with no due date or priority get a week out and Normal. Done items and
+        anything already set stay as they are; ``updated_at`` is left alone so the Updated line stays true."""
+        stamp = self.tasks.now().isoformat()
+        changed = []
+        for item in self.docs.query(st.TRACKER_ITEMS, project=pid):
+            if item["status"] == "done":
+                continue
+            fill = {**({} if item.get("due") else {"due": self._default_due(), "due_default": True}),
+                    **({} if item.get("priority") else {"priority": DEFAULT_PRIORITY})}
+            if not fill:
+                continue
+            item = {**item, **fill, "log": (item.get("log") or []) + [
+                {"at": stamp, "by": "defaults", "was": {k: item.get(k) for k in fill}}]}
+            changed.append(item)
+            if apply:
+                self.docs.set(st.TRACKER_ITEMS, item["id"], item)
+        return changed
+
     def parse(self, pid: str, email: str, text: str) -> list[dict]:
         p, me = self.member(pid, email)
         return parse(text or "", p["members"], p.get("tags") or [], me)
@@ -209,6 +233,9 @@ class Tracker:
                 raise svc.Invalid("say what needs doing")
             if fields.get("repeat") and not fields["due"]:
                 fields["due"] = next_due(fields["repeat"], self.today() - datetime.timedelta(days=1))
+            if not fields["due"]:
+                fields.update(due=self._default_due(), due_default=True)
+            fields["priority"] = fields.get("priority") or DEFAULT_PRIORITY
             made.append({"id": f"a{uuid.uuid4().hex[:12]}", "project": pid, **fields, "status": "open",
                          "order": order + n, "created_by": me, "created_at": stamp, "updated_at": stamp,
                          "done_by": None, "done_at": None, "notes": [], "log": []})
@@ -237,8 +264,11 @@ class Tracker:
                 patch.update(started_by=me, started_at=stamp)
             elif status == "open":
                 patch.update(started_by=None, started_at=None)
-        if patch.get("repeat") and not patch.get("due", item.get("due")):
+        # A date the app filled in gives way to a repeat's first day; one a person set does not.
+        if patch.get("repeat") and "due" not in patch and (item.get("due_default") or not item.get("due")):
             patch["due"] = next_due(patch["repeat"], self.today() - datetime.timedelta(days=1))
+        if "due" in patch and patch["due"] != item.get("due"):
+            patch["due_default"] = False
         changed = {k: v for k, v in patch.items() if item.get(k) != v}
         if not changed:
             return item
@@ -248,7 +278,7 @@ class Tracker:
             self._drop_untouched(item["next_id"])
             changed["next_id"] = None
         # What an item said before is kept beside it.
-        entry = {"at": stamp, "by": me, "was": {k: item.get(k) for k in changed if k not in ("done_by", "done_at", "started_by", "started_at", "next_id")}}
+        entry = {"at": stamp, "by": me, "was": {k: item.get(k) for k in changed if k not in ("done_by", "done_at", "started_by", "started_at", "next_id", "due_default")}}
         item = {**item, **changed, "updated_at": stamp, "updated_by": me, "log": (item.get("log") or []) + [entry]}
         self.docs.set(st.TRACKER_ITEMS, item_id, item)
         return item

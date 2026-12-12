@@ -189,23 +189,25 @@ export const updatedLabel = (iso: string | null | undefined, today: string) => {
   return day === today ? `Updated ${time(iso)}` : `Updated ${dayLabel(day)} · ${time(iso)}`;
 };
 
-/** Updated filter (store day + projects): rolling last N days, or Chicago calendar From/To (inclusive). */
-export function updatedWithinOk(
-  updatedAt: string | null | undefined,
-  window: "any" | "1" | "3" | "7" | "custom",
-  customFrom: string,
-  customTo: string,
+export type DoneWindow = "hide" | "1" | "3" | "7" | "custom" | "all";
+
+/** Done filter (store day + projects): open and in-progress work always shows; done work shows only when
+ * it was done in the window — the last N days, or Chicago calendar From/To (inclusive). */
+export function doneShown(
+  done: boolean,
+  doneAt: string | null | undefined,
+  window: DoneWindow,
+  from: string,
+  to: string,
   nowMs = Date.now(),
 ): boolean {
-  if (window === "any") return true;
-  if (!updatedAt) return false;
+  if (!done || window === "all") return true;
+  if (window === "hide" || !doneAt) return false;
   if (window === "custom") {
-    const day = chicagoDate(updatedAt);
-    if (customFrom && day < customFrom) return false;
-    if (customTo && day > customTo) return false;
-    return true;
+    const day = chicagoDate(doneAt);
+    return (!from || day >= from) && (!to || day <= to);
   }
-  return new Date(updatedAt).getTime() >= nowMs - Number(window) * 86_400_000;
+  return new Date(doneAt).getTime() >= nowMs - Number(window) * 86_400_000;
 }
 
 export const dayLabel = (date: string) =>

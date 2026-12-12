@@ -65,8 +65,9 @@ nightly inventory (BHAGA) ──GET /internal/stores/<s>/closing-counts──▶
   days and leadership projects): the task sheet shows Who → photo (if needed) → done. On the
   store day list the left control **selects** tasks (not one-tap done); Mark done is from the
   open sheet or the bulk bar (Assign / Mark done / Reopen; managers also Need photo). Each row
-  shows when it was last updated; **Updated** filters last 1 / 3 / 7 days or a custom range
-  (works with Hide done off to find recent done work). `POST /v1/tasks/photo-rule` is the
+  shows when it was last updated. One **Done** filter (`DoneFilter`, `ui.doneShown`) picks which
+  done work shows — Hide, the last 1 / 3 / 7 days, a date range (From any past day, To today
+  unless moved back), or All; open work always shows, however old. `POST /v1/tasks/photo-rule` is the
   manager bulk photo-required path. The shop device never credits "Shop" — it always counts
   for the assignee. Shop is never in the assignee list.
 - **Manage → Tasks / Counts.** A manager adds, edits, reorders and **deletes** repeating tasks
@@ -116,21 +117,21 @@ nightly inventory (BHAGA) ──GET /internal/stores/<s>/closing-counts──▶
   project, or two projects) gets a workspace switcher top left on every screen (`GET /v1/projects`,
   `Projects.tsx`): a tile with the place's name; a menu on wide screens, a sheet on a phone. Everyone else, and the shop device, sees nothing of projects.
   A project is built from the same pieces as a store's day (`parts.tsx`: task row, search, All / Mine /
-  Unassigned with Hide done, the side panel or sheet, done bar, who is doing it, notes; `People.tsx`
+  Unassigned with the Done filter, the side panel or sheet, done bar, who is doing it, notes; `People.tsx`
   picker, which picks several people on a project; `Photos.tsx` grid, viewer and Add photo), so both
   work alike. A task has the people doing it, store tags, an optional due date, points, photos and
   notes, an optional priority (Urgent / High / Normal / Low, ClickUp's four), and Duplicate; it
   stays open until ticked, and Start marks it In progress (`started_by`) on the way; Undo on a tick goes
-  back to In progress if it had been started.   The list narrows by who is doing it, by priority, and by last updated (`FilterSelect`, same
-  windows as the store day list: last 1 / 3 / 7 days or custom), beside All / Mine / Unassigned,
-  and sorts urgent first within each person's group. Open rows show an Updated line; Hide done off
-  still pairs with the Updated filter so recently finished work stays findable. It can repeat with the store tasks' picker
+  back to In progress if it had been started.   Who is doing it is one choice — the tabs All / Mine / Unassigned / Person ▾ (`PersonSegment`; picking someone lights that
+  segment and releases the others). The list also narrows by priority and by when work was done (`FilterSelect`,
+  the same Done filter as the store day list, by `done_at`), and
+  sorts urgent first within each person's group. Open rows show an Updated line. It can repeat with the store tasks' picker
   (`Repeat.tsx`) and schedule rules (`Tasks._schedule`, `model.due_on`): ticking a repeating task
   adds a fresh open copy (`repeat_of`) due on the schedule's next day after the later of its due
   date and today, and undoing the tick takes that copy back unless someone has noted, changed or
   photographed it. Its photos are kept under `_projects/<id>/` and
-  served only to members (`GET /v1/projects/<id>/photos/<path>`), never by a store's photo route; Hide done
-  starts on, as a project never starts over like a day. **Add a task** opens one form (title, points,
+  served only to members (`GET /v1/projects/<id>/photos/<path>`), never by a store's photo route; Done
+  starts on the last 7 days, and the list is open work by due date (none last) then priority, done work below, as a project never starts over like a day. A task added with no due date or priority is due a week out and Normal (`Tracker.add`); `admin project-defaults --id <project> [--apply]` fills the same on open items that lack them (done items and set values untouched; `updated_at` unchanged). **Add a task** opens one form (title, points,
   who, priority, store, due, repeat) and saves in one step. **Or add several from meeting notes…**
   still uses `tracker.parse` (a line of only names starts a group, numbered/plain lines are tasks,
   indented lines are points) and a **Review tasks** step before anything is added. Report a problem

@@ -24,7 +24,6 @@ import {
 import { formatDollars } from "@/lib/format";
 import { InfoNote } from "@/components/shell/InfoNote";
 import { CollapsibleSection } from "@/components/shell/CollapsibleSection";
-import { filterDate } from "@/lib/tables/column-filter";
 import { formatBucket, grainDisplayLabel, truncateToGrain, type Grain } from "@/lib/filters/range";
 import { BarChartCard } from "@/components/charts/BarChartCard";
 import { ACCOUNTING_COLORS } from "@/lib/charts/palette";
@@ -668,7 +667,6 @@ export function AccountingLedger({
       {
         accessorKey: "date",
         header: "Date",
-        filterFn: (row, id, value) => filterDate(row.getValue(id), value),
         meta: { format: { kind: "date" }, filterable: true, width: 88 },
       },
       {

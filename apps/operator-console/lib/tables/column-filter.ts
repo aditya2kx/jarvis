@@ -1,3 +1,5 @@
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
 /** Shared by DataTable — text substring or multi-select exact match. */
 export function filterTextOrMulti(
   rowValue: unknown,
@@ -13,7 +15,8 @@ export function filterTextOrMulti(
     .toLowerCase();
   if (!needle) return true;
   if (rowValue == null || rowValue === "") return false;
-  return String(rowValue).toLowerCase().includes(needle);
+  const cell = String(rowValue);
+  return (ISO_DATE.test(cell) ? dateFilterText(cell) : cell).toLowerCase().includes(needle);
 }
 
 export type ColumnFilterLike = { id: string; value: unknown };
@@ -58,11 +61,4 @@ export function dateFilterText(iso: unknown): string {
   if (!m) return d;
   const name = MONTHS[Number(m[2]) - 1] ?? "";
   return `${d} ${name.slice(0, 3)} ${m[1]} ${name} ${m[1]}`;
-}
-
-/** Column filter for ISO date cells: a typed filter also matches month names; a checklist stays exact. */
-export function filterDate(rowValue: unknown, filterValue: unknown): boolean {
-  return Array.isArray(filterValue)
-    ? filterTextOrMulti(rowValue, filterValue)
-    : filterTextOrMulti(dateFilterText(rowValue), filterValue);
 }

@@ -1,0 +1,180 @@
+"""Unavailability add / edit / delete (Issue #431) — card text mirrors the 2026-12-23 ADP walk."""
+from __future__ import annotations
+
+import datetime as dt
+import unittest
+from unittest import mock
+
+from skills.adp_run_automation import schedule_write_backend as wb
+from skills.adp_run_automation import unavailability_write_backend as ub
+
+TODAY = dt.date(2026, 12, 23)
+TUE = dt.date(2026, 12, 29)
+EARLY = (0, 480)
+
+
+def card(time="12:00 AM - 8:00 AM", repeat="", comment=""):
+    return ub.parse_card({"time": time, "repeat": repeat, "comment": comment})
+
+
+DAILY = card(repeat="Daily Forever", comment="Can work sunday")
+MON_SAT = card(repeat="Every Monday, Tuesday, Wednesday, Thursday, Friday, Saturday Forever")
+RANGE = card("All day Dec 16, 2026 - Jan 11, 2027")
+
+
+class ParseCard(unittest.TestCase):
+    def test_cards_adp_shows(self):
+        self.assertEqual((DAILY.hours, DAILY.weekdays, DAILY.until), (EARLY, frozenset(range(7)), None))
+        self.assertEqual(MON_SAT.weekdays, frozenset(range(6)))
+        self.assertEqual((RANGE.hours, RANGE.first, RANGE.last), (None, dt.date(2026, 12, 16), dt.date(2027, 1, 11)))
+        self.assertEqual(card(repeat="Every Saturday until Nov 1, 2026").until, dt.date(2026, 11, 1))
+
+    def test_patterns_it_cannot_rebuild_are_marked(self):
+        for repeat in ("Every 2 weeks on Monday Forever", "Every month on day 3 Forever"):
+            self.assertFalse(card(repeat=repeat).known)
+        odd = card("8:00 AM Dec 1, 2026 - 5:00 PM Dec 3, 2026")
+        self.assertFalse(odd.known)
+        self.assertFalse(ub._matches(odd, None))
+
+
+class Carve(unittest.TestCase):
+    def test_one_date_of_a_repeat_needs_nothing_added_back(self):
+        self.assertEqual(ub.carve(DAILY, date=TUE, series=False, today=TODAY), ("one", []))
+
+    def test_one_weekday_of_a_repeat_keeps_the_other_days(self):
+        how, keep = ub.carve(DAILY, date=TUE, series=True, today=TODAY)
+        self.assertEqual(how, "future")
+        self.assertEqual([(k.first, k.weekdays, k.until, k.comment) for k in keep],
+                         [(dt.date(2026, 12, 30), frozenset(range(7)) - {1}, None, "Can work sunday")])
+
+    def test_a_single_weekday_repeat_is_just_deleted(self):
+        self.assertEqual(ub.carve(card(repeat="Every Tuesday Forever"), date=TUE, series=True, today=TODAY), ("future", []))
+
+    def test_a_date_range_keeps_the_days_around_it_from_today_on(self):
+        how, keep = ub.carve(RANGE, date=TUE, series=False, today=TODAY)
+        self.assertIsNone(how)
+        self.assertEqual([(k.first, k.last) for k in keep],
+                         [(TODAY, dt.date(2026, 12, 28)), (dt.date(2026, 12, 30), dt.date(2027, 1, 11))])
+
+    def test_what_cannot_be_split_is_refused(self):
+        with self.assertRaisesRegex(wb.ScheduleWriteError, "change it in ADP"):
+            ub.carve(card(repeat="Every 2 weeks on Tuesday Forever"), date=TUE, series=True, today=TODAY)
+        with self.assertRaisesRegex(wb.ScheduleWriteError, "split one ADP entry"):
+            ub.carve(card("All day Dec 23, 2026 - Dec 31, 2027"), date=TUE, series=True, today=TODAY)
+
+
+class PickChoice(unittest.TestCase):
+    CHOICES = [{"id": "a", "label": "Delete today and future unavailability"},
+               {"id": "b", "label": "Delete Dec 29, 2026 and future unavailability"},
+               {"id": "c", "label": "Delete Dec 29, 2026 unavailability"}]
+
+    def test_picks_only_the_exact_date(self):
+        self.assertEqual(ub.pick_choice(self.CHOICES, date=TUE, how="future"), "b")
+        self.assertEqual(ub.pick_choice(self.CHOICES, date=TUE, how="one"), "c")
+        self.assertIsNone(ub.pick_choice([], date=TUE, how=None))
+        for choices, date, how in ((self.CHOICES, TODAY, "one"), ([], TUE, "one"), (self.CHOICES, TUE, None)):
+            with self.assertRaises(wb.ScheduleWriteError):
+                ub.pick_choice(choices, date=date, how=how)
+
+
+class FakeAdp:
+    """Entries by behaviour: a card shows on every date it covers."""
+
+    def __init__(self, *entries, fail_delete=False):
+        self.entries, self.fail_delete, self.log = list(entries), fail_delete, []
+
+    def _on(self, e, d):
+        if e.repeats or e.weekdays:
+            return d.weekday() in e.weekdays and (e.until is None or d <= e.until) and (e.first is None or d >= e.first)
+        return (e.first or TUE) <= d <= (e.last or e.first or TUE)
+
+    def read(self, _p, _f, _n, d, hours):
+        return [e for e in self.entries if e.hours == hours and self._on(e, d)]
+
+    def add(self, p, f, n, e, *, replacing=(), dry_run=False):
+        if any(ub.covers(h, e) for h in self.read(p, f, n, e.first, e.hours) if h not in replacing):
+            raise ub.AlreadyDone("shown")
+        self.log.append(("add", e.first, e.last, e.weekdays, e.until))
+        if not dry_run:
+            self.entries.append(ub.dataclasses.replace(e, repeats=bool(e.weekdays), text=e.label()))
+
+    def delete(self, _p, _f, _n, d, old, how, *, dry_run):
+        self.log.append(("delete", d, how))
+        if self.fail_delete:
+            raise wb.UnconfirmedSave("still there")
+        if not dry_run:
+            self.entries.remove(old)
+            if how == "future":  # days before the picked date stay
+                self.entries.append(ub.dataclasses.replace(old, until=d - dt.timedelta(1), text=f"{old.text} cut"))
+
+    def run(self, fn, *a, **k):
+        with mock.patch.object(ub, "read_entries", self.read), mock.patch.object(ub, "add", self.add), \
+                mock.patch.object(ub, "_delete_card", self.delete):
+            return fn(None, None, "Doe, Alex", *a, today=TODAY, **k)
+
+    def blocked(self, hours, days=28):
+        dates = [TODAY + dt.timedelta(i) for i in range(days)]
+        return {d for d in dates if self.read(None, None, None, d, hours)}
+
+
+class RemoveAndEdit(unittest.TestCase):
+    @staticmethod
+    def live(e):
+        return e.until is None or e.until >= TUE
+
+    def test_removing_one_weekday_clears_overlapping_entries_and_nothing_else(self):
+        for order in ((DAILY, MON_SAT), (MON_SAT, DAILY)):
+            adp = FakeAdp(*order)
+            before = adp.blocked(EARLY)
+            adp.run(ub.remove, EARLY, [TUE + dt.timedelta(7 * i) for i in range(3)], series=True)
+            self.assertEqual(before - adp.blocked(EARLY), {TUE + dt.timedelta(7 * i) for i in range(4)} & before)
+            # The days to keep are back before the last entry covering them goes.
+            self.assertEqual([x[0] for x in adp.log][-1], "delete")
+
+    def test_a_series_made_of_separate_dates_is_removed_on_each(self):
+        nxt = TUE + dt.timedelta(7)
+        adp = FakeAdp(ub.Entry(EARLY, first=TUE, last=TUE, text="a"), ub.Entry(EARLY, first=nxt, last=nxt, text="b"))
+        adp.run(ub.remove, EARLY, [TUE, nxt], series=True)
+        self.assertEqual(adp.entries, [])
+
+    def test_nothing_left_is_already_done(self):
+        with self.assertRaises(ub.AlreadyDone):
+            FakeAdp().run(ub.remove, EARLY, [TUE], series=False)
+
+    def test_edit_adds_the_new_hours_before_deleting_and_keeps_adps_end_date(self):
+        old = card(repeat="Every Tuesday until Mar 2, 2027", comment="class")
+        adp = FakeAdp(old)
+        adp.run(ub.edit, EARLY, [TUE], ub.Entry((540, 600), first=TUE, weekdays=frozenset({1})), series=True)
+        self.assertEqual([x[0] for x in adp.log], ["add", "delete"])
+        self.assertEqual([(e.hours, e.until, e.comment) for e in adp.entries if self.live(e)], [((540, 600), dt.date(2027, 3, 2), "class")])
+
+    def test_edit_can_shorten_a_repeat_with_the_same_hours(self):
+        adp = FakeAdp(card(repeat="Every Tuesday Forever"))
+        end = dt.date(2027, 1, 5)
+        adp.run(ub.edit, EARLY, [TUE, end], ub.Entry(EARLY, first=TUE, weekdays=frozenset({1}), until=end), series=True)
+        self.assertEqual([e.until for e in adp.entries if self.live(e)], [end])
+
+    def test_edit_can_move_a_single_day_with_the_same_hours(self):
+        adp = FakeAdp(ub.Entry(EARLY, text="old"))
+        wed = TUE + dt.timedelta(1)
+        adp.run(ub.edit, EARLY, [TUE], ub.Entry(EARLY, first=wed), series=False)
+        self.assertEqual([e.first for e in adp.entries], [wed])
+        with self.assertRaises(ub.AlreadyDone):
+            FakeAdp(ub.Entry(EARLY, text="old")).run(ub.edit, EARLY, [TUE], ub.Entry(EARLY, first=TUE), series=False)
+
+    def test_a_failed_delete_leaves_both_and_says_so(self):
+        adp = FakeAdp(card(), fail_delete=True)
+        with self.assertRaisesRegex(wb.ScheduleWriteError, "added the new hours, but the old entry"):
+            adp.run(ub.edit, EARLY, [TUE], ub.Entry((540, 600), first=TUE), series=False)
+        self.assertEqual(len(adp.entries), 2)
+
+    def test_an_entry_that_cannot_be_split_stops_the_edit_before_anything_is_added(self):
+        adp = FakeAdp()
+        odd = card(repeat="Every 2 weeks on Tuesday Forever")
+        with mock.patch.object(adp, "read", return_value=[odd]), self.assertRaises(wb.ScheduleWriteError):
+            adp.run(ub.edit, EARLY, [TUE], ub.Entry((540, 600), first=TUE, weekdays=frozenset({1})), series=True)
+        self.assertEqual(adp.log, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

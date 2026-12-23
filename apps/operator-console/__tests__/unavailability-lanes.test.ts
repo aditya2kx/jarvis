@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bulkAdds, changeKey, entryError, onOrAfter, stage, stagedFor, trayGroups, unstage, type StagedChange } from "@/lib/labor/availability-changes";
+import { bulkAdds, changeKey, entryError, onOrAfter, rowKeyOn, stage, stagedFor, trayGroups, unstage, type StagedChange } from "@/lib/labor/availability-changes";
 import { dayRequestCount, hitsBlock, laneBlocks, type UnavailabilityInput } from "@/lib/labor/unavailability";
 
 const weeklySat: UnavailabilityInput = {
@@ -65,6 +65,12 @@ describe("staged changes", () => {
   it("treats one date and the whole series as different changes", () => {
     expect(changeKey(delDate)).not.toBe(changeKey(delSeries));
     expect(stage(stage([], delDate), delSeries)).toHaveLength(2);
+  });
+
+  it("one date of a weekly entry is staged under that date's own ADP row", () => {
+    expect(rowKeyOn("approved|B, C|2026-10-05|06:00|10:00", "2026-10-26")).toBe("approved|B, C|2026-10-26|06:00|10:00");
+    const on = (d: string): StagedChange => ({ ...delDate, rowKey: rowKeyOn("approved|B|2026-10-05||", d), date: d } as StagedChange);
+    expect(stage(stage([], on("2026-10-26")), on("2026-11-02"))).toHaveLength(2);
   });
 
   it("undoes by key", () => {

@@ -110,11 +110,12 @@ to the Model Google Sheet. Named after the Vedic Aditya whose name means *the ap
    (same flag): one batch of operator-staged shift changes (add / edit / delete / reassign a shift or make it open, add /
    edit / delete / assign an open shift), each published on its own, confirmed by an ADP re-read, never
    retried; never Publish drafts or Delete all schedules (`adp_shift_changes`, `BHAGA_ADP_SCHEDULE_WRITE=apply`).
-   Never on the nightly. The only request
-   write is the operator's **Approve** on one pending unavailability request
-   (`FEATURES.adpUnavailabilityApprove` / `CONSOLE_ADP_UNAVAIL_APPROVE`): clicks APPROVE on
-   the single matching card, never Reject, never retried. Every other Team Schedule touch
-   stays read-only.
+   The same batch carries the operator's unavailability changes (`CONSOLE_ADP_UNAVAIL_WRITE`, Issue #431):
+   approve / deny press APPROVE / REJECT on the single matching request card; add / edit / delete change
+   approved entries, adding back what must stay before anything is deleted (`adp_unavailability_changes`).
+   Never on the nightly. **Approve** can also be pressed on its own
+   (`FEATURES.adpUnavailabilityApprove` / `CONSOLE_ADP_UNAVAIL_APPROVE`), never retried. Every other
+   Team Schedule touch stays read-only.
 7. **Timezone = Central (Texas).** All date selection on Square / ADP / reviews and all report
    timestamps use `ZoneInfo("America/Chicago")`. A date is "today" only after the shop closes (the
    nightly fires 21:30 CT). Never let local/PST/UTC leak into a date boundary.

@@ -3074,10 +3074,6 @@ def _run_refresh(run_id: str) -> int:
         _RUN_SUMMARY["side_job"] = f"adp-schedule-write:{write_mode}"
         args.store = os.environ.get("BHAGA_STORE") or args.store
         os.environ.setdefault("BHAGA_DATASTORE", "bigquery")
-        if write_mode == "unavail-spike":
-            from agents.bhaga.scripts import adp_unavailability_spike  # noqa: PLC0415
-            return adp_unavailability_spike.run(
-                args.store, datetime.date.fromisoformat(os.environ["BHAGA_SCHEDULE_WEEK_START"]))
         from agents.bhaga.scripts import adp_schedule_write  # noqa: PLC0415
         argv = ["--store", args.store, "--headless"]
         if write_mode == "publish":

@@ -360,6 +360,12 @@ def _change(cid, kind, *, employee=None, start=540, end=900, date=N3, **extra):
             "summary": f"{kind} {cid}", "requested_by": "adi@example.com", "row_key": None, **extra}
 
 
+def _uchange(cid, kind, **extra):
+    return {"change_id": cid, "kind": kind, "employee": "Doe, Alex", "row_key": None, "scope": None, "first_date": None,
+            "all_day": None, "from_time": None, "to_time": None, "weekly": False, "repeat_until": None,
+            "summary": f"{kind} {cid}", "requested_by": "adi@example.com", **extra}
+
+
 class FakeApplyQuery:
     def __init__(self, shifts=(), unavail=()):
         self.rows = {w.SHIFT_TABLE: list(shifts), w.UNAVAIL_TABLE: list(unavail)}
@@ -373,7 +379,7 @@ class FakeApplyQuery:
         if sql.startswith("INSERT"):
             self.events.append((table, p["cid"]))
             return []
-        return self.rows[table]
+        return self.rows.get(table, [])
 
 
 class FakeApplyAdp:
@@ -449,7 +455,7 @@ class FakeApplyAdp:
 class RunApply(unittest.TestCase):
     SLOT = ("2026-11-03", 540, 900)
 
-    def _run(self, fq, adp, dry_run=False, goto=None, approve=None):
+    def _run(self, fq, adp, dry_run=False, goto=None, approve=None, unavail=None, rows=None):
         self.adp = adp
         patches = [mock.patch.object(wb, m, getattr(adp, m)) for m in (
             "shift_in_grid", "create_shift", "delete_any_shift", "edit_shift", "read_open_shifts",
@@ -460,13 +466,16 @@ class RunApply(unittest.TestCase):
             stack.enter_context(mock.patch.object(w, "_query", fq))
             stack.enter_context(mock.patch("skills.adp_run_automation.runner.adp_session", fake_session))
             stack.enter_context(mock.patch("skills.adp_run_automation.runner._open_team_schedule"))
+            stack.enter_context(mock.patch("skills.adp_run_automation.runner._ensure_show_unavailability"))
+            self.ub = {m: stack.enter_context(mock.patch.object(w.ub, m, (unavail or {}).get(m) or mock.MagicMock()))
+                       for m in ("add", "edit", "remove")}
             self.goto = stack.enter_context(mock.patch.object(wb, "goto_week", goto or mock.MagicMock()))
             self.approve = stack.enter_context(mock.patch.object(
-                w, "_approve_unavailability", approve or mock.MagicMock(return_value=True)))
+                w, "_decide_unavailability", approve or mock.MagicMock(return_value=True)))
             self.refresh = stack.enter_context(mock.patch.object(w, "refresh_schedule", return_value=True))
             self.notify = stack.enter_context(mock.patch.object(w, "notify_published", return_value=True))
             stack.enter_context(mock.patch.object(w, "_today_ct", return_value=datetime.date(2026, 10, 28)))
-            return w.run_apply("palmetto", "b1", headless=True, dry_run=dry_run)
+            return w.run_apply("palmetto", "b1", headless=True, dry_run=dry_run, rows=rows)
 
     def test_plan_frees_slots_before_adding_and_assigns_last(self):
         rows = [_change("a", "open-assign", employee="Roe, Sam"), _change("b", "shift-add", employee="Doe, Alex"),
@@ -696,20 +705,91 @@ class RunApply(unittest.TestCase):
         self.assertIn("ADP still lists 1 open at these times; check ADP", fq.updates[0][3])
         self.assertEqual(adp.open[self.SLOT], 1)
 
-    def test_unavailability_approve_is_applied_and_other_kinds_fail_without_a_click(self):
+    def test_unavailability_requests_are_approved_or_denied(self):
         fq = FakeApplyQuery(unavail=[
-            {**_change("ok", "approve", employee="Doe, Alex"), "row_key": "k1"},
+            {**_change("ok", "approve", employee="Doe, Alex"), "row_key": "pending|Doe, Alex|2026-11-10||"},
             {**_change("gone", "approve", employee="Lee, Kim"), "row_key": "k2"},
             {**_change("deny", "deny", employee="Roe, Sam"), "row_key": "k3"},
         ])
-        approve = mock.MagicMock(side_effect=[True, False])
-        self.assertEqual(self._run(fq, FakeApplyAdp(), approve=approve), 1)
+        approve = mock.MagicMock(side_effect=[True, False, True])
+        self.assertEqual(self._run(fq, FakeApplyAdp(), approve=approve), 0)
         self.assertEqual([(u[0], u[1], u[2]) for u in fq.updates], [
-            (w.UNAVAIL_TABLE, "ok", "applied"), (w.UNAVAIL_TABLE, "gone", "skipped"), (w.UNAVAIL_TABLE, "deny", "failed"),
+            (w.UNAVAIL_TABLE, "ok", "applied"), (w.UNAVAIL_TABLE, "gone", "skipped"), (w.UNAVAIL_TABLE, "deny", "applied"),
         ])
-        self.assertEqual(fq.events, [("adp_unavailability_events", "ok")])
-        self.assertEqual(approve.call_count, 2)
-        self.refresh.assert_called_once_with(mock.ANY, "palmetto", datetime.date(2026, 10, 26), weeks=1)
+        self.assertEqual(fq.events, [("adp_unavailability_events", "ok"), ("adp_unavailability_events", "deny")])
+        # From this week through the week the request was for.
+        self.refresh.assert_called_once_with(mock.ANY, "palmetto", datetime.date(2026, 10, 26), weeks=3)
+
+    def test_deny_presses_reject_and_approve_never_does(self):
+        with mock.patch.object(w, "load_pending", return_value={"raw_employee_name": "Doe, Alex"}), \
+                mock.patch.object(w.ab, "decide") as decide, mock.patch.object(wb, "_back_out"):
+            for kind in ("approve", "deny"):
+                self.assertTrue(w._decide_unavailability(None, None, {"kind": kind, "row_key": "k"}, dry_run=False))
+        self.assertEqual([c.kwargs["reject"] for c in decide.call_args_list], [False, True])
+
+    def test_unavailability_add_edit_delete_reach_adp_with_the_right_dates(self):
+        d = datetime.date
+        fq = FakeApplyQuery(unavail=[
+            _uchange("add", "add", first_date=d(2026, 11, 3), from_time="09:00", to_time="17:00"),
+            _uchange("edit", "edit", row_key="approved|Doe, Alex J|2026-10-19||", scope="series",
+                     first_date=d(2026, 10, 19), all_day=True, weekly=True),
+            _uchange("one", "delete", row_key="approved|Doe, Alex J|2026-11-05|00:00|08:00", scope="date",
+                     first_date=d(2026, 11, 5)),
+            _uchange("past", "delete", row_key="approved|Doe, Alex J|2026-10-20||", scope="date",
+                     first_date=d(2026, 10, 20)),
+        ])
+        fq.rows["adp_unavailability"] = [
+            {"first_date": d(2026, 11, 2), "from_time": None, "to_time": None, "d": d(2026, 11, 30)},
+            {"first_date": d(2026, 11, 9), "from_time": None, "to_time": None},
+            {"first_date": d(2026, 11, 16), "from_time": "09:00", "to_time": "10:00"},
+        ]
+        self.assertEqual(self._run(fq, FakeApplyAdp()), 1)
+        self.assertEqual({u[1]: u[2] for u in fq.updates},
+                         {"add": "applied", "edit": "applied", "one": "applied", "past": "failed"})
+        add, edit, one = (self.ub[m].call_args for m in ("add", "edit", "remove"))
+        self.assertEqual((add.args[2], add.args[3].hours, add.args[3].weekdays), ("Doe, Alex", (540, 1020), frozenset()))
+        # A repeat that began in the past is changed from its next date on, on every week it shows.
+        self.assertEqual(edit.args[2:5], ("Doe, Alex J", None, [d(2026, 11, 2), d(2026, 11, 9)]))
+        self.assertEqual((edit.args[5].first, edit.args[5].weekdays), (d(2026, 11, 2), frozenset({0})))
+        self.assertEqual((one.args[3:5], one.kwargs["series"]), (((0, 480), [d(2026, 11, 5)]), False))
+        self.refresh.assert_called_once_with(mock.ANY, "palmetto", d(2026, 10, 26), weeks=6)
+
+    def test_unavailability_already_in_adp_is_skipped_and_a_failure_is_reported(self):
+        first = datetime.date(2026, 11, 3)
+        fq = FakeApplyQuery(unavail=[_uchange("a", "add", first_date=first), _uchange("b", "add", first_date=first)])
+        add = mock.MagicMock(side_effect=[w.ub.AlreadyDone("ADP already shows it"), wb.UnconfirmedSave("check ADP")])
+        self.assertEqual(self._run(fq, FakeApplyAdp(), unavail={"add": add}), 1)
+        self.assertEqual([u[2] for u in fq.updates], ["skipped", "failed"])
+        self.assertEqual(fq.events, [])
+
+    def test_command_line_unavailability_dry_run_queues_and_records_nothing(self):
+        spec = ("unavail-add 2026-11-03 09:00-17:00 employee=Doe,_Alex; "
+                "unavail-delete 2026-11-04 all-day employee=Lee,_Kim scope=series; open-add 2026-11-03 10:00-14:00")
+        rows = w.change_rows(spec, by="t", today=datetime.date(2026, 10, 28))
+        self.assertEqual([x["kind"] for x in rows], ["open-add", "add", "delete"])
+        self.assertEqual(rows[2]["row_key"], "approved|Lee, Kim|2026-11-04||")
+        fq = FakeApplyQuery()
+        self.assertEqual(self._run(fq, FakeApplyAdp(), dry_run=True, rows=rows), 0)
+        self.assertEqual((fq.updates, fq.events), ([], []))
+        self.assertTrue(self.ub["add"].call_args.kwargs["dry_run"] and self.ub["remove"].call_args.kwargs["dry_run"])
+        self.refresh.assert_not_called()
+
+    def test_a_dry_run_can_name_a_person_by_number_and_a_real_run_cannot(self):
+        with mock.patch.object(w, "_query", return_value=[{"name": "Doe,  Alex"}, {"name": "Lee, Kim"}]):
+            self.assertEqual(w.name_people("unavail-add 2026-11-03 all-day employee=@2", dry_run=True),
+                             "unavail-add 2026-11-03 all-day employee=Lee,_Kim")
+            for spec, dry in (("unavail-add 2026-11-03 all-day employee=@2", False),
+                              ("unavail-add 2026-11-03 all-day employee=@3", True)):
+                with self.subTest(spec, dry=dry), self.assertRaises(ValueError):
+                    w.name_people(spec, dry_run=dry)
+
+    def test_command_line_unavailability_rejects_bad_specs(self):
+        today = datetime.date(2026, 10, 28)
+        for bad in ("unavail-add 2026-10-01 all-day employee=A", "unavail-edit 2026-11-01 all-day employee=A",
+                    "unavail-add 2026-11-01 all-day", "unavail-deny 2026-11-01 all-day employee=A",
+                    "unavail-delete 2026-11-01 all-day employee=A scope=all"):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                w.change_rows(bad, by="t", today=today)
 
     def test_dry_run_walks_each_change_and_writes_nothing(self):
         fq = FakeApplyQuery([

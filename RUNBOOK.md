@@ -2157,8 +2157,19 @@ Every change made from Coverage waits in one sticky **Changes to ADP** tray (loc
   with `/prod-ops clear-weeks <from> <through> [limit=N] [dry-run]` (`clear_adp_weeks.py`: same rows, one
   batch, starts the Apply job, refuses while another schedule write runs; `limit=1` = one-shift canary;
   counts only in the log).
-- Unavailability changes (#427) stage into the same tray (`CONSOLE_ADP_UNAVAIL_WRITE`, off until its ADP
-  writes are proven live; only **approve** is wired in the job today — other kinds fail without a click).
+- Unavailability changes (#427) stage into the same tray (`CONSOLE_ADP_UNAVAIL_WRITE`, on since
+  2026-12-23). The job does all five kinds (#431, `unavailability_write_backend.py`): **approve / deny** press
+  the matching request card's APPROVE / REJECT; **add** fills Actions › Create unavailability; **delete** uses
+  the entry's trash icon in the person's day pane; **edit** = add the new entry, then delete the old one (ADP
+  has no Edit for unavailability). One ADP entry can cover more than the change asks for (a date range,
+  "Daily", "Every Monday, Tuesday"): the days to keep are added back first, so a failure part-way leaves
+  extra unavailability, never lost unavailability. "Whole series" means the next date and later ones; past
+  dates stay. Every-two-weeks and monthly repeats can lose one date but can't be split, so a series change on
+  them fails with "change it in ADP". Unconfirmed changes are `failed` with "check ADP", never retried.
+  Command line: `BHAGA_SCHEDULE_CHANGES="unavail-add 2027-02-02 09:00-12:00 employee=Last,_First"` (also
+  `unavail-edit … to=…`, `unavail-delete … scope=series`; see `parse_unavailability`), with
+  `BHAGA_SCHEDULE_DRY_RUN=1` to fill every form and cancel it. PR comments are public: in a `/prod-ops`
+  dry run write `employee=@N` (Nth person by name with upcoming unavailability, `name_people`), never a name.
 - **Suggestions** switch (per browser, `labor-show-suggestions:v1:<store>`): off hides draft lanes, `+N draft`
   chip counts, the Finalize card, the shift-draft table and suggested names. ADP's own shifts always show.
 - When the Period includes today, the page (coverage strip, drafts, week pickers) runs at least **5** full weeks

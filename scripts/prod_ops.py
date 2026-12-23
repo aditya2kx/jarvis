@@ -80,7 +80,8 @@ _DRY_RUN_ENV = {"BHAGA_ADP_SCHEDULE_WRITE", "BHAGA_SCHEDULE_DRY_RUN", "BHAGA_SCH
 # punch fixes and unavailability approvals are separate keys and are labelled changes-prod.
 _ADP_READ_SYNCS = {"BHAGA_ADP_HIRE_DATES", "BHAGA_ADP_SYNC_ALL", "BHAGA_ADP_SCHEDULE_ONLY", "BHAGA_ADP_TIMECARD_ONLY"}
 # Run on the PR head first: they pin that --dry-run walks the ADP wizards and saves nothing.
-_DRY_RUN_TESTS = [sys.executable, "-m", "unittest", "agents.bhaga.scripts.test_adp_schedule_write"]
+_DRY_RUN_TESTS = [sys.executable, "-m", "unittest", "agents.bhaga.scripts.test_adp_schedule_write",
+                  "skills.adp_run_automation.test_unavailability_write_backend"]
 # Anything that can lose or rewrite rows. Over-matching only costs an approval.
 _DESTRUCTIVE_SQL = re.compile(
     r"\b(DROP|DELETE|UPDATE|MERGE|TRUNCATE)\b|OR\s+REPLACE\s+TABLE|EXPIRATION|EXECUTE\s+IMMEDIATE", re.I)

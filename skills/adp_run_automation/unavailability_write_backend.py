@@ -464,6 +464,48 @@ def _ready_form(page, frame, name: str, e: Entry):
     return save
 
 
+ALERTS_JS = r"""
+() => [...document.querySelectorAll('[role=alert], [role=status], sdf-alert, sdf-toast, sdf-inline-alert')]
+  .filter(a => { const b = a.getBoundingClientRect(); return b.width > 0 && b.height > 0; })
+  .map(a => (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim()).filter(Boolean)
+"""
+
+
+def _save(page, frame, button) -> str:
+    """Press Save once and wait for the pane to close. Returns what ADP said: it can refuse an
+    entry and close the pane all the same."""
+    answers: list = []
+    said: list[str] = []
+
+    def answered(response) -> None:
+        if response.request.method != "GET":
+            answers.append(response)
+
+    def closed() -> bool:
+        for where in (page, frame):
+            said.extend(t[:200] for t in where.evaluate(ALERTS_JS) if t[:200] not in said)
+        return not wb._pane_open(frame)
+
+    page.on("response", answered)
+    try:
+        button.click(timeout=8000)
+        if not wb._wait_for(page, closed, 15.0, 500):
+            said.append(wb._pane_text(frame)[:200])
+        page.wait_for_timeout(1500)
+        closed()
+    finally:
+        page.remove_listener("response", answered)
+    for a in answers:
+        try:
+            body = a.text()[:600]
+        except Exception as exc:  # noqa: BLE001 — a log line only
+            body = type(exc).__name__
+        print(f"[unavail_write] save answer {a.status} {a.request.method} {a.url.split('?')[0][-120:]} {body!r}")
+    if said:
+        print(f"[unavail_write] save said {said!r}")
+    return " | ".join(said)
+
+
 def add(page, frame, name: str, e: Entry, *, replacing: tuple[Entry, ...] = (), dry_run: bool = False) -> None:
     """Create one entry; confirmed on the person's day pane. AlreadyDone when an ADP entry
     other than those it is ``replacing`` already blocks all of it."""
@@ -471,7 +513,6 @@ def add(page, frame, name: str, e: Entry, *, replacing: tuple[Entry, ...] = (), 
     have = read_entries(page, frame, name, e.first, e.hours, strict=False)
     if blocked_already(have, e, replacing):
         raise AlreadyDone("ADP already shows this unavailability")
-    shown = ""
     try:
         try:
             save = _ready_form(page, frame, name, e)
@@ -482,9 +523,7 @@ def add(page, frame, name: str, e: Entry, *, replacing: tuple[Entry, ...] = (), 
         if dry_run:
             wb._back_out(frame, page)
             return
-        save.click(timeout=8000)
-        if not wb._wait_for(page, lambda: not wb._pane_open(frame), 15.0, 500):
-            shown = wb._pane_text(frame)[:200]
+        shown = _save(page, frame, save)
     except Exception:
         wb._back_out(frame, page)
         raise

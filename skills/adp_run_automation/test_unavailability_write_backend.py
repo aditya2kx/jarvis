@@ -91,6 +91,12 @@ class Overnight(unittest.TestCase):
         self.assertTrue(ub.covers(self.NIGHT, want))
         self.assertFalse(ub.covers(card("4:01 PM - 12:00 AM"), want))
 
+    def test_the_same_night_read_on_sunday_is_still_the_entry_being_replaced(self):
+        on_sunday = card("Jan 3, 2027 4:01 PM - Jan 4, 2027 12:30 AM", repeat="Every Sunday, Saturday Forever")
+        _how, keep = ub.carve(self.NIGHT, date=self.SAT, series=True, today=TODAY)
+        self.assertFalse(ub.blocked_already([on_sunday], keep[-1], (self.NIGHT,)))
+        self.assertTrue(ub.blocked_already([on_sunday], keep[-1], ()))
+
     def test_the_early_hours_point_to_the_evening_before(self):
         sun = self.SAT + dt.timedelta(1)
         cards = [{"index": 0, "bins": 1, "time": "Jan 2, 2027 4:01 PM - Jan 3, 2027 12:30 AM", "repeat": "", "comment": ""}]
@@ -132,7 +138,7 @@ class FakeAdp:
         return [e for e in self.entries if e.hours == hours and self._on(e, d)]
 
     def add(self, p, f, n, e, *, replacing=(), dry_run=False):
-        if any(ub.covers(h, e) for h in self.read(p, f, n, e.first, e.hours) if h not in replacing):
+        if ub.blocked_already(self.read(p, f, n, e.first, e.hours), e, replacing):
             raise ub.AlreadyDone("shown")
         self.log.append(("add", e.first, e.last, e.weekdays, e.until))
         if not dry_run:

@@ -130,6 +130,18 @@ def covers(have: Entry, want: Entry) -> bool:
     return have.last is not None and have.last >= want.last
 
 
+def _same_entry(a: Entry, b: Entry) -> bool:
+    """Two reads of one ADP entry. A repeating night's card carries the date of the day it was read on."""
+    if a.repeats and b.repeats and a.known and b.known:
+        a, b = (dataclasses.replace(e, first=None, text="") for e in (a, b))
+    return a == b
+
+
+def blocked_already(have: list[Entry], want: Entry, replacing: tuple[Entry, ...]) -> bool:
+    """Whether an entry that isn't about to be removed already blocks all of ``want``."""
+    return any(covers(h, want) for h in have if not any(_same_entry(h, r_) for r_ in replacing))
+
+
 def _next_on(date: dt.date, weekdays: frozenset[int]) -> dt.date:
     return next(d for d in (date + dt.timedelta(i) for i in range(7)) if d.weekday() in weekdays)
 
@@ -362,9 +374,19 @@ def _pick_radio(page, frame, selector: str) -> None:
 
 
 def _pick_person(page, frame, name: str, first: dt.date) -> None:
-    """Create unavailability, step 1. The list can reload after a pick and drop it, so
-    pick again until Next turns on."""
-    for _ in range(4):
+    """Create unavailability, step 1: date and person, then Next.
+
+    The first form of a session can turn down a valid date typed before it finished loading
+    ("Date must be on or after …"), and the list can reload and drop a pick — so enter both
+    again, reopening the form once, until Next turns on. Nothing is saved on this step.
+    """
+    for attempt in range(4):
+        if attempt == 2:
+            wb._open_action(frame, page, "Create unavailability")
+            page.wait_for_timeout(2000)
+        box = frame.locator(f"{_PANE} sdf-date-picker input").first
+        box.fill(wb.fmt_date(first.isoformat()), timeout=5000)
+        box.press("Tab")
         options = wb._settled_picker(frame, page)
         pick = wb.match_employee([o["name"] for o in options], name)
         if pick is None:
@@ -375,6 +397,7 @@ def _pick_person(page, frame, name: str, first: dt.date) -> None:
         if ready is not None and wb._wait_for(page, lambda: ready.get_attribute("aria-disabled") != "true", 3.0):
             wb._click(frame, r"^\s*Next\b", what="Next")
             return
+        print(f"[unavail_write] Next is off (try {attempt + 1}): {wb._pane_text(frame)[:90]!r}")
     raise wb.ScheduleWriteError(f"ADP keeps Next off for {name} on {first}: {wb._pane_text(frame)[:200]!r}")
 
 
@@ -418,14 +441,11 @@ def add(page, frame, name: str, e: Entry, *, replacing: tuple[Entry, ...] = (), 
     other than those it is ``replacing`` already blocks all of it."""
     # Not strict: last night's entry may already draw these early hours on the grid.
     have = read_entries(page, frame, name, e.first, e.hours, strict=False)
-    if any(covers(h, e) for h in have if h not in replacing):
+    if blocked_already(have, e, replacing):
         raise AlreadyDone("ADP already shows this unavailability")
     wb._open_action(frame, page, "Create unavailability")
     shown = ""
     try:
-        date_box = frame.locator(f"{_PANE} sdf-date-picker input").first
-        date_box.fill(wb.fmt_date(e.first.isoformat()), timeout=5000)
-        date_box.press("Tab")
         _pick_person(page, frame, name, e.first)
         frame.locator(f"{_PANE} [data-e2e=start-date-picker] input").first.wait_for(state="visible", timeout=8000)
         page.wait_for_timeout(800)

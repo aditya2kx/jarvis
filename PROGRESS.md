@@ -1,3 +1,7 @@
+## 2026-12-23 — Nightly: the ADP Timecard step retries when ADP fails to serve the report
+
+The step gave up after one failed load, which failed most nightly runs from 2026-12-12 to 12-22. It now starts over from the dashboard, up to 3 tries in the same login. RUNBOOK § Timecard report fails to load in ADP.
+
 ## 2026-12-23 — Labor: every unavailability change now applies to ADP (Issue #431)
 
 **Changes to ADP** used to apply only *approve*; deny, add, edit and delete failed with "do it in ADP". The apply job now does all five and confirms each by re-reading ADP. ADP has no Edit for unavailability, so an edit adds the new entry and then deletes the old one; when one ADP entry covers more than the change (a date range, "Daily"), the days to keep are added back first. In the console, one day's entry now changes only that date, and editing an ongoing weekly entry no longer sets its end date to the last week ADP was read. `CONSOLE_ADP_UNAVAIL_WRITE` is on.

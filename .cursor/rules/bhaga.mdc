@@ -112,7 +112,7 @@ to the Model Google Sheet. Named after the Vedic Aditya whose name means *the ap
    retried; never Publish drafts or Delete all schedules (`adp_shift_changes`, `BHAGA_ADP_SCHEDULE_WRITE=apply`).
    The same batch carries the operator's unavailability changes (`CONSOLE_ADP_UNAVAIL_WRITE`, Issue #431):
    approve / deny press APPROVE / REJECT on the single matching request card; add / edit / delete change
-   approved entries, adding back what must stay before anything is deleted (`adp_unavailability_changes`).
+   approved entries, adding back what must stay right after the delete (ADP refuses overlapping entries) (`adp_unavailability_changes`).
    Never on the nightly. **Approve** can also be pressed on its own
    (`FEATURES.adpUnavailabilityApprove` / `CONSOLE_ADP_UNAVAIL_APPROVE`), never retried. Every other
    Team Schedule touch stays read-only.

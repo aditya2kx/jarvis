@@ -1,6 +1,6 @@
 ## 2026-12-23 — Labor: every unavailability change now applies to ADP (Issue #431)
 
-**Changes to ADP** used to apply only *approve*; deny, add, edit and delete failed with "do it in ADP". The apply job now does all five and confirms each by re-reading ADP. ADP has no Edit for unavailability, so an edit adds the new entry and then deletes the old one; when one ADP entry covers more than the change (a date range, "Daily"), the days to keep are added back first. In the console, one day's entry now changes only that date, and editing an ongoing weekly entry no longer sets its end date to the last week ADP was read. `CONSOLE_ADP_UNAVAIL_WRITE` is on.
+**Changes to ADP** used to apply only *approve*; deny, add, edit and delete failed with "do it in ADP". The apply job now does all five and confirms each by re-reading ADP. ADP has no Edit for unavailability, so an edit adds the new entry and deletes the old one. ADP refuses overlapping entries, so when they overlap the old one is deleted first and put back if the new one fails; when one ADP entry covers more than the change (a date range, "Daily"), the days to keep are added back after the delete. In the console, one day's entry now changes only that date, and editing an ongoing weekly entry no longer sets its end date to the last week ADP was read. `CONSOLE_ADP_UNAVAIL_WRITE` is on.
 
 ## 2026-12-16 — Payroll drafts read every Preview page; ADP codes read from email
 

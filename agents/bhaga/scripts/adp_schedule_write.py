@@ -58,6 +58,7 @@ from agents.bhaga.scripts.adp_unavailability_approve import load_pending
 from skills.adp_run_automation import schedule_write_backend as wb
 from skills.adp_run_automation import unavailability_approve_backend as ab
 from skills.adp_run_automation import unavailability_write_backend as ub
+from skills.adp_run_automation.schedule_backend import MAX_SCHEDULE_WEEKS
 
 
 ASSIGN_TABLE = "labor_open_shift_assignments"
@@ -901,7 +902,8 @@ def run_apply(store: str, batch_id: str, *, headless: bool, dry_run: bool, rows:
     nothing clicked) or 'failed' (breadcrumb + reason). A failed delete gets one more try
     after the rest of its week, on a reloaded week view; nothing else is retried, and a crash
     marks every unsettled row failed. Then the changed weeks are re-read into BQ.
-    Unavailability changes come after the shifts, in the order they were staged.
+    Unavailability changes come after the shifts, deletes first: ADP refuses an entry that
+    overlaps one still there.
     `rows`: walk these unqueued changes instead (dry run only — nothing in BQ to settle).
     `retry_failed`: also the batch's failed deletes — a delete re-checks the grid first, so it can't
     remove twice; other kinds stay never-retried.
@@ -920,6 +922,7 @@ def run_apply(store: str, batch_id: str, *, headless: bool, dry_run: bool, rows:
         unavail = _query(
             "SELECT * FROM {T} WHERE store = @store AND batch_id = @id AND status = 'queued'", params, table=UNAVAIL_TABLE,
         )
+    unavail.sort(key=lambda x: {"delete": 0, "edit": 1, "add": 3}.get(x["kind"], 2))
     print(f"[schedule_write] apply batch_id={batch_id} shifts={len(shifts)} unavailability={len(unavail)} dry_run={dry_run}")
     if not shifts and not unavail:
         return 0
@@ -1043,15 +1046,17 @@ def run_apply(store: str, batch_id: str, *, headless: bool, dry_run: bool, rows:
                 if changed and not dry_run:
                     # Statuses land first: the console trusts a schedule read newer than a row's updated_at.
                     writer.submit(lambda: None).result()
-                    lo, hi = min(changed), max(changed)
                     if announce:
                         # The draft lists open shifts from tomorrow on; read those weeks too.
-                        lo = min(lo, week_start_of(open_shift_window(max(announce), _today_ct())[0]))
-                    try:
-                        wb.goto_week(r._open_team_schedule(page), page, lo)
-                        fresh = refresh_schedule(page, store, lo, weeks=(hi - lo).days // 7 + 1)
-                    except Exception as exc:  # noqa: BLE001 — the ADP changes already happened
-                        print(f"BREADCRUMB adp_schedule_refresh store={store} week_start={lo} error={type(exc).__name__}: {exc}"[:500])
+                        changed.update(_weeks(open_shift_window(max(announce), _today_ct())[0], max(announce)))
+                    fresh = True
+                    for lo, weeks in week_runs(changed):
+                        try:
+                            wb.goto_week(r._open_team_schedule(page), page, lo)
+                            fresh = refresh_schedule(page, store, lo, weeks=weeks) and fresh
+                        except Exception as exc:  # noqa: BLE001 — the ADP changes already happened
+                            fresh = False
+                            print(f"BREADCRUMB adp_schedule_refresh store={store} week_start={lo} error={type(exc).__name__}: {exc}"[:500])
     except Exception as exc:
         for row in shifts:
             if row["change_id"] not in settled:
@@ -1193,18 +1198,41 @@ def _apply_unavailability(page, frame, row: dict, *, dry_run: bool) -> None:
         ub.edit(page, frame, name, hours, dates, new, series=series, today=today, dry_run=dry_run)
 
 
+def _weeks(first: dt.date, last: dt.date) -> set[dt.date]:
+    """Every week from ``first``'s to ``last``'s."""
+    lo = week_start_of(first)
+    return {lo + dt.timedelta(7 * i) for i in range((week_start_of(max(first, last)) - lo).days // 7 + 1)}
+
+
+def week_runs(weeks: set[dt.date]) -> list[tuple[dt.date, int]]:
+    """Weeks → (first week, how many) per refresh; one ADP read walks at most MAX_SCHEDULE_WEEKS."""
+    runs: list[tuple[dt.date, int]] = []
+    for week in sorted(weeks):
+        if runs and runs[-1][1] < MAX_SCHEDULE_WEEKS and week == runs[-1][0] + dt.timedelta(7 * runs[-1][1]):
+            runs[-1] = (runs[-1][0], runs[-1][1] + 1)
+        else:
+            runs.append((week, 1))
+    return runs
+
+
 def _unavailability_weeks(row: dict) -> set[dt.date]:
-    """First and last week to re-read after this change: all the console shows, when it can reach past one day."""
+    """Weeks to re-read after this change: all the console shows, when it can reach past its own dates."""
     today = _today_ct()
-    if row["kind"] == "add" and not row["weekly"]:
-        return {week_start_of(row["first_date"])}
     if row["kind"] in ("approve", "deny"):
         parts = (row["row_key"] or "").split("|")
         asked = dt.date.fromisoformat(parts[2]) if len(parts) == 5 else today
-        return {week_start_of(today), week_start_of(max(asked, today))}
+        return _weeks(today, max(asked, today))
+    if not row["weekly"] and row["scope"] != "series":
+        days = [row["first_date"]] if row["first_date"] else []
+        if row["kind"] != "add":
+            try:
+                days.append(_entry_of(row["row_key"] or "")[1])
+            except wb.ScheduleWriteError:
+                pass  # the change itself failed on this key
+        return {week_start_of(max(d, today)) for d in days}
     last = _query("SELECT MAX(first_date) AS d FROM {T} WHERE status = 'approved'", [], table="adp_unavailability")
     end = last[0]["d"] if last and last[0].get("d") else today
-    return {week_start_of(today), week_start_of(max(end, today))}
+    return _weeks(today, max(end, today, row["first_date"] or today))
 
 
 def _clock(m: int) -> str:

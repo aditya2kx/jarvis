@@ -2161,9 +2161,11 @@ Every change made from Coverage waits in one sticky **Changes to ADP** tray (loc
   2026-12-23). The job does all five kinds (#431, `unavailability_write_backend.py`): **approve / deny** press
   the matching request card's APPROVE / REJECT; **add** fills Actions › Create unavailability; **delete** uses
   the entry's trash icon in the person's day pane; **edit** = add the new entry, then delete the old one (ADP
-  has no Edit for unavailability). One ADP entry can cover more than the change asks for (a date range,
-  "Daily", "Every Monday, Tuesday"): the days to keep are added back first, so a failure part-way leaves
-  extra unavailability, never lost unavailability. "Whole series" means the next date and later ones.
+  has no Edit for unavailability). ADP refuses an entry that overlaps one still there ("Preference already
+  present"), so an overlapping edit deletes first, and puts the old hours back if the new ones fail. One ADP
+  entry can cover more than the change asks for (a date range, "Daily", "Every Monday, Tuesday"): it is
+  deleted, then the days to keep are added back. If an add-back fails, the error lists what is "now missing
+  from ADP": add those by hand. A job killed in between leaves the list in its log (`adding back`). "Whole series" means the next date and later ones.
   An evening running past midnight is one ADP entry but two console rows: removing the evening keeps the
   hours after midnight, and changing those hours fails with the date to change instead. Every-two-weeks and monthly repeats can lose one date but can't be split, so a series change on
   them fails with "change it in ADP". Unconfirmed changes are `failed` with "check ADP", never retried.

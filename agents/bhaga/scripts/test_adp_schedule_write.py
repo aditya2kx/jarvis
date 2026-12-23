@@ -993,6 +993,23 @@ class RunDelete(unittest.TestCase):
         self.assertEqual(updates, [])
 
 
+
+class RefreshWeeks(unittest.TestCase):
+    MON = datetime.date(2026, 12, 21)
+
+    def test_one_read_covers_at_most_eight_weeks_and_skips_gaps(self):
+        weeks = w._weeks(self.MON, self.MON + datetime.timedelta(7 * 9))
+        self.assertEqual(w.week_runs(weeks), [(self.MON, 8), (self.MON + datetime.timedelta(56), 2)])
+        far = datetime.date(2027, 3, 29)
+        self.assertEqual(w.week_runs({self.MON, far}), [(self.MON, 1), (far, 1)])
+
+    def test_a_one_day_edit_reads_its_old_and_new_week_only(self):
+        row = {"kind": "edit", "weekly": False, "scope": "date", "first_date": datetime.date(2027, 4, 6),
+               "row_key": "approved|Doe, Alex|2027-03-30|09:00|12:00"}
+        self.assertEqual(w._unavailability_weeks(row), {datetime.date(2027, 3, 29), datetime.date(2027, 4, 5)})
+        self.assertEqual(w._unavailability_weeks({**row, "row_key": "bad"}), {datetime.date(2027, 4, 5)})
+
+
 if __name__ == "__main__":
     unittest.main()
 

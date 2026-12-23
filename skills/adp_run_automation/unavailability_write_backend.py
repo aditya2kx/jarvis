@@ -6,13 +6,18 @@ trash icon per entry in a person's day pane. A trash click asks to confirm:
   one-off / date range   "Please confirm …" — Confirm removes the WHOLE entry
   repeating              a choice: today and future | <date> and future | <date> only
 
-One ADP entry can cover more than the console asked to remove (a whole date
-range, "Daily", "Every Monday, Tuesday"). The part to keep is then added first
-and the old entry removed after, so stopping half way leaves extra
-unavailability, never lost unavailability. An edit is the same: add, then
-remove. Entries that can't be rebuilt (every two weeks, monthly) are refused.
+ADP refuses a new entry that overlaps one the person already has ("Preference
+already present"; the server's reply to Save, seen live 2026-12-23). So:
 
-Nothing here is retried. Every add and delete is confirmed by re-reading the
+  edit    add the new entry, then delete the old one — unless they overlap:
+          then delete first, add after, and put the old hours back if the add fails
+  delete  one ADP entry can cover more than the console asked to remove (a date
+          range, "Daily", "Every Monday, Tuesday"): delete it, then add back the rest
+
+A failure after a delete names what is missing from ADP. Entries that can't be
+rebuilt (every two weeks, monthly) are refused before anything is clicked.
+
+No add or delete is pressed twice. Every add and delete is confirmed by re-reading the
 person's day pane. ``dry_run=True`` fills each form / dialog and cancels it.
 "Delete all schedules" in the same pane is never pressed.
 """
@@ -131,16 +136,29 @@ def covers(have: Entry, want: Entry) -> bool:
     return have.last is not None and have.last >= want.last
 
 
-def _same_entry(a: Entry, b: Entry) -> bool:
-    """Two reads of one ADP entry. A repeating night's card carries the date of the day it was read on."""
-    if a.repeats and b.repeats and a.known and b.known:
-        a, b = (dataclasses.replace(e, first=None, text="") for e in (a, b))
-    return a == b
+def _on(e: Entry, day: dt.date, seen: dt.date) -> bool:
+    """Whether ``e``, a card seen on ``seen`` or an entry to create, starts on ``day``."""
+    if e.weekdays:  # a card doesn't say since when it repeats
+        return day.weekday() in e.weekdays and (e.repeats or day >= (e.first or seen)) and (e.until is None or day <= e.until)
+    return (e.first or seen) <= day <= (e.last or e.first or seen)
 
 
-def blocked_already(have: list[Entry], want: Entry, replacing: tuple[Entry, ...]) -> bool:
-    """Whether an entry that isn't about to be removed already blocks all of ``want``."""
-    return any(covers(h, want) for h in have if not any(_same_entry(h, r_) for r_ in replacing))
+def overlaps(old: Entry, new: Entry, seen: dt.date) -> bool:
+    """Whether ADP would refuse ``new`` while ``old``, seen on ``seen``, is still there."""
+    if not old.known:
+        return True
+    (a, b), (c, d) = old.hours or (0, DAY), new.hours or (0, DAY)
+    start = min(new.first, seen) - dt.timedelta(1)
+    end = max(new.last or new.first, old.last or seen, seen) + dt.timedelta(8)
+    if old.weekdays and new.weekdays:
+        end = max(end, old.first or seen, new.first) + dt.timedelta(8)
+    for i in range((end - start).days + 1):
+        day = start + dt.timedelta(i)
+        if _on(old, day, seen) and any(
+            _on(new, day + dt.timedelta(o), new.first) and a < d + o * DAY and c + o * DAY < b for o in (-1, 0, 1)
+        ):
+            return True
+    return False
 
 
 def _next_on(date: dt.date, weekdays: frozenset[int]) -> dt.date:
@@ -150,7 +168,7 @@ def _next_on(date: dt.date, weekdays: frozenset[int]) -> dt.date:
 def carve(old: Entry, *, date: dt.date, series: bool, today: dt.date) -> tuple[str | None, list[Entry]]:
     """How to remove ``date`` (``series``: and every later same weekday) from ``old``.
 
-    Returns the delete choice (None | 'one' | 'future') and what must be added back first.
+    Returns the delete choice (None | 'one' | 'future') and what must be added back.
     The hours past midnight belong to the next day, so they stay.
     Raises when the rest can't be rebuilt exactly.
     """
@@ -464,54 +482,56 @@ def _ready_form(page, frame, name: str, e: Entry):
     return save
 
 
-ALERTS_JS = r"""
-() => [...document.querySelectorAll('[role=alert], [role=status], sdf-alert, sdf-toast, sdf-inline-alert')]
-  .filter(a => { const b = a.getBoundingClientRect(); return b.width > 0 && b.height > 0; })
-  .map(a => (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim()).filter(Boolean)
-"""
+def _refusal(status: int, body: str) -> str | None:
+    """ADP's own words when its reply to Save is an error. It replies 200 to those too."""
+    if '"messageTypeCode":"error"' in body.replace(" ", ""):
+        return "; ".join(re.findall(r'"messageText"\s*:\s*"([^"]+)"', body)) or "an error without a message"
+    return f"HTTP {status}" if status >= 400 else None
 
 
-def _save(page, frame, button) -> str:
-    """Press Save once and wait for the pane to close. Returns what ADP said: it can refuse an
-    entry and close the pane all the same."""
-    answers: list = []
-    said: list[str] = []
+def _save(page, frame, button) -> str | None:
+    """Press Save once and wait for ADP's reply. Returns why it refused, None when it didn't."""
+    replies: list = []
 
-    def answered(response) -> None:
-        if response.request.method != "GET":
-            answers.append(response)
+    def replied(response) -> None:
+        if response.request.method != "GET" and "/work-availability" in response.url:
+            replies.append(response)
 
-    def closed() -> bool:
-        for where in (page, frame):
-            said.extend(t[:200] for t in where.evaluate(ALERTS_JS) if t[:200] not in said)
-        return not wb._pane_open(frame)
-
-    page.on("response", answered)
+    page.on("response", replied)
     try:
         button.click(timeout=8000)
-        if not wb._wait_for(page, closed, 15.0, 500):
-            said.append(wb._pane_text(frame)[:200])
-        page.wait_for_timeout(1500)
-        closed()
+        wb._wait_for(page, lambda: bool(replies), 15.0, 500)
+        page.wait_for_timeout(500)
+        for reply in replies:
+            try:
+                body = reply.text()
+            except Exception as exc:  # noqa: BLE001 — the re-read decides
+                body = type(exc).__name__
+            print(f"[unavail_write] save reply {reply.status} {body[:300]!r}")
+            why = _refusal(reply.status, body)
+            if why:
+                return why
+        wb._wait_for(page, lambda: not wb._pane_open(frame), 10.0, 500)
     finally:
-        page.remove_listener("response", answered)
-    for a in answers:
-        try:
-            body = a.text()[:600]
-        except Exception as exc:  # noqa: BLE001 — a log line only
-            body = type(exc).__name__
-        print(f"[unavail_write] save answer {a.status} {a.request.method} {a.url.split('?')[0][-120:]} {body!r}")
-    if said:
-        print(f"[unavail_write] save said {said!r}")
-    return " | ".join(said)
+        page.remove_listener("response", replied)
+    return None
 
 
-def add(page, frame, name: str, e: Entry, *, replacing: tuple[Entry, ...] = (), dry_run: bool = False) -> None:
+def _leave_form(page, frame) -> None:
+    """Close the form after a refused Save; Escape alone doesn't close it then."""
+    cancel = wb._visible_button(frame, r"^\s*Cancel\s*$")
+    if cancel is not None:
+        cancel.click(timeout=5000)
+        page.wait_for_timeout(900)
+    wb._back_out(frame, page)
+
+
+def add(page, frame, name: str, e: Entry, *, dry_run: bool = False) -> None:
     """Create one entry; confirmed on the person's day pane. AlreadyDone when an ADP entry
-    other than those it is ``replacing`` already blocks all of it."""
+    already blocks all of it."""
     # Not strict: last night's entry may already draw these early hours on the grid.
     have = read_entries(page, frame, name, e.first, e.hours, strict=False)
-    if blocked_already(have, e, replacing):
+    if any(covers(h, e) for h in have):
         raise AlreadyDone("ADP already shows this unavailability")
     try:
         try:
@@ -523,15 +543,19 @@ def add(page, frame, name: str, e: Entry, *, replacing: tuple[Entry, ...] = (), 
         if dry_run:
             wb._back_out(frame, page)
             return
-        shown = _save(page, frame, save)
+        refused = _save(page, frame, save)
     except Exception:
         wb._back_out(frame, page)
         raise
+    if refused:
+        try:
+            _leave_form(page, frame)
+        except Exception as exc:  # noqa: BLE001 — the refusal is the news
+            print(f"[unavail_write] form still open after the refusal ({type(exc).__name__}): {wb._pane_text(frame)[:200]!r}")
+        raise wb.ScheduleWriteError(f"ADP refused {e.label()}: {refused}")
     wb._back_out(frame, page)
     if not _settles(page, frame, lambda: len(read_entries(page, frame, name, e.first, e.hours, strict=False)) > len(have)):
-        raise wb.UnconfirmedSave(
-            f"ADP doesn't show the new entry ({e.label()}) after Save — check ADP before adding it again"
-            + (f" (ADP said: {shown!r})" if shown else ""))
+        raise wb.UnconfirmedSave(f"ADP doesn't show the new entry ({e.label()}) after Save — check ADP before adding it again")
 
 
 def pick_choice(choices: list[dict], *, date: dt.date, how: str | None) -> str | None:
@@ -604,36 +628,67 @@ def _is(e: Entry, new: Entry | None, on: dt.date) -> bool:
     return (e.first or on, e.last or on) == (new.first, new.last or new.first)
 
 
+def _removed(old: Entry, *, date: dt.date, series: bool) -> Entry:
+    """What a delete took away, as one entry: ``date``, for ``series`` every later same weekday too."""
+    hours = _first_day(old.hours)
+    end = old.until if old.repeats else old.last or date
+    if series and (end is None or end >= date + dt.timedelta(7)):
+        return Entry(hours=hours, first=date, weekdays=frozenset({date.weekday()}), until=end, comment=old.comment)
+    return Entry(hours=hours, first=date, comment=old.comment)
+
+
+def _add_back(page, frame, name: str, entries: list[Entry], *, dry_run: bool = False) -> list[str]:
+    """Add each entry, the widest first so it covers the narrower ones. Returns what failed and why."""
+    failed = []
+    for e in sorted(entries, key=lambda e: (len(e.weekdays), e.until or dt.date.max), reverse=True):
+        try:
+            add(page, frame, name, e, dry_run=dry_run)
+        except AlreadyDone:
+            pass
+        except Exception as exc:  # noqa: BLE001 — still add the others
+            failed.append(f"{e.label()} ({type(exc).__name__}: {exc})")
+    return failed
+
+
 def remove(page, frame, name: str, hours: Hours, dates: list[dt.date], *, series: bool, today: dt.date,
-           spare: Entry | None = None, dry_run: bool = False) -> None:
+           spare: Entry | None = None, gone: list[Entry] | None = None, dry_run: bool = False) -> None:
     """Remove these hours on ``dates[0]`` — or, for ``series``, on it and every later same weekday.
 
     ``dates``: every date the console saw the series on. One series there can be several ADP
     entries, so each date is checked. ``spare`` is the replacement an edit just added.
-    AlreadyDone when the first date is already clear and nothing else is left to remove.
+    ``gone`` collects what was taken out of ADP. AlreadyDone when nothing was there to remove.
     """
+    gone = [] if gone is None else gone
     done = 0
     for date in dates:
-        for old in read_entries(page, frame, name, date, hours):
-            if _is(old, spare, date):
-                continue
-            how, keep = carve(old, date=date, series=series, today=today)
-            added = []
+        olds = [e for e in read_entries(page, frame, name, date, hours) if not _is(e, spare, date)]
+        # Every plan before the first click: carve refuses what can't be rebuilt.
+        plans = [(old, *carve(old, date=date, series=series, today=today)) for old in olds]
+        if not dry_run and any(rest for *_, rest in plans):
+            print(f"[unavail_write] adding back {name}: {'; '.join(e.label() for *_, rest in plans for e in rest)}")
+        keep: list[Entry] = []
+        broke: Exception | None = None
+        for old, how, rest in plans:
             try:
-                for e in keep:
-                    try:
-                        add(page, frame, name, e, replacing=(old,), dry_run=dry_run)
-                        added.append(e.label())
-                    except AlreadyDone:
-                        pass
                 _delete_card(page, frame, name, date, old, how, dry_run=dry_run)
-            except Exception as exc:
-                if not added or dry_run:
-                    raise
-                raise wb.ScheduleWriteError(
-                    f"added back {'; '.join(added)} but the old entry ({old.text}) may still be in ADP"
-                    f" — check ADP ({type(exc).__name__}: {exc})") from exc
+            except wb.UnconfirmedSave as exc:  # it may be gone: ADP refuses the rest if it isn't
+                keep += rest
+                broke = exc
+                break
+            except Exception as exc:  # noqa: BLE001 — raised below, once the rest is back
+                broke = exc
+                break
+            keep += rest
+            if not dry_run:
+                gone.append(_removed(old, date=date, series=series))
             done += 1
+        missing = _add_back(page, frame, name, keep, dry_run=dry_run)
+        if missing:
+            raise wb.ScheduleWriteError(
+                f"{'could not fill in' if dry_run else 'deleted the old entry, but these are now missing from ADP — add them there'}:"
+                f" {'; '.join(missing)}") from broke
+        if broke:
+            raise broke
         if dry_run and done:
             break
     if not done:
@@ -642,32 +697,51 @@ def remove(page, frame, name: str, hours: Hours, dates: list[dt.date], *, series
 
 def edit(page, frame, name: str, hours: Hours, dates: list[dt.date], new: Entry, *, series: bool, today: dt.date,
          dry_run: bool = False) -> None:
-    """Replace those hours with ``new``: add it, then remove the old. Keeps the old comment, and
-    ADP's own end date when a repeating ``new`` has none."""
+    """Replace those hours with ``new``. Keeps the old comment, and ADP's own end date when a
+    repeating ``new`` has none."""
     olds = read_entries(page, frame, name, dates[0], hours)
     if not olds:
         raise wb.ScheduleWriteError("the entry is no longer in ADP")
     for old in olds:
-        carve(old, date=dates[0], series=series, today=today)  # refuse before anything is added
+        carve(old, date=dates[0], series=series, today=today)  # refuse before anything is clicked
     if new.weekdays and new.until is None and all(o.until for o in olds):
         new = dataclasses.replace(new, until=max(o.until for o in olds))
     new = dataclasses.replace(new, comment=next((o.comment for o in olds if o.comment), ""))
     if any(_is(o, new, dates[0]) for o in olds):
         raise AlreadyDone("ADP already shows this unavailability")
-    try:
-        add(page, frame, name, new, replacing=tuple(olds), dry_run=dry_run)
-    except AlreadyDone:
-        # Another entry already blocks the new hours. The one being replaced must not be it.
-        if new.hours == hours and new.first in dates:
+
+    # A series can continue in later ADP entries that aren't in ``olds``.
+    later = [Entry(hours=hours, first=dates[0], weekdays=frozenset({dates[0].weekday()}))] if series else []
+    if not any(overlaps(o, new, dates[0]) for o in [*olds, *later]):
+        try:
+            add(page, frame, name, new, dry_run=dry_run)
+        except AlreadyDone:
+            pass
+        try:
+            remove(page, frame, name, hours, dates, series=series, today=today, spare=new, dry_run=dry_run)
+        except AlreadyDone:
+            pass
+        except Exception as exc:
+            if dry_run:
+                raise
             raise wb.ScheduleWriteError(
-                f"ADP's entry already covers the new dates ({olds[0].text}) — delete the days you don't want instead") from None
+                f"added the new hours, but the old entry may still be in ADP — delete it there ({type(exc).__name__}: {exc})"
+            ) from exc
+        return
+
+    gone: list[Entry] = []
+    print(f"[unavail_write] overlapping edit {name}: delete {'; '.join(o.text for o in olds)}, then add {new.label()}")
     try:
-        remove(page, frame, name, hours, dates, series=series, today=today, spare=new, dry_run=dry_run)
-    except AlreadyDone:
-        pass
+        remove(page, frame, name, hours, dates, series=series, today=today, gone=gone, dry_run=dry_run)
+        try:
+            add(page, frame, name, new, dry_run=dry_run)
+        except AlreadyDone:
+            pass
     except Exception as exc:
-        if dry_run:
+        if dry_run or not gone:
             raise
+        print(f"[unavail_write] edit failed, putting back {name}: {'; '.join(e.label() for e in gone)}")
+        missing = _add_back(page, frame, name, gone)
         raise wb.ScheduleWriteError(
-            f"added the new hours, but the old entry may still be in ADP — delete it there ({type(exc).__name__}: {exc})"
-        ) from exc
+            (f"the old hours are now missing from ADP — add them there: {'; '.join(missing)}; " if missing
+             else "not changed, the old hours are back in ADP: ") + f"{type(exc).__name__}: {exc}") from exc

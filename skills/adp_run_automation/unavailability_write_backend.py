@@ -516,9 +516,9 @@ def _save(page, frame, button) -> str | None:
 
 
 def _leave_form(page, frame) -> None:
-    """Close the form after a refused Save; Escape alone doesn't close it then."""
-    cancel = wb._visible_button(frame, r"^\s*Cancel\s*$")
-    if cancel is not None:
+    """Close the form without saving. After a refused Save ADP ignores Escape; only Cancel closes it."""
+    cancel = frame.locator(f"{_PANE} [data-e2e=cancel-btn]").first
+    if wb._pane_open(frame) and cancel.is_visible():
         cancel.click(timeout=5000)
         page.wait_for_timeout(900)
     wb._back_out(frame, page)

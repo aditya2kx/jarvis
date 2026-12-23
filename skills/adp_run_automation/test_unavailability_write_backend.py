@@ -109,6 +109,16 @@ class Overnight(unittest.TestCase):
             self.assertEqual(ub.read_entries(mock.MagicMock(), frame, "Doe, Alex", sun, (0, 30), strict=False), [])
 
 
+class LeaveForm(unittest.TestCase):
+    def test_presses_adps_own_cancel(self):
+        frame = mock.MagicMock()
+        with mock.patch.multiple(ub.wb, _pane_open=mock.Mock(return_value=True), _back_out=mock.DEFAULT) as wb_:
+            ub._leave_form(mock.MagicMock(), frame)
+        self.assertIn("[data-e2e=cancel-btn]", frame.locator.call_args.args[0])
+        frame.locator.return_value.first.click.assert_called_once()
+        wb_["_back_out"].assert_called_once()
+
+
 class HiddenInALongerBlock(unittest.TestCase):
     """The grid draws overlapping entries as one block; the day pane lists each (seen live 2026-12-23)."""
 

@@ -1521,13 +1521,74 @@ def _load_store_profile(store: str) -> dict:
     return json.loads((STORE_PROFILES / f"{store}.json").read_text())
 
 
+_TIMECARD_ATTEMPTS = 3
+_TIMECARD_RETRY_WAIT_MS = 20_000
+# ADP's own failures, shown in the report frame (seen on 10 failed runs, 2026-12-12..23).
+_TIMECARD_ERROR_RE = re.compile(
+    r"Request has been terminated|Something went wrong while creating report|Error while downloading report", re.I
+)
+
+
+class TimecardReportError(RuntimeError):
+    """ADP showed an error in place of the Timecard report."""
+
+
+def _raise_timecard_error(page) -> None:
+    for frame in page.frames:
+        try:
+            text = frame.evaluate("() => (document.body && document.body.innerText) || ''")
+        except Exception:  # noqa: BLE001 — a frame that is navigating
+            continue
+        shown = _TIMECARD_ERROR_RE.search(text or "")
+        if shown:
+            raise TimecardReportError(f"ADP's Timecard report says {shown.group(0)!r}")
+
+
+def _await_timecard(page, control, *, timeout_ms: int) -> None:
+    """Wait for a report control, raising as soon as ADP shows an error instead."""
+    for _ in range(timeout_ms // 1_000):
+        if control.is_visible():
+            return
+        _raise_timecard_error(page)
+        page.wait_for_timeout(1_000)
+    control.wait_for(state="visible", timeout=1_000)
+
+
 def _timecard_within_session(
     page,
     *,
     target_date: Optional[datetime.date] = None,
     store: str = "palmetto",
 ) -> pathlib.Path:
-    """Run the Timecard scrape on an already-authenticated ADP dashboard page.
+    """Download the Timecard report, starting over from the dashboard when ADP fails to serve it.
+
+    Read-only, so trying again is safe. Pre-condition: ``page`` is on the v2 dashboard.
+    """
+    dashboard_url = page.url
+    for attempt in range(1, _TIMECARD_ATTEMPTS + 1):
+        try:
+            if attempt > 1:
+                page.wait_for_timeout(_TIMECARD_RETRY_WAIT_MS)
+                _goto_v2_dashboard(page, dashboard_url, tag="adp_timecard.retry", store=store)
+            path = _timecard_once(page, target_date=target_date, store=store)
+            if attempt > 1:
+                print(f"[adp_timecard] OK on attempt {attempt}/{_TIMECARD_ATTEMPTS}")
+            return path
+        except Exception as exc:  # noqa: BLE001 — the last one is raised
+            print(f"[adp_timecard] BREADCRUMB timecard_attempt_failed store={store} target_date={target_date} "
+                  f"attempt={attempt}/{_TIMECARD_ATTEMPTS} error={type(exc).__name__}: {str(exc)[:200]!r}")
+            if attempt == _TIMECARD_ATTEMPTS:
+                raise
+    raise AssertionError("unreachable")
+
+
+def _timecard_once(
+    page,
+    *,
+    target_date: Optional[datetime.date] = None,
+    store: str = "palmetto",
+) -> pathlib.Path:
+    """One try at the Timecard scrape on an already-authenticated ADP dashboard page.
 
     Extracted from download_timecard so the bundle helper can drive both
     Timecard and Earnings within a single browser session (one login, one
@@ -1568,6 +1629,7 @@ def _timecard_within_session(
     pp_combobox = frame.get_by_role(
         "combobox", name=re.compile(r"^Pay Period\b", re.I)
     ).first
+    _await_timecard(page, pp_combobox, timeout_ms=30_000)
     pp_combobox.click()
     page.wait_for_timeout(800)
 
@@ -1618,11 +1680,7 @@ def _timecard_within_session(
 
     # Export To Excel — the SDF-BUTTON custom element.
     excel_btn_selector = "#report-excel-button"
-    try:
-        frame.locator(excel_btn_selector).first.wait_for(state="visible", timeout=10_000)
-    except Exception:
-        page.wait_for_timeout(5_000)
-        frame.locator(excel_btn_selector).first.wait_for(state="visible", timeout=10_000)
+    _await_timecard(page, frame.locator(excel_btn_selector).first, timeout_ms=25_000)
 
     rename = f"Timecard-{datetime.date.today().isoformat()}.xlsx"
     path = download_to(

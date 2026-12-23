@@ -542,6 +542,17 @@ rate through the selector, never by reading the cell.
 > yet compute — tracked in issue #315. ADP itself computes the real paycheck, so this affects the
 > estimate/guardrail comparison, not what people are paid.
 
+### Timecard report fails to load in ADP
+
+ADP sometimes serves an error in place of the Timecard report: `Request has been terminated` on a blank
+page, `Something went wrong while creating Report`, or `Error while downloading report` (most nights
+2026-12-12..22). `runner._timecard_within_session` starts over from the dashboard in the same login, up to
+3 tries 20 s apart, and stops waiting as soon as one of those messages shows. Each failed try logs
+`[adp_timecard] BREADCRUMB timecard_attempt_failed … attempt=N/3`; a rescued night logs
+`[adp_timecard] OK on attempt N/3`. After the third the step fails as before (`adp_timecard` in the
+bundle errors, screenshot `adp-bundle-timecard-fail-*`): rerun that date with
+`python3 scripts/trigger_dated_refresh.py --date YYYY-MM-DD`.
+
 ### Missing punches — review and write back to ADP (Issue #356)
 
 ADP's Timecard export drops open punches (clock-in with no clock-out), so those days were invisible.

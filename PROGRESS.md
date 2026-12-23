@@ -1,3 +1,7 @@
+## 2026-12-23 — Labor: every unavailability change now applies to ADP (Issue #431)
+
+**Changes to ADP** used to apply only *approve*; deny, add, edit and delete failed with "do it in ADP". The apply job now does all five and confirms each by re-reading ADP. ADP has no Edit for unavailability, so an edit adds the new entry and then deletes the old one; when one ADP entry covers more than the change (a date range, "Daily"), the days to keep are added back first. In the console, one day's entry now changes only that date, and editing an ongoing weekly entry no longer sets its end date to the last week ADP was read. `CONSOLE_ADP_UNAVAIL_WRITE` is on.
+
 ## 2026-12-16 — Payroll drafts read every Preview page; ADP codes read from email
 
 Both stores' Nov 30 – Dec 13 drafts now match `/payroll` (Houston 453.5h / $7,636.32, Austin 323.5h / $5,669.59). Houston looked 108.73h short only because the Preview reader stopped at page 1 (10 of 13 people); it now reads every page and records no reading when someone is missing. The two ADP setup gaps from 12-15 are closed: Houston has the Credit Card Tips Owed earning, and Cruz has a $16.25 rate. A draft started before a rate was added never offers it, so the premium rate is now typed into the Rate cell when it is not offered. ADP sign-in codes go to adi@mypalmetto.co and are read from the inbox (`skills/gmail/otp_inbox.py`), with the Slack ask as fallback. A manual draft run now refuses a `--store` whose BQ dataset is not the active one.

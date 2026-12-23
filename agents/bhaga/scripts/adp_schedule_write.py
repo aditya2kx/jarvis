@@ -23,7 +23,8 @@ Two operator-confirmed modes, each started by one console click:
            Applies one console "Apply to ADP" (Issue #434): every queued
            ``adp_shift_changes`` row (add / edit / delete / reassign a shift or make it open, add /
            edit / delete / assign an open shift — each published on its own, never
-           the week's drafts) and ``adp_unavailability_changes`` approve row. Each is
+           the week's drafts) and ``adp_unavailability_changes`` row (approve / deny a
+           request, add / edit / delete unavailability — Issue #431). Each is
            confirmed by re-reading ADP, never retried, then the changed weeks are re-read.
   queue    ... --queue-assign shifts.json [--execute]
            Inserts those open shifts as ``queued`` rows (same checks as the console)
@@ -56,6 +57,8 @@ from zoneinfo import ZoneInfo
 from agents.bhaga.scripts.adp_unavailability_approve import load_pending
 from skills.adp_run_automation import schedule_write_backend as wb
 from skills.adp_run_automation import unavailability_approve_backend as ab
+from skills.adp_run_automation import unavailability_write_backend as ub
+from skills.adp_run_automation.schedule_backend import MAX_SCHEDULE_WEEKS
 
 
 ASSIGN_TABLE = "labor_open_shift_assignments"
@@ -529,6 +532,7 @@ def run_assign(store: str, assign_id: str, *, headless: bool, dry_run: bool) -> 
 
 SHIFT_TABLE = "adp_shift_changes"
 UNAVAIL_TABLE = "adp_unavailability_changes"
+UNAVAIL_KINDS = ("approve", "deny", "add", "edit", "delete")
 # Within a week: free slots first so adds and reassigns don't collide with what they replace.
 APPLY_ORDER = {
     "shift-delete": 0, "open-delete": 0, "shift-edit": 1, "open-edit": 1,
@@ -609,19 +613,112 @@ def parse_changes(spec: str, today: dt.date) -> list[dict]:
     return out
 
 
+def _unavail_hours(text: str, where: str) -> tuple[str | None, str | None]:
+    if text == "all-day":
+        return None, None
+    start, end = _span(text, where)
+    return tuple(f"{m // 60 % 24:02d}:{m % 60:02d}" for m in (start, end))
+
+
+def parse_unavailability(text: str, today: dt.date) -> dict:
+    """One command-line unavailability change → an adp_unavailability_changes row. Raises ValueError.
+
+    `unavail-add|unavail-edit|unavail-delete YYYY-MM-DD HH:MM-HH:MM|all-day employee=First_Last`
+    with, for edit / delete, `[scope=series]` (default: that date only); for edit
+    `to=HH:MM-HH:MM|all-day [to_date=YYYY-MM-DD]`; for add / edit `[weekly=1] [until=YYYY-MM-DD]`.
+    `employee` is the name ADP's schedule shows (`Last,_First`), or `@N` in a dry run (name_people).
+    """
+    where = f"Change ({text.strip()})"
+    parts = text.split()
+    opts = dict(e.split("=", 1) for e in parts[3:] if "=" in e)
+    kind = parts[0].removeprefix("unavail-")
+    allowed = {"add": {"employee", "weekly", "until"}, "delete": {"employee", "scope"},
+               "edit": {"employee", "scope", "to", "to_date", "weekly", "until"}}
+    if kind not in allowed or len(parts) < 4 or len(opts) != len(parts) - 3 or set(opts) - allowed[kind]:
+        raise ValueError(f"{where}: expected unavail-add|edit|delete date hours employee= (see parse_unavailability)")
+    date = dt.date.fromisoformat(parts[1])
+    name = opts.get("employee", "").replace("_", " ").strip()
+    scope = opts.get("scope", "date")
+    if date < today or not name or scope not in ("date", "series"):
+        raise ValueError(f"{where}: needs a date from today on, employee= and scope=date|series")
+    old = _unavail_hours(parts[2], where)
+    if kind == "edit" and "to" not in opts:
+        raise ValueError(f"{where}: needs to=")
+    new = _unavail_hours(opts["to"], where) if kind == "edit" else old
+    fields = kind != "delete"
+    weekly = opts.get("weekly") == "1"
+    return {
+        "kind": kind, "employee": name, "scope": None if kind == "add" else scope,
+        "row_key": None if kind == "add" else "|".join(("approved", name, date.isoformat(), old[0] or "", old[1] or "")),
+        "first_date": dt.date.fromisoformat(opts["to_date"]) if "to_date" in opts else date,
+        "all_day": new[0] is None if fields else None, "from_time": new[0] if fields else None,
+        "to_time": new[1] if fields else None, "weekly": weekly if fields else None,
+        "repeat_until": dt.date.fromisoformat(opts["until"]) if weekly and "until" in opts else None,
+        "summary": " ".join(parts),
+    }
+
+
+def name_people(spec: str, *, dry_run: bool) -> str:
+    """Fill in `employee=@N`: the Nth person, by name, with approved unavailability from today on.
+
+    `/prod-ops` comments are public, so a dry run there can't spell a name. Dry runs only: the
+    numbering moves with every ADP sync, so it must never pick who gets a real change.
+    """
+    if not re.search(r"employee=@", spec):
+        return spec
+    if not dry_run:
+        raise ValueError("employee=@N is for dry runs only — name the person")
+    names = [x["name"] for x in _query(
+        "SELECT DISTINCT raw_employee_name AS name FROM {T} WHERE status = 'approved' AND first_date >= @today ORDER BY name",
+        [("today", "DATE", _today_ct())], table="adp_unavailability",
+    )]
+
+    def name(m: re.Match) -> str:
+        n = int(m[1])
+        if not 1 <= n <= len(names):
+            raise ValueError(f"employee=@{n}: only {len(names)} people have unavailability coming up")
+        return "employee=" + "_".join(names[n - 1].split())
+
+    return re.sub(r"employee=@(\d+)", name, spec)
+
+
 def change_rows(spec: str, *, by: str, today: dt.date | None = None) -> list[dict]:
-    """Parsed command-line changes as adp_shift_changes rows (no batch yet)."""
-    return [
-        {**r, "change_id": str(uuid.uuid4()), "requested_by": by,
-         "summary": f"{r['kind']} {r['date'].isoformat()} {r['start_min']}-{r['end_min']}"}
-        for r in parse_changes(spec, today or _today_ct())
+    """Parsed command-line changes as adp_shift_changes / adp_unavailability_changes rows (no batch yet)."""
+    today = today or _today_ct()
+    texts = [t for t in spec.split(";") if t.strip()]
+    unavail = [parse_unavailability(t, today) for t in texts if t.split()[0].startswith("unavail-")]
+    shifts = [t for t in texts if not t.split()[0].startswith("unavail-")]
+    rows = [
+        {**r, "summary": f"{r['kind']} {r['date'].isoformat()} {r['start_min']}-{r['end_min']}"}
+        for r in (parse_changes(";".join(shifts), today) if shifts or not unavail else [])
     ]
+    return [{**r, "change_id": str(uuid.uuid4()), "requested_by": by} for r in rows + unavail]
 
 
 def queue_changes(store: str, rows: list[dict], *, by: str) -> str:
     """Queue change_rows as one Apply batch (what the console's Apply inserts)."""
     batch_id = str(uuid.uuid4())
-    payload = json.dumps([{**r, "date": r["date"].isoformat()} for r in rows])
+    shifts = [x for x in rows if x["kind"] not in UNAVAIL_KINDS]
+    unavail = [x for x in rows if x["kind"] in UNAVAIL_KINDS]
+
+    def params(items: list[dict]) -> list[tuple[str, str, object]]:
+        return [("store", "STRING", store), ("batch", "STRING", batch_id), ("by", "STRING", by),
+                ("items", "STRING", json.dumps(items, default=str))]
+
+    if unavail:
+        _query(
+            "INSERT INTO {T} (store, batch_id, change_id, kind, row_key, employee, scope, first_date, all_day,"
+            "  from_time, to_time, weekly, repeat_until, summary, status, error, requested_by, requested_at, updated_at)"
+            " SELECT @store, @batch, JSON_VALUE(s, '$.change_id'), JSON_VALUE(s, '$.kind'), JSON_VALUE(s, '$.row_key'),"
+            "        JSON_VALUE(s, '$.employee'), JSON_VALUE(s, '$.scope'), DATE(JSON_VALUE(s, '$.first_date')),"
+            "        CAST(JSON_VALUE(s, '$.all_day') AS BOOL), JSON_VALUE(s, '$.from_time'), JSON_VALUE(s, '$.to_time'),"
+            "        CAST(JSON_VALUE(s, '$.weekly') AS BOOL), DATE(JSON_VALUE(s, '$.repeat_until')),"
+            "        JSON_VALUE(s, '$.summary'), 'queued', NULL, @by, CURRENT_TIMESTAMP(), CURRENT_TIMESTAMP()"
+            " FROM UNNEST(JSON_QUERY_ARRAY(@items)) AS s",
+            params(unavail), table=UNAVAIL_TABLE,
+        )
+    if not shifts:
+        return batch_id
     _query(
         "INSERT INTO {T} (store, batch_id, change_id, kind, date, employee, start_min, end_min,"
         "  to_start_min, to_end_min, to_employee, count, summary, status, error, adp_name,"
@@ -633,8 +730,7 @@ def queue_changes(store: str, rows: list[dict], *, by: str) -> str:
         "        JSON_VALUE(s, '$.to_employee'), CAST(JSON_VALUE(s, '$.count') AS INT64),"
         "        JSON_VALUE(s, '$.summary'), 'queued', NULL, NULL, @by, CURRENT_TIMESTAMP(), CURRENT_TIMESTAMP()"
         " FROM UNNEST(JSON_QUERY_ARRAY(@items)) AS s",
-        [("store", "STRING", store), ("batch", "STRING", batch_id), ("by", "STRING", by),
-         ("items", "STRING", payload)],
+        params(shifts),
         table=SHIFT_TABLE,
     )
     return batch_id
@@ -806,15 +902,17 @@ def run_apply(store: str, batch_id: str, *, headless: bool, dry_run: bool, rows:
     nothing clicked) or 'failed' (breadcrumb + reason). A failed delete gets one more try
     after the rest of its week, on a reloaded week view; nothing else is retried, and a crash
     marks every unsettled row failed. Then the changed weeks are re-read into BQ.
-    Unavailability: only approve is wired; other kinds fail without a click.
-    `rows`: walk these unqueued shift changes instead (dry run only — nothing in BQ to settle).
+    Unavailability changes come after the shifts, deletes first: ADP can refuse an entry
+    it already has.
+    `rows`: walk these unqueued changes instead (dry run only — nothing in BQ to settle).
     `retry_failed`: also the batch's failed deletes — a delete re-checks the grid first, so it can't
     remove twice; other kinds stay never-retried.
     """
     params = [("store", "STRING", store), ("id", "STRING", batch_id)]
     if rows is not None:
         assert dry_run, "unqueued rows can only be dry-run"
-        shifts, unavail = rows, []
+        shifts = [x for x in rows if x["kind"] not in UNAVAIL_KINDS]
+        unavail = [x for x in rows if x["kind"] in UNAVAIL_KINDS]
     else:
         retry = f" OR (status = 'failed' AND kind IN {RETRY_KINDS!r})" if retry_failed else ""
         shifts = _query(
@@ -824,6 +922,7 @@ def run_apply(store: str, batch_id: str, *, headless: bool, dry_run: bool, rows:
         unavail = _query(
             "SELECT * FROM {T} WHERE store = @store AND batch_id = @id AND status = 'queued'", params, table=UNAVAIL_TABLE,
         )
+    unavail.sort(key=lambda x: {"delete": 0, "edit": 1, "add": 3}.get(x["kind"], 2))
     print(f"[schedule_write] apply batch_id={batch_id} shifts={len(shifts)} unavailability={len(unavail)} dry_run={dry_run}")
     if not shifts and not unavail:
         return 0
@@ -923,35 +1022,41 @@ def run_apply(store: str, batch_id: str, *, headless: bool, dry_run: bool, rows:
                                  f" {open_now[slot]} open at these times; check ADP before deleting again")
                             continue
                         open_now = walk(row, week, open_now, None)
+                if any(row["kind"] in ("add", "edit", "delete") for row in unavail):
+                    r._ensure_show_unavailability(page, frame)
                 for row in unavail:
-                    if row["kind"] != "approve":
-                        fail(row, UNAVAIL_TABLE, f"the ADP job cannot {row['kind']} unavailability yet — do it in ADP")
-                        continue
                     try:
-                        ok = _approve_unavailability(page, frame, row, dry_run=dry_run)
-                    except Exception as exc:  # noqa: BLE001
-                        fail(row, UNAVAIL_TABLE, f"{type(exc).__name__}: {exc}")
+                        _apply_unavailability(page, frame, row, dry_run=dry_run)
+                    except (ApplySkip, ub.AlreadyDone) as why:
+                        print(f"[schedule_write] skip {row['change_id']} {row['kind']}: {why}")
+                        set_status(row, UNAVAIL_TABLE, "skipped", str(why))
                         continue
-                    if not ok:
-                        set_status(row, UNAVAIL_TABLE, "skipped", "no longer pending in ADP")
-                    elif dry_run:
+                    except Exception as exc:  # noqa: BLE001 — one change must not stop the rest
+                        fail(row, UNAVAIL_TABLE, f"{type(exc).__name__}: {exc}")
+                        if not dry_run:  # it may have landed in part
+                            changed.update(_unavailability_weeks(row))
+                        continue
+                    print(f"[schedule_write] {'checked' if dry_run else 'applied'} {row['change_id']} {row.get('summary')!r}")
+                    if dry_run:
                         settled.add(row["change_id"])
-                    else:
-                        set_status(row, UNAVAIL_TABLE, "applied")
-                        changed.add(week_start_of(_today_ct()))
+                        continue
+                    set_status(row, UNAVAIL_TABLE, "applied")
+                    changed.update(_unavailability_weeks(row))
             finally:
                 if changed and not dry_run:
                     # Statuses land first: the console trusts a schedule read newer than a row's updated_at.
                     writer.submit(lambda: None).result()
-                    lo, hi = min(changed), max(changed)
                     if announce:
                         # The draft lists open shifts from tomorrow on; read those weeks too.
-                        lo = min(lo, week_start_of(open_shift_window(max(announce), _today_ct())[0]))
-                    try:
-                        wb.goto_week(r._open_team_schedule(page), page, lo)
-                        fresh = refresh_schedule(page, store, lo, weeks=(hi - lo).days // 7 + 1)
-                    except Exception as exc:  # noqa: BLE001 — the ADP changes already happened
-                        print(f"BREADCRUMB adp_schedule_refresh store={store} week_start={lo} error={type(exc).__name__}: {exc}"[:500])
+                        changed.update(_weeks(open_shift_window(max(announce), _today_ct())[0], max(announce)))
+                    fresh = True
+                    for lo, weeks in week_runs(changed):
+                        try:
+                            wb.goto_week(r._open_team_schedule(page), page, lo)
+                            fresh = refresh_schedule(page, store, lo, weeks=weeks) and fresh
+                        except Exception as exc:  # noqa: BLE001 — the ADP changes already happened
+                            fresh = False
+                            print(f"BREADCRUMB adp_schedule_refresh store={store} week_start={lo} error={type(exc).__name__}: {exc}"[:500])
     except Exception as exc:
         for row in shifts:
             if row["change_id"] not in settled:
@@ -1006,16 +1111,128 @@ def _record_change(store: str, batch_id: str, row: dict, table: str, status: str
               f" error={type(exc).__name__}: {exc}"[:500])
 
 
-def _approve_unavailability(page, frame, row: dict, *, dry_run: bool) -> bool:
-    """Approve one pending request (False when it is no longer pending). Raises when ADP won't confirm."""
+def _decide_unavailability(page, frame, row: dict, *, dry_run: bool) -> bool:
+    """Approve or deny one pending request (False when it is no longer pending). Raises when ADP won't confirm."""
     target = load_pending(row["row_key"] or "")
     if target is None:
         return False
     try:
-        ab.approve(page, frame, target, dry_run=dry_run)
+        ab.decide(page, frame, target, reject=row["kind"] == "deny", dry_run=dry_run)
     finally:
         wb._back_out(frame, page)
     return True
+
+
+def _hhmm(text: str) -> int:
+    return int(text[:2]) * 60 + int(text[3:5])
+
+
+def _hours(start: str | None, end: str | None) -> ub.Hours:
+    """BQ from / to times → the backend's hours; all day when either is empty."""
+    return ub.hours_of(_hhmm(start), _hhmm(end)) if start and end else None
+
+
+def _entry_of(row_key: str) -> tuple[str, dt.date, ub.Hours]:
+    """An approved entry's ``adp_unavailability.row_key`` → (ADP name, date, hours)."""
+    try:
+        _status, name, date, start, end = row_key.split("|")
+        return name, dt.date.fromisoformat(date), _hours(start, end)
+    except ValueError as exc:
+        raise wb.ScheduleWriteError(f"unreadable ADP entry {row_key!r}") from exc
+
+
+def _same_weekday_dates(name: str, date: dt.date, hours: ub.Hours, today: dt.date) -> list[dt.date]:
+    """The series the console shows for this entry: its next date from today on, then every
+    following week BQ has the same hours (``collapseWeekly`` in the console folds those together)."""
+    first = date + dt.timedelta(days=max(0, -(-(today - date).days // 7)) * 7)
+    seen = {
+        x["first_date"]
+        for x in _query(
+            "SELECT first_date, from_time, to_time FROM {T} WHERE status = 'approved'"
+            " AND raw_employee_name = @name AND first_date >= @first",
+            [("name", "STRING", name), ("first", "DATE", first)], table="adp_unavailability",
+        )
+        if _hours(x["from_time"], x["to_time"]) == hours
+    }
+    dates = [first]
+    while dates[-1] + dt.timedelta(7) in seen:
+        dates.append(dates[-1] + dt.timedelta(7))
+    return dates
+
+
+def _apply_unavailability(page, frame, row: dict, *, dry_run: bool) -> None:
+    """One unavailability change; each backend call confirms itself in ADP. Raises on failure."""
+    kind, today = row["kind"], _today_ct()
+    if kind in ("approve", "deny"):
+        if not _decide_unavailability(page, frame, row, dry_run=dry_run):
+            raise ApplySkip("no longer pending in ADP")
+        return
+    new = None
+    if kind in ("add", "edit"):
+        first = row["first_date"]
+        if row["weekly"] and first < today:
+            first += dt.timedelta(days=-(-(today - first).days // 7) * 7)
+        if first < today:
+            raise wb.ScheduleWriteError("unavailability can't start in the past")
+        if row["weekly"] and row["repeat_until"] and row["repeat_until"] < first:
+            raise wb.ScheduleWriteError("the repeat ends before its next date")
+        new = ub.Entry(
+            hours=None if row["all_day"] else _hours(row["from_time"], row["to_time"]),
+            first=first, weekdays=frozenset({first.weekday()}) if row["weekly"] else frozenset(),
+            until=row["repeat_until"] if row["weekly"] else None,
+        )
+    if kind == "add":
+        ub.add(page, frame, row["employee"], new, dry_run=dry_run)
+        return
+    name, date, hours = _entry_of(row["row_key"] or "")
+    series = row["scope"] == "series"
+    if series:
+        dates = _same_weekday_dates(name, date, hours, today)
+    else:
+        dates = [row["first_date"] if kind == "delete" else date]
+        if dates[0] < today:
+            raise wb.ScheduleWriteError("that date has passed")
+    if kind == "delete":
+        ub.remove(page, frame, name, hours, dates, series=series, today=today, dry_run=dry_run)
+    else:
+        ub.edit(page, frame, name, hours, dates, new, series=series, today=today, dry_run=dry_run)
+
+
+def _weeks(first: dt.date, last: dt.date) -> set[dt.date]:
+    """Every week from ``first``'s to ``last``'s."""
+    lo = week_start_of(first)
+    return {lo + dt.timedelta(7 * i) for i in range((week_start_of(max(first, last)) - lo).days // 7 + 1)}
+
+
+def week_runs(weeks: set[dt.date]) -> list[tuple[dt.date, int]]:
+    """Weeks → (first week, how many) per refresh; one ADP read walks at most MAX_SCHEDULE_WEEKS."""
+    runs: list[tuple[dt.date, int]] = []
+    for week in sorted(weeks):
+        if runs and runs[-1][1] < MAX_SCHEDULE_WEEKS and week == runs[-1][0] + dt.timedelta(7 * runs[-1][1]):
+            runs[-1] = (runs[-1][0], runs[-1][1] + 1)
+        else:
+            runs.append((week, 1))
+    return runs
+
+
+def _unavailability_weeks(row: dict) -> set[dt.date]:
+    """Weeks to re-read after this change: all the console shows, when it can reach past its own dates."""
+    today = _today_ct()
+    if row["kind"] in ("approve", "deny"):
+        parts = (row["row_key"] or "").split("|")
+        asked = dt.date.fromisoformat(parts[2]) if len(parts) == 5 else today
+        return _weeks(today, max(asked, today))
+    if not row["weekly"] and row["scope"] != "series":
+        days = [row["first_date"]] if row["first_date"] else []
+        if row["kind"] != "add":
+            try:
+                days.append(_entry_of(row["row_key"] or "")[1])
+            except wb.ScheduleWriteError:
+                pass  # the change itself failed on this key
+        return {week_start_of(max(d, today)) for d in days}
+    last = _query("SELECT MAX(first_date) AS d FROM {T} WHERE status = 'approved'", [], table="adp_unavailability")
+    end = last[0]["d"] if last and last[0].get("d") else today
+    return _weeks(today, max(end, today, row["first_date"] or today))
 
 
 def _clock(m: int) -> str:
@@ -1628,7 +1845,7 @@ def main(argv: list[str] | None = None) -> int:
         if a.apply_batch:
             p.error("--queue-changes makes its own batch; drop --apply-batch")
         try:
-            rows = change_rows(a.queue_changes, by=a.requested_by)
+            rows = change_rows(name_people(a.queue_changes, dry_run=a.dry_run), by=a.requested_by)
         except ValueError as exc:
             print(f"refused: {exc}")
             return 1

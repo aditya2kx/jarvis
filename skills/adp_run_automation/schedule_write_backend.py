@@ -348,7 +348,7 @@ def goto_week(frame, page, week_start: dt.date) -> None:
     """Step the grid back or forward until it shows ``week_start``."""
     from skills.adp_run_automation import runner as r
 
-    for _ in range(10):
+    for _ in range(60):  # a year ahead: unavailability can be added that far out
         label = frame.get_by_text(re.compile(r"Week of")).first
         before = label.inner_text(timeout=5000).strip()
         shown = week_label_start(before)

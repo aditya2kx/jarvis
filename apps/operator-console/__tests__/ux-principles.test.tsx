@@ -46,22 +46,24 @@ const ROW: UnavailabilityRow = {
 };
 const SHIFTS = [{ date: "2026-10-30", employee: "Lee, Ana", shift_ranges_json: JSON.stringify(["7:00 AM - 1:00 PM"]) }];
 
-function sheet(target: SheetTarget) {
+function sheet(target: SheetTarget, offRows: UnavailabilityRow[] = [ROW]) {
+  const onStage = vi.fn();
   render(
     <EntrySheet
       target={target}
       roster={["Bo, Kim", "Lee, Ana"]}
       todayIso={TODAY}
       shifts={SHIFTS}
-      offRows={[ROW]}
+      offRows={offRows}
       canAvailability
       stagedShift={() => undefined}
       onTarget={vi.fn()}
       onClose={vi.fn()}
-      onStage={vi.fn()}
+      onStage={onStage}
       onStageShift={vi.fn()}
     />,
   );
+  return onStage;
 }
 
 const opens = (el: Element) => el.querySelector('[data-affordance="opens"]') != null;
@@ -129,5 +131,21 @@ describe("D12: one screen per change — the sheet opens on its fields, not on a
     const save = within(dialog).getByRole("button", { name: "Save to changes" }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
     expect(within(dialog).getByRole("button", { name: "Delete" })).toBeTruthy();
+  });
+});
+
+describe("Unavailability changes never reach further than the entry shown", () => {
+  it("one day's entry is deleted as that date only", () => {
+    const onStage = sheet({ mode: "entry", row: ROW, date: "2026-10-30" });
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
+    expect(onStage).toHaveBeenCalledWith(expect.objectContaining({ kind: "delete", scope: "date", date: "2026-10-30" }));
+  });
+
+  it("an ongoing weekly entry opens with no end date, not the last date ADP was read", () => {
+    const row = { ...ROW, row_key: "approved|Lee, Ana|2026-10-30|18:00|21:00", repeat_weekday: 4, repeat_until: "2026-11-27" };
+    const read = { ...ROW, row_key: "x", employee: "Bo, Kim", first_date: "2026-11-29" };
+    sheet({ mode: "entry", row, date: "2026-10-30" }, [row, read]);
+    expect((screen.getByLabelText("Until (optional)") as HTMLInputElement).value).toBe("");
+    expect(screen.getByText(/keep the end date ADP has/)).toBeTruthy();
   });
 });

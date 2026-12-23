@@ -1,9 +1,10 @@
-"""Approve one pending ADP unavailability request — Issue #337.
+"""Approve or reject one pending ADP unavailability request — Issues #337, #431.
 
 Team Schedule › Pending requests › Unavailability Requests lists one card per
 request, each with its own APPROVE / REJECT (card shape: schedule_backend
 § Unavailability). The only commit button pressed is the matching card's
-APPROVE (plus a confirmation dialog's Approve if ADP shows one). Never REJECT.
+APPROVE or REJECT, as asked (plus a confirmation dialog's own button if ADP
+shows one; never a button of another card).
 
 Every call is an operator click behind ``FEATURES.adpUnavailabilityApprove``.
 A card that cannot be matched to exactly one request is never clicked, and an
@@ -34,6 +35,9 @@ CARDS_JS = r"""
       card = card.parentElement;
     }
     b.setAttribute('data-jarvis-approve', String(i));
+    const no = [...card.querySelectorAll('button, sdf-button')]
+      .filter(x => /^\s*reject\s*$/i.test(x.innerText || x.getAttribute('aria-label') || ''));
+    if (no.length) no[0].setAttribute('data-jarvis-reject', String(i));
     return { index: i, text: card.innerText || '' };
   });
 }
@@ -47,7 +51,7 @@ class ApproveError(RuntimeError):
 
 
 class UnconfirmedApprove(ApproveError):
-    """APPROVE was clicked but the card did not go away — check ADP before retrying."""
+    """APPROVE / REJECT was clicked but the card did not go away — check ADP before retrying."""
 
 
 def _norm(name: str) -> str:
@@ -83,30 +87,35 @@ def _approve_count(frame) -> int:
     return len(frame.evaluate(CARDS_JS))
 
 
-def approve(page, frame, target: dict, *, dry_run: bool = False) -> None:
-    """Approve the pending card for ``target``; ``dry_run`` matches it and stops."""
+def decide(page, frame, target: dict, *, reject: bool = False, dry_run: bool = False) -> None:
+    """Approve (or reject) the pending card for ``target``; ``dry_run`` matches it and stops."""
     from skills.adp_run_automation import runner as r
 
+    action = "reject" if reject else "approve"
     _pane, _list_text, unavail_text = r._open_unavailability_requests(page, frame)
     if not unavail_text:
         raise ApproveError("ADP lists no unavailability requests")
     page.wait_for_timeout(1000)
     cards = frame.evaluate(CARDS_JS)
     idx = match_card(cards, target, scraped_on=dt.date.today())
-    print(f"[unavail_approve] matched card {idx + 1} of {len(cards)} dry_run={dry_run}")
+    button = frame.locator(f"[data-jarvis-{action}='{idx}']")
+    if not button.count():
+        raise ApproveError(f"the matched card has no {action.upper()} button")
+    print(f"[unavail_approve] matched card {idx + 1} of {len(cards)} action={action} dry_run={dry_run}")
     if dry_run:
         return
     before = len(cards)
-    frame.locator(f"[data-jarvis-approve='{idx}']").first.click(timeout=8000)
+    button.first.click(timeout=8000)
     page.wait_for_timeout(2000)
     if _approve_count(frame) == before:
+        yes = re.compile(rf"^\s*({'reject|deny|decline' if reject else 'approve'}|yes|confirm|submit)\s*$", re.I)
+        # A box holding request cards is the list itself: its first button is another person's.
         dialog = frame.locator("[role=dialog], sdf-modal, sdf-alert").filter(
-            has=frame.get_by_role("button", name=re.compile(r"^\s*(approve|yes|confirm)\s*$", re.I))
-        )
+            has=frame.get_by_role("button", name=yes)
+        ).filter(has_not=frame.locator("[data-jarvis-approve]"))
         if dialog.count():
-            dialog.first.get_by_role("button", name=re.compile(r"^\s*(approve|yes|confirm)\s*$", re.I)).first.click(
-                timeout=8000
-            )
+            print(f"[unavail_approve] confirmation: {' '.join(dialog.first.inner_text().split())[:200]!r}")
+            dialog.first.get_by_role("button", name=yes).first.click(timeout=8000)
             page.wait_for_timeout(2500)
     for _ in range(10):
         if _approve_count(frame) < before:
@@ -115,3 +124,7 @@ def approve(page, frame, target: dict, *, dry_run: bool = False) -> None:
     raise UnconfirmedApprove(
         f"ADP still shows the request for {target['raw_employee_name']} on {target['first_date']} — check ADP before retrying"
     )
+
+
+def approve(page, frame, target: dict, *, dry_run: bool = False) -> None:
+    decide(page, frame, target, dry_run=dry_run)

@@ -239,7 +239,7 @@ Pass: all green; operator OK on the demo before marking ready.
   `BHAGA_SCHEDULE_CHANGES="<kind> <date> HH:MM-HH:MM …"`. `adp_schedule_write --queue-changes` queues those
   rows with the console's rules (`parse_changes`), then applies them as one batch; with `--dry-run` it walks
   them in memory and queues nothing.
-- **Out of scope:** unavailability deny/add/edit/delete ADP backends (follow-up once a live ADP session is
+- **Out of scope (done later in #431):** unavailability deny/add/edit/delete ADP backends (follow-up once a live ADP session is
   available); editing past shifts; reassigning an open shift that someone already took.
 
 ## PR mechanics

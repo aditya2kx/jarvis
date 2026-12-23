@@ -18,7 +18,7 @@ export type EntryFields = {
   from: string | null;
   to: string | null;
   weekly: boolean;
-  /** Last date of a weekly repeat; null = no end date. */
+  /** Last date of a weekly repeat; null = no end date (an edit keeps the one ADP has). */
   until: string | null;
 };
 
@@ -28,6 +28,12 @@ export type StagedChange =
   | ({ kind: "edit"; rowKey: string; employee: string; scope: ChangeScope; summary: string } & EntryFields)
   | { kind: "delete"; rowKey: string; employee: string; scope: ChangeScope; date: string; summary: string };
 
+/** ADP is read as one row per date; a weekly row carries its first date's key. This is the key of another of its dates. */
+export function rowKeyOn(rowKey: string, date: string): string {
+  const p = rowKey.split("|");
+  return p.length === 5 ? [p[0], p[1], date, p[3], p[4]].join("|") : rowKey;
+}
+
 /** One staged change per ADP entry: approving then denying the same request keeps only the deny. */
 export function changeKey(c: StagedChange): string {
   switch (c.kind) {
@@ -36,7 +42,7 @@ export function changeKey(c: StagedChange): string {
       return `req|${c.rowKey}`;
     case "edit":
     case "delete":
-      return `entry|${c.rowKey}|${c.scope === "date" ? c.date : "series"}`;
+      return `entry|${c.rowKey}|${c.scope}`;
     case "add":
       return `add|${c.employee}|${c.date}|${c.allDay ? "all" : `${c.from}-${c.to}`}|${c.weekly ? c.until ?? "open" : "once"}`;
     default: {

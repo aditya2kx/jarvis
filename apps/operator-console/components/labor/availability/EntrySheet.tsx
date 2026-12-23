@@ -12,7 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import type { UnavailabilityRow } from "@/lib/bq/queries";
-import { bulkAdds, entryError, onOrAfter, type ChangeScope, type EntryFields, type StagedChange } from "@/lib/labor/availability-changes";
+import { bulkAdds, entryError, onOrAfter, rowKeyOn, type ChangeScope, type EntryFields, type StagedChange } from "@/lib/labor/availability-changes";
 import {
   personShifts,
   shiftError,
@@ -60,6 +60,17 @@ function fieldsFor(target: UnavailTarget, todayIso: string): EntryFields {
     weekly: r.repeat_weekday != null,
     until: r.repeat_until,
   };
+}
+
+/** Last date ADP's schedule was read for; "" when unknown. */
+function readThrough(rows: UnavailabilityRow[]): string {
+  return rows.reduce((m, r) => (r.status === "approved" && !fromRule(r) && r.first_date > m ? r.first_date : m), "");
+}
+
+/** An approved repeat still there in the last week ADP was read: its last date is only how far we read. */
+function isOngoing(r: UnavailabilityRow, rows: UnavailabilityRow[]): boolean {
+  const last = readThrough(rows);
+  return r.status === "approved" && r.repeat_weekday != null && r.repeat_until != null && r.repeat_until >= addDays(last, -6);
 }
 
 /** The entry's next date on or after `from` (its first date if none is left). */
@@ -418,8 +429,8 @@ function PersonBody({
   const pending = collapseWeekly(mine.filter((r) => r.status === "pending" && !fromRule(r)));
   const lines = approvedByPerson(mine, todayIso)[0]?.lines ?? [];
   const clashes = scheduleConflicts(mine, shifts.filter((x) => x.employee === employee && x.date >= todayIso));
-  const readThrough = offRows.reduce((m, r) => (r.status === "approved" && !fromRule(r) && r.first_date > m ? r.first_date : m), "");
-  const lastWeekFrom = readThrough ? addDays(readThrough, -6) : "";
+  const lastRead = readThrough(offRows);
+  const lastWeekFrom = lastRead ? addDays(lastRead, -6) : "";
   const nextWeek = addDays(todayIso, 7);
   const [open, setOpen] = useState<string | null>(null);
   const entry = canAvailability ? (r: UnavailabilityRow) => onTarget({ mode: "entry", row: r, date: nextDate(r, todayIso) }) : undefined;
@@ -692,7 +703,11 @@ function SheetBody({
   onStage: (c: StagedChange) => void;
 }) {
   const row = target.mode === "entry" ? target.row : null;
-  const [fields, setFields] = useState<EntryFields>(() => fieldsFor(target, todayIso));
+  const ongoing = row != null && isOngoing(row, offRows);
+  const [fields, setFields] = useState<EntryFields>(() => {
+    const f = fieldsFor(target, todayIso);
+    return ongoing ? { ...f, until: null } : f;
+  });
   const [employee, setEmployee] = useState<string | null>(row ? row.employee : target.mode === "add" ? target.employee : null);
   const [scope, setScope] = useState<ChangeScope>("series");
   const [repeat, setRepeat] = useState<"days" | "weekly">(row?.repeat_weekday != null ? "weekly" : "days");
@@ -828,12 +843,12 @@ function SheetBody({
   const save = () => {
     if (onlyDate) {
       const f = { ...fields, date: target.date, weekly: false, until: null };
-      stageAndClose({ kind: "edit", rowKey: r.row_key, employee: r.employee, scope: "date", summary: entrySummary(r.employee, f), ...f });
+      stageAndClose({ kind: "edit", rowKey: rowKeyOn(r.row_key, target.date), employee: r.employee, scope: "date", summary: entrySummary(r.employee, f), ...f });
       return;
     }
     const [first, ...rest] = changes(r.employee);
     if (first?.kind !== "add") return;
-    onStage({ ...first, kind: "edit", rowKey: r.row_key, scope: "series" });
+    onStage({ ...first, kind: "edit", rowKey: r.row_key, scope: weekly ? "series" : "date" });
     for (const c of rest) onStage(c);
     onClose();
   };
@@ -865,7 +880,10 @@ function SheetBody({
           </div>
         ) : null}
         {onlyDate ? <TimeFields fields={fields} onChange={setFields} /> : editor}
-        <p className="text-xs text-muted-foreground">Nothing changes in ADP until you press Apply to ADP.</p>
+        <p className="text-xs text-muted-foreground">
+          {ongoing && !onlyDate ? "Leave Until empty to keep the end date ADP has. " : ""}
+          Nothing changes in ADP until you press Apply to ADP.
+        </p>
       </div>
       <SheetFooter className="flex-row items-center">
         <Button
@@ -874,9 +892,9 @@ function SheetBody({
           onClick={() =>
             stageAndClose({
               kind: "delete",
-              rowKey: r.row_key,
+              rowKey: onlyDate ? rowKeyOn(r.row_key, target.date) : r.row_key,
               employee: r.employee,
-              scope: weekly ? scope : "series",
+              scope: weekly ? scope : "date",
               date: onlyDate ? target.date : r.first_date,
               summary: `${r.employee} · ${onlyDate ? `${dayLabel(target.date)} only` : whenText(r)}`,
             })

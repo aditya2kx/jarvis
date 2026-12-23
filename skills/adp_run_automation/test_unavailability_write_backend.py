@@ -116,6 +116,40 @@ class FormWeek(unittest.TestCase):
             self.assertEqual(ub._form_week(first, TODAY), week)
 
 
+class AddOnce(unittest.TestCase):
+    """The form may be filled twice; Save is pressed at most once, and never on a dry run."""
+
+    def _add(self, forms, *, shows=True, **kw):
+        save = mock.MagicMock()
+        reads = [[], [card()] if shows else []]
+        with mock.patch.object(ub, "_ready_form", side_effect=[save if f == "ok" else f for f in forms]) as form, \
+                mock.patch.object(ub, "read_entries", side_effect=lambda *_a, **_k: reads[0] if len(reads) == 1 else reads.pop(0)), \
+                mock.patch.object(ub.r, "_goto_next_week"), \
+                mock.patch.multiple(ub.wb, _back_out=mock.DEFAULT, _pane_text=mock.Mock(return_value=""),
+                                    _pane_open=mock.Mock(return_value=False)):
+            try:
+                ub.add(mock.MagicMock(), mock.MagicMock(), "Doe, Alex", ub.Entry(EARLY, first=TUE), **kw)
+                err = None
+            except Exception as exc:  # noqa: BLE001
+                err = exc
+        return form.call_count, save.click.call_count, err
+
+    def test_a_slow_form_is_filled_again_and_saved_once(self):
+        self.assertEqual(self._add([wb.ScheduleWriteError("slow"), "ok"]), (2, 1, None))
+
+    def test_a_form_that_never_fills_saves_nothing(self):
+        forms, saves, err = self._add([wb.ScheduleWriteError("slow")] * 2)
+        self.assertEqual((forms, saves, str(err)), (2, 0, "slow"))
+
+    def test_an_unconfirmed_save_is_not_repeated(self):
+        forms, saves, err = self._add(["ok", "ok"], shows=False)
+        self.assertEqual((forms, saves), (1, 1))
+        self.assertIsInstance(err, wb.UnconfirmedSave)
+
+    def test_dry_run_never_saves(self):
+        self.assertEqual(self._add(["ok"], dry_run=True), (1, 0, None))
+
+
 class PickChoice(unittest.TestCase):
     CHOICES = [{"id": "a", "label": "Delete today and future unavailability"},
                {"id": "b", "label": "Delete Dec 29, 2026 and future unavailability"},

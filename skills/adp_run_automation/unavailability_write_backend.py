@@ -433,6 +433,20 @@ def _fill_form(page, frame, e: Entry) -> None:
         frame.locator(f"{_PANE} textarea").first.fill(e.comment[:250], timeout=5000)
 
 
+def _ready_form(page, frame, name: str, e: Entry):
+    """Open Create unavailability and fill it up to, not including, Save. Returns the Save button."""
+    _goto(page, frame, _form_week(e.first, dt.datetime.now(ZoneInfo("America/Chicago")).date()))
+    wb._open_action(frame, page, "Create unavailability")
+    _pick_person(page, frame, name, e.first)
+    frame.locator(f"{_PANE} [data-e2e=start-date-picker] input").first.wait_for(state="visible", timeout=8000)
+    page.wait_for_timeout(800)
+    _fill_form(page, frame, e)
+    save = frame.locator(f"{_PANE} sdf-button[data-e2e=save-btn]").first
+    if not wb._wait_for(page, lambda: save.get_attribute("aria-disabled") != "true", 5.0):
+        raise wb.ScheduleWriteError(f"ADP won't save {e.label()}: {wb._pane_text(frame)[:200]!r}")
+    return save
+
+
 def add(page, frame, name: str, e: Entry, *, replacing: tuple[Entry, ...] = (), dry_run: bool = False) -> None:
     """Create one entry; confirmed on the person's day pane. AlreadyDone when an ADP entry
     other than those it is ``replacing`` already blocks all of it."""
@@ -440,17 +454,13 @@ def add(page, frame, name: str, e: Entry, *, replacing: tuple[Entry, ...] = (), 
     have = read_entries(page, frame, name, e.first, e.hours, strict=False)
     if blocked_already(have, e, replacing):
         raise AlreadyDone("ADP already shows this unavailability")
-    _goto(page, frame, _form_week(e.first, dt.datetime.now(ZoneInfo("America/Chicago")).date()))
-    wb._open_action(frame, page, "Create unavailability")
     shown = ""
     try:
-        _pick_person(page, frame, name, e.first)
-        frame.locator(f"{_PANE} [data-e2e=start-date-picker] input").first.wait_for(state="visible", timeout=8000)
-        page.wait_for_timeout(800)
-        _fill_form(page, frame, e)
-        save = frame.locator(f"{_PANE} sdf-button[data-e2e=save-btn]").first
-        if not wb._wait_for(page, lambda: save.get_attribute("aria-disabled") != "true", 5.0):
-            raise wb.ScheduleWriteError(f"ADP won't save {e.label()}: {wb._pane_text(frame)[:200]!r}")
+        try:
+            save = _ready_form(page, frame, name, e)
+        except Exception as exc:  # noqa: BLE001 — a slow form; nothing is saved before Save, so fill it once more
+            print(f"[unavail_write] form not ready ({type(exc).__name__}: {str(exc)[:160]!r}), again; pane {wb._pane_text(frame)[:200]!r}")
+            save = _ready_form(page, frame, name, e)
         print(f"[unavail_write] form ready {name}: {e.label()} dry_run={dry_run}")
         if dry_run:
             wb._back_out(frame, page)

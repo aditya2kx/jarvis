@@ -2163,8 +2163,9 @@ Every change made from Coverage waits in one sticky **Changes to ADP** tray (loc
   the entry's trash icon in the person's day pane; **edit** = add the new entry, then delete the old one (ADP
   has no Edit for unavailability). One ADP entry can cover more than the change asks for (a date range,
   "Daily", "Every Monday, Tuesday"): the days to keep are added back first, so a failure part-way leaves
-  extra unavailability, never lost unavailability. "Whole series" means the next date and later ones; past
-  dates stay. Every-two-weeks and monthly repeats can lose one date but can't be split, so a series change on
+  extra unavailability, never lost unavailability. "Whole series" means the next date and later ones.
+  An evening running past midnight is one ADP entry but two console rows: removing the evening keeps the
+  hours after midnight, and changing those hours fails with the date to change instead. Every-two-weeks and monthly repeats can lose one date but can't be split, so a series change on
   them fails with "change it in ADP". Unconfirmed changes are `failed` with "check ADP", never retried.
   Command line: `BHAGA_SCHEDULE_CHANGES="unavail-add 2027-02-02 09:00-12:00 employee=Last,_First"` (also
   `unavail-edit … to=…`, `unavail-delete … scope=series`; see `parse_unavailability`), with

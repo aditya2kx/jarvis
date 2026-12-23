@@ -1118,15 +1118,20 @@ def _decide_unavailability(page, frame, row: dict, *, dry_run: bool) -> bool:
     return True
 
 
-def _hhmm(text: str | None) -> int | None:
-    return int(text[:2]) * 60 + int(text[3:5]) if text else None
+def _hhmm(text: str) -> int:
+    return int(text[:2]) * 60 + int(text[3:5])
+
+
+def _hours(start: str | None, end: str | None) -> ub.Hours:
+    """BQ from / to times → the backend's hours; all day when either is empty."""
+    return ub.hours_of(_hhmm(start), _hhmm(end)) if start and end else None
 
 
 def _entry_of(row_key: str) -> tuple[str, dt.date, ub.Hours]:
     """An approved entry's ``adp_unavailability.row_key`` → (ADP name, date, hours)."""
     try:
         _status, name, date, start, end = row_key.split("|")
-        return name, dt.date.fromisoformat(date), (_hhmm(start), _hhmm(end)) if start and end else None
+        return name, dt.date.fromisoformat(date), _hours(start, end)
     except ValueError as exc:
         raise wb.ScheduleWriteError(f"unreadable ADP entry {row_key!r}") from exc
 
@@ -1142,7 +1147,7 @@ def _same_weekday_dates(name: str, date: dt.date, hours: ub.Hours, today: dt.dat
             " AND raw_employee_name = @name AND first_date >= @first",
             [("name", "STRING", name), ("first", "DATE", first)], table="adp_unavailability",
         )
-        if ((_hhmm(x["from_time"]), _hhmm(x["to_time"])) if x["from_time"] and x["to_time"] else None) == hours
+        if _hours(x["from_time"], x["to_time"]) == hours
     }
     dates = [first]
     while dates[-1] + dt.timedelta(7) in seen:
@@ -1167,7 +1172,7 @@ def _apply_unavailability(page, frame, row: dict, *, dry_run: bool) -> None:
         if row["weekly"] and row["repeat_until"] and row["repeat_until"] < first:
             raise wb.ScheduleWriteError("the repeat ends before its next date")
         new = ub.Entry(
-            hours=None if row["all_day"] else (_hhmm(row["from_time"]), _hhmm(row["to_time"])),
+            hours=None if row["all_day"] else _hours(row["from_time"], row["to_time"]),
             first=first, weekdays=frozenset({first.weekday()}) if row["weekly"] else frozenset(),
             until=row["repeat_until"] if row["weekly"] else None,
         )

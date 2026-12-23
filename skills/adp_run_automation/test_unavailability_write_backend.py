@@ -34,7 +34,7 @@ class ParseCard(unittest.TestCase):
             self.assertFalse(card(repeat=repeat).known)
         odd = card("8:00 AM Dec 1, 2026 - 5:00 PM Dec 3, 2026")
         self.assertFalse(odd.known)
-        self.assertFalse(ub._matches(odd, None))
+        self.assertFalse(ub._matches(odd, None, TUE))
 
 
 class Carve(unittest.TestCase):
@@ -61,6 +61,46 @@ class Carve(unittest.TestCase):
             ub.carve(card(repeat="Every 2 weeks on Tuesday Forever"), date=TUE, series=True, today=TODAY)
         with self.assertRaisesRegex(wb.ScheduleWriteError, "split one ADP entry"):
             ub.carve(card("All day Dec 23, 2026 - Dec 31, 2027"), date=TUE, series=True, today=TODAY)
+
+
+class Overnight(unittest.TestCase):
+    """ADP keeps an evening running past midnight as one entry; the console shows two."""
+
+    SAT = dt.date(2027, 1, 2)
+    NIGHT = card("Jan 2, 2027 4:01 PM - Jan 3, 2027 12:30 AM", repeat="Every Sunday, Saturday Forever")
+
+    def test_matches_the_evening_on_its_own_day_only(self):
+        evening = ub.hours_of(961, 0)
+        self.assertEqual((self.NIGHT.hours, self.NIGHT.weekdays), ((961, 1470), frozenset({5, 6})))
+        self.assertTrue(ub._matches(self.NIGHT, evening, self.SAT))
+        self.assertFalse(ub._matches(self.NIGHT, evening, self.SAT + dt.timedelta(1)))
+        for text in ("4:01 PM - 12:00 AM", "Jan 2, 2027 4:01 PM - Jan 3, 2027 12:00 AM"):
+            self.assertEqual(card(text).hours, evening)
+
+    def test_the_hours_after_midnight_are_added_back(self):
+        sun = self.SAT + dt.timedelta(1)
+        how, keep = ub.carve(self.NIGHT, date=self.SAT, series=False, today=TODAY)
+        self.assertEqual((how, [(k.hours, k.first, k.weekdays) for k in keep]), ("one", [((0, 30), sun, frozenset())]))
+        how, keep = ub.carve(self.NIGHT, date=self.SAT, series=True, today=TODAY)
+        self.assertEqual(how, "future")
+        self.assertEqual([(k.hours, k.first, k.weekdays) for k in keep],
+                         [((0, 30), sun, frozenset({6})), ((961, 1470), sun, frozenset({6}))])
+
+    def test_a_shorter_evening_does_not_cover_a_longer_one(self):
+        want = ub.Entry((961, 1470), first=self.SAT)
+        self.assertTrue(ub.covers(self.NIGHT, want))
+        self.assertFalse(ub.covers(card("4:01 PM - 12:00 AM"), want))
+
+    def test_the_early_hours_point_to_the_evening_before(self):
+        sun = self.SAT + dt.timedelta(1)
+        cards = [{"index": 0, "bins": 1, "time": "Jan 2, 2027 4:01 PM - Jan 3, 2027 12:30 AM", "repeat": "", "comment": ""}]
+        frame = mock.MagicMock()
+        frame.evaluate.return_value = cards
+        with mock.patch.multiple(ub, _goto=mock.DEFAULT, _day_blocks=mock.Mock(return_value=["12:00 AM - 12:30 AM"])), \
+                mock.patch.multiple(ub.wb, _back_out=mock.DEFAULT, _pane_text=mock.Mock(return_value="Doe, Alex")):
+            with self.assertRaisesRegex(wb.ScheduleWriteError, "change Jan 2 instead"):
+                ub.read_entries(mock.MagicMock(), frame, "Doe, Alex", sun, (0, 30))
+            self.assertEqual(ub.read_entries(mock.MagicMock(), frame, "Doe, Alex", sun, (0, 30), strict=False), [])
 
 
 class PickChoice(unittest.TestCase):

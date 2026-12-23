@@ -27,7 +27,9 @@ from skills.adp_run_automation import runner as r
 from skills.adp_run_automation import schedule_write_backend as wb
 
 DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
-# Hours are (start_min, end_min); all day is None. ADP writes midnight at the end as 12:00 AM (0).
+DAY = 24 * 60
+# (start_min, end_min); all day is None. An end past DAY runs into the next day: ADP keeps
+# "Sat 4:01 PM - Sun 12:30 AM" as one entry, the grid and the console as two (split at midnight).
 Hours = tuple[int, int] | None
 MAX_KEEP = 8
 
@@ -38,6 +40,16 @@ _WEEKLY_RE = re.compile(rf"(Daily|Every ((?:{'|'.join(DAYS)})(?:(?:,| and|, and)
 
 class AlreadyDone(Exception):
     """ADP already shows the change; nothing was clicked."""
+
+
+def hours_of(start: int, end: int) -> Hours:
+    """Clock minutes → Hours; an end of 12:00 AM is the midnight closing that day."""
+    return start, end or DAY
+
+
+def _first_day(hours: Hours) -> Hours:
+    """The part before midnight: what the grid draws on the entry's own day."""
+    return hours and (hours[0], min(hours[1], DAY))
 
 
 def _parse_date(text: str) -> dt.date:
@@ -59,7 +71,7 @@ class Entry:
     text: str = ""
 
     def label(self) -> str:
-        hours = "all day" if self.hours is None else " - ".join(wb.fmt_time(m) for m in self.hours)
+        hours = "all day" if self.hours is None else " - ".join(wb.fmt_time(m % DAY) for m in self.hours)
         if self.weekdays:
             return f"every {', '.join(DAYS[d][:3] for d in sorted(self.weekdays))} {hours} from {self.first}"
         return f"{self.first}{f' to {self.last}' if self.last and self.last != self.first else ''} {hours}"
@@ -70,33 +82,43 @@ def parse_card(card: dict) -> Entry:
     time, repeat, comment = (" ".join((card.get(k) or "").split()) for k in ("time", "repeat", "comment"))
     text = " | ".join((time, repeat, comment))
     clocks = re.fullmatch(rf"({_CLOCK}) - ({_CLOCK})(?: ({_DATE}))?", time)
+    night = re.fullmatch(rf"({_DATE}) ({_CLOCK}) - ({_DATE}) ({_CLOCK})", time)
+    if night and _parse_date(night[3]) - _parse_date(night[1]) != dt.timedelta(1):
+        night = None  # a timed range over several days
     whole = re.fullmatch(rf"All day(?: ({_DATE})(?: - ({_DATE}))?)?", time, re.I)
-    if not clocks and not whole:
+    if not clocks and not night and not whole:
         return Entry(hours=None, repeats=bool(repeat), known=False, text=text)
-    hours = (wb.parse_clock(clocks[1]), wb.parse_clock(clocks[2])) if clocks else None
+    hours = hours_of(wb.parse_clock(clocks[1]), wb.parse_clock(clocks[2])) if clocks else None
+    first = last = None
+    if night:
+        hours = (wb.parse_clock(night[2]), wb.parse_clock(night[4]) + DAY)
+        first = last = _parse_date(night[1])
     if repeat:
         m = _WEEKLY_RE.fullmatch(repeat)
         if not m:
             return Entry(hours=hours, comment=comment, repeats=True, known=False, text=text)
         named = [d.lower() for d in re.findall("|".join(DAYS), m[2] or "", re.I)]
         days = frozenset(i for i, d in enumerate(DAYS) if d.lower() in named) or frozenset(range(7))
-        return Entry(hours=hours, weekdays=days, until=_parse_date(m[3]) if m[3] else None,
+        return Entry(hours=hours, first=first, weekdays=days, until=_parse_date(m[3]) if m[3] else None,
                      comment=comment, repeats=True, text=text)
-    first = last = None
     if whole and whole[1]:
         first = _parse_date(whole[1])
         last = _parse_date(whole[2]) if whole[2] else first
     return Entry(hours=hours, first=first, last=last, comment=comment, text=text)
 
 
-def _matches(e: Entry, hours: Hours) -> bool:
-    """A card we could read whose hours are these (an unreadable one matches nothing)."""
-    return e.hours == hours and (e.known or e.repeats) and not (hours is None and not e.text.lower().startswith("all day"))
+def _matches(e: Entry, hours: Hours, on: dt.date) -> bool:
+    """A card we could read that blocks these hours on ``on`` (an unreadable one matches nothing)."""
+    if e.hours is not None and e.first is not None and e.first != on:
+        return False  # last night's entry, still listed the morning after
+    return _first_day(e.hours) == _first_day(hours) and (e.known or e.repeats) and not (hours is None and not e.text.lower().startswith("all day"))
 
 
 def covers(have: Entry, want: Entry) -> bool:
     """Whether ``have``, seen on ``want.first`` with the same hours, already blocks all of ``want``."""
-    if have.hours != want.hours or not have.known:
+    if not have.known or (have.hours is None) != (want.hours is None):
+        return False
+    if want.hours and (have.hours[0] != want.hours[0] or have.hours[1] < want.hours[1]):
         return False
     if want.weekdays:
         return want.weekdays <= have.weekdays and (
@@ -116,22 +138,30 @@ def carve(old: Entry, *, date: dt.date, series: bool, today: dt.date) -> tuple[s
     """How to remove ``date`` (``series``: and every later same weekday) from ``old``.
 
     Returns the delete choice (None | 'one' | 'future') and what must be added back first.
+    The hours past midnight belong to the next day, so they stay.
     Raises when the rest can't be rebuilt exactly.
     """
+    morning: list[Entry] = []
+    if old.hours and old.hours[1] > DAY:
+        after = date + dt.timedelta(1)
+        weekly = old.repeats and series
+        morning = [Entry(hours=(0, old.hours[1] - DAY), first=after, comment=old.comment,
+                         weekdays=frozenset({after.weekday()}) if weekly else frozenset(),
+                         until=old.until + dt.timedelta(1) if weekly and old.until else None)]
     if old.repeats:
         if not series:
-            return "one", []
+            return "one", morning
         if not old.known:
             raise wb.ScheduleWriteError(f"ADP repeats this in a way we can't split ({old.text}) — change it in ADP")
         rest = old.weekdays - {date.weekday()}
         if not rest:
-            return "future", []
+            return "future", morning
         first = _next_on(date + dt.timedelta(1), rest)
         if old.until is not None and first > old.until:
-            return "future", []
-        return "future", [Entry(hours=old.hours, first=first, weekdays=rest, until=old.until, comment=old.comment)]
+            return "future", morning
+        return "future", [*morning, Entry(hours=old.hours, first=first, weekdays=rest, until=old.until, comment=old.comment)]
     if old.first is None or old.first == old.last:
-        return None, []
+        return None, morning
     if old.hours is not None:
         raise wb.ScheduleWriteError(f"ADP holds this as one timed range ({old.text}) — change it in ADP")
     runs: list[list[dt.date]] = []
@@ -252,15 +282,16 @@ def _day_blocks(page, frame, name: str, date: dt.date, pick: int | None = None) 
 
 def _block_hours(text: str) -> Hours:
     m = re.search(rf"({_CLOCK}) - ({_CLOCK})", text)
-    return (wb.parse_clock(m[1]), wb.parse_clock(m[2])) if m else None
+    return hours_of(wb.parse_clock(m[1]), wb.parse_clock(m[2])) if m else None
 
 
-def _open_cards(page, frame, name: str, date: dt.date, hours: Hours) -> list[tuple[int, Entry]]:
+def _open_cards(page, frame, name: str, date: dt.date, hours: Hours, *, strict: bool = True) -> list[tuple[int, Entry]]:
     """Open the person's day pane and return its (card number, entry) with these hours.
 
     Empty (pane closed) when the grid draws no such block. Raises when it draws one the
-    pane doesn't list the same way, e.g. an entry running past midnight.
+    pane doesn't list the same way (``strict=False``: empty then too).
     """
+    hours = _first_day(hours)
     _goto(page, frame, date)
     picks = [i for i, b in enumerate(_day_blocks(page, frame, name, date)) if _block_hours(b) == hours]
     if not picks:
@@ -280,17 +311,22 @@ def _open_cards(page, frame, name: str, date: dt.date, hours: Hours) -> list[tup
         wb._back_out(frame, page)
         raise wb.ScheduleWriteError(f"the day pane is not {name}'s: {pane[:160]!r}")
     found = [(c["index"], parse_card(c)) for c in cards if c["bins"] == 1]
-    hits = [(i, e) for i, e in found if _matches(e, hours)]
+    hits = [(i, e) for i, e in found if _matches(e, hours, date)]
     if not hits:
         wb._back_out(frame, page)
+        if not strict:
+            return []
+        if hours and hours[0] == 0 and any(e.hours and e.hours[1] == DAY + hours[1] for _i, e in found):
+            raise wb.ScheduleWriteError(
+                f"these hours are the end of an entry that starts the evening before — change {date - dt.timedelta(1):%b %-d} instead")
         listed = "; ".join(e.text for _i, e in found) or "none"
         raise wb.ScheduleWriteError(f"ADP holds {name}'s {date} hours differently (entries: {listed}) — change it in ADP")
     return hits
 
 
-def read_entries(page, frame, name: str, date: dt.date, hours: Hours) -> list[Entry]:
+def read_entries(page, frame, name: str, date: dt.date, hours: Hours, *, strict: bool = True) -> list[Entry]:
     """Read-only: the ADP entries behind this person's block with these hours on this day."""
-    hits = _open_cards(page, frame, name, date, hours)
+    hits = _open_cards(page, frame, name, date, hours, strict=strict)
     wb._back_out(frame, page)
     return [e for _i, e in hits]
 
@@ -317,6 +353,31 @@ def _fill_date(page, frame, picker: str, date: dt.date) -> None:
         raise wb.ScheduleWriteError(f"ADP's {picker} shows {got!r}, not {want}")
 
 
+def _pick_radio(page, frame, selector: str) -> None:
+    """ADP hides the real input off-screen, where a mouse click can't reach it."""
+    radio = frame.locator(selector).first
+    radio.evaluate("e => e.click()", timeout=5000)
+    if not wb._wait_for(page, lambda: radio.evaluate("e => e.checked"), 5.0):
+        raise wb.ScheduleWriteError(f"could not pick {selector}")
+
+
+def _pick_person(page, frame, name: str, first: dt.date) -> None:
+    """Create unavailability, step 1. The list can reload after a pick and drop it, so
+    pick again until Next turns on."""
+    for _ in range(4):
+        options = wb._settled_picker(frame, page)
+        pick = wb.match_employee([o["name"] for o in options], name)
+        if pick is None:
+            raise wb.ScheduleWriteError(f"ADP doesn't offer {name} for unavailability on {first}")
+        value = next(o["value"] for o in options if o["name"] == pick)
+        frame.locator(f"input[name=employeeGroup][value='{value}']").check(force=True, timeout=5000)
+        ready = wb._visible_button(frame, r"^\s*Next\b")
+        if ready is not None and wb._wait_for(page, lambda: ready.get_attribute("aria-disabled") != "true", 3.0):
+            wb._click(frame, r"^\s*Next\b", what="Next")
+            return
+    raise wb.ScheduleWriteError(f"ADP keeps Next off for {name} on {first}: {wb._pane_text(frame)[:200]!r}")
+
+
 def _fill_form(page, frame, e: Entry) -> None:
     """Create unavailability, step 2."""
     if e.hours is not None:
@@ -326,10 +387,11 @@ def _fill_form(page, frame, e: Entry) -> None:
         if not wb._wait_for(page, lambda: switch.get_attribute("aria-checked") == "false", 5.0):
             raise wb.ScheduleWriteError("could not turn off All day")
     _fill_date(page, frame, "start-date-picker", e.first)
-    if not e.weekdays:
-        _fill_date(page, frame, "end-date-picker", e.last or e.first)
+    # Before Repeats, which locks the end date.
+    ends_next_day = e.hours is not None and e.hours[1] >= DAY
+    _fill_date(page, frame, "end-date-picker", (e.last or e.first) + dt.timedelta(ends_next_day))
     if e.hours is not None:
-        wb._fill_times(frame, page, *e.hours)
+        wb._fill_times(frame, page, *(m % DAY for m in e.hours))
     if e.weekdays:
         frame.locator(f"{_PANE} sdf-select-simple").first.click(timeout=5000)
         page.wait_for_timeout(800)
@@ -343,7 +405,7 @@ def _fill_form(page, frame, e: Entry) -> None:
             if not wb._wait_for(page, lambda: box.get_attribute("aria-checked") == want, 5.0):
                 raise wb.ScheduleWriteError(f"could not set {day} in Repeats on")
         choice = "date" if e.until else "forever"
-        frame.locator(f"{_PANE} input[type=radio][value={choice}]").first.check(force=True, timeout=5000)
+        _pick_radio(page, frame, f"{_PANE} input[type=radio][value={choice}]")
         page.wait_for_timeout(500)
         if e.until:
             _fill_date(page, frame, "custom-date-picker", e.until)
@@ -354,7 +416,8 @@ def _fill_form(page, frame, e: Entry) -> None:
 def add(page, frame, name: str, e: Entry, *, replacing: tuple[Entry, ...] = (), dry_run: bool = False) -> None:
     """Create one entry; confirmed on the person's day pane. AlreadyDone when an ADP entry
     other than those it is ``replacing`` already blocks all of it."""
-    have = read_entries(page, frame, name, e.first, e.hours)
+    # Not strict: last night's entry may already draw these early hours on the grid.
+    have = read_entries(page, frame, name, e.first, e.hours, strict=False)
     if any(covers(h, e) for h in have if h not in replacing):
         raise AlreadyDone("ADP already shows this unavailability")
     wb._open_action(frame, page, "Create unavailability")
@@ -363,13 +426,7 @@ def add(page, frame, name: str, e: Entry, *, replacing: tuple[Entry, ...] = (), 
         date_box = frame.locator(f"{_PANE} sdf-date-picker input").first
         date_box.fill(wb.fmt_date(e.first.isoformat()), timeout=5000)
         date_box.press("Tab")
-        options = wb._settled_picker(frame, page)
-        pick = wb.match_employee([o["name"] for o in options], name)
-        if pick is None:
-            raise wb.ScheduleWriteError(f"ADP doesn't offer {name} for unavailability on {e.first}")
-        value = next(o["value"] for o in options if o["name"] == pick)
-        frame.locator(f"input[name=employeeGroup][value='{value}']").check(force=True, timeout=5000)
-        wb._click(frame, r"^\s*Next\b", what="Next")
+        _pick_person(page, frame, name, e.first)
         frame.locator(f"{_PANE} [data-e2e=start-date-picker] input").first.wait_for(state="visible", timeout=8000)
         page.wait_for_timeout(800)
         _fill_form(page, frame, e)
@@ -387,7 +444,7 @@ def add(page, frame, name: str, e: Entry, *, replacing: tuple[Entry, ...] = (), 
         wb._back_out(frame, page)
         raise
     wb._back_out(frame, page)
-    if not _settles(page, frame, lambda: len(read_entries(page, frame, name, e.first, e.hours)) > len(have)):
+    if not _settles(page, frame, lambda: len(read_entries(page, frame, name, e.first, e.hours, strict=False)) > len(have)):
         raise wb.UnconfirmedSave(
             f"ADP doesn't show the new entry ({e.label()}) after Save — check ADP before adding it again"
             + (f" (ADP said: {shown!r})" if shown else ""))
@@ -420,7 +477,7 @@ def _delete_card(page, frame, name: str, date: dt.date, old: Entry, how: str | N
         dialog = frame.evaluate(DIALOG_JS)
         radio = pick_choice(dialog["choices"], date=date, how=how)
         if radio:
-            frame.locator(f"{_DIALOG} input[id='{radio}']").first.check(force=True, timeout=5000)
+            _pick_radio(page, frame, f"{_DIALOG} input[id='{radio}']")
         if not wb._wait_for(page, lambda: (frame.evaluate(DIALOG_JS) or {}).get("ready"), 5.0):
             raise wb.ScheduleWriteError(f"ADP's Confirm stayed off: {dialog['text'][:200]!r}")
         print(f"[unavail_write] delete ready {name} {date} how={how} entry={old.text!r} dry_run={dry_run}")

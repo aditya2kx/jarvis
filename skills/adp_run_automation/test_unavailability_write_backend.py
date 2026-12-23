@@ -109,6 +109,13 @@ class Overnight(unittest.TestCase):
             self.assertEqual(ub.read_entries(mock.MagicMock(), frame, "Doe, Alex", sun, (0, 30), strict=False), [])
 
 
+class FormWeek(unittest.TestCase):
+    def test_opens_the_week_before_but_never_a_past_week(self):
+        this_week = dt.date(2026, 12, 21)
+        for first, week in ((dt.date(2027, 2, 2), dt.date(2027, 1, 25)), (TUE, this_week), (TODAY, this_week)):
+            self.assertEqual(ub._form_week(first, TODAY), week)
+
+
 class PickChoice(unittest.TestCase):
     CHOICES = [{"id": "a", "label": "Delete today and future unavailability"},
                {"id": "b", "label": "Delete Dec 29, 2026 and future unavailability"},

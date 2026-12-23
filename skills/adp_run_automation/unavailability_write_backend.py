@@ -22,6 +22,7 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import re
+from zoneinfo import ZoneInfo
 
 from skills.adp_run_automation import runner as r
 from skills.adp_run_automation import schedule_write_backend as wb
@@ -373,32 +374,28 @@ def _pick_radio(page, frame, selector: str) -> None:
         raise wb.ScheduleWriteError(f"could not pick {selector}")
 
 
-def _pick_person(page, frame, name: str, first: dt.date) -> None:
-    """Create unavailability, step 1: date and person, then Next.
+def _form_week(first: dt.date, today: dt.date) -> dt.date:
+    """The Monday to open Create unavailability from. ADP refuses dates before today's weekday
+    in the week on screen (on a Wednesday, a later week's Mon and Tue), so open the week before."""
+    monday = first - dt.timedelta(first.weekday())
+    return max(monday - dt.timedelta(7), today - dt.timedelta(today.weekday()))
 
-    The first form of a session can turn down a valid date typed before it finished loading
-    ("Date must be on or after …"), and the list can reload and drop a pick — so enter both
-    again, reopening the form once, until Next turns on. Nothing is saved on this step.
-    """
-    for attempt in range(4):
-        if attempt == 2:
-            wb._open_action(frame, page, "Create unavailability")
-            page.wait_for_timeout(2000)
-        box = frame.locator(f"{_PANE} sdf-date-picker input").first
-        box.fill(wb.fmt_date(first.isoformat()), timeout=5000)
-        box.press("Tab")
-        options = wb._settled_picker(frame, page)
-        pick = wb.match_employee([o["name"] for o in options], name)
-        if pick is None:
-            raise wb.ScheduleWriteError(f"ADP doesn't offer {name} for unavailability on {first}")
-        value = next(o["value"] for o in options if o["name"] == pick)
-        frame.locator(f"input[name=employeeGroup][value='{value}']").check(force=True, timeout=5000)
-        ready = wb._visible_button(frame, r"^\s*Next\b")
-        if ready is not None and wb._wait_for(page, lambda: ready.get_attribute("aria-disabled") != "true", 3.0):
-            wb._click(frame, r"^\s*Next\b", what="Next")
-            return
-        print(f"[unavail_write] Next is off (try {attempt + 1}): {wb._pane_text(frame)[:90]!r}")
-    raise wb.ScheduleWriteError(f"ADP keeps Next off for {name} on {first}: {wb._pane_text(frame)[:200]!r}")
+
+def _pick_person(page, frame, name: str, first: dt.date) -> None:
+    """Create unavailability, step 1: date and person, then Next."""
+    box = frame.locator(f"{_PANE} sdf-date-picker input").first
+    box.fill(wb.fmt_date(first.isoformat()), timeout=5000)
+    box.press("Tab")
+    options = wb._settled_picker(frame, page)
+    pick = wb.match_employee([o["name"] for o in options], name)
+    if pick is None:
+        raise wb.ScheduleWriteError(f"ADP doesn't offer {name} for unavailability on {first}")
+    value = next(o["value"] for o in options if o["name"] == pick)
+    frame.locator(f"input[name=employeeGroup][value='{value}']").check(force=True, timeout=5000)
+    ready = wb._visible_button(frame, r"^\s*Next\b")
+    if ready is None or not wb._wait_for(page, lambda: ready.get_attribute("aria-disabled") != "true", 5.0):
+        raise wb.ScheduleWriteError(f"ADP keeps Next off for {name} on {first}: {wb._pane_text(frame)[:120]!r}")
+    wb._click(frame, r"^\s*Next\b", what="Next")
 
 
 def _fill_form(page, frame, e: Entry) -> None:
@@ -443,6 +440,7 @@ def add(page, frame, name: str, e: Entry, *, replacing: tuple[Entry, ...] = (), 
     have = read_entries(page, frame, name, e.first, e.hours, strict=False)
     if blocked_already(have, e, replacing):
         raise AlreadyDone("ADP already shows this unavailability")
+    _goto(page, frame, _form_week(e.first, dt.datetime.now(ZoneInfo("America/Chicago")).date()))
     wb._open_action(frame, page, "Create unavailability")
     shown = ""
     try:

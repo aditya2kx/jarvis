@@ -72,16 +72,30 @@ BLOCKS_JS = r"""
 (pick) => {
   document.querySelectorAll('[data-jarvis-unavail]').forEach(e => e.removeAttribute('data-jarvis-unavail'));
   const norm = e => (e.innerText || '').replace(/\s+/g, ' ').trim();
-  const all = [...document.querySelectorAll('.calendar-row team-schedule-calendar-day *')]
-    .filter(e => /^unavailab/i.test(norm(e)) && e.getBoundingClientRect().width > 0)
-    .filter(e => ![...e.children].some(c => /^unavailab/i.test(norm(c))));
+  const all = [...document.querySelectorAll('.calendar-row .unavailability-color')]
+    .map(e => e.closest('.detail-section') || e.parentElement)
+    .filter((e, i, a) => a.indexOf(e) === i && /unavailab/i.test(norm(e)));
   if (pick != null && all[pick]) { all[pick].scrollIntoView({ block: 'center' }); all[pick].setAttribute('data-jarvis-unavail', '1'); }
   return all.map(e => {
     const row = e.closest('.calendar-row'); const n = row && row.querySelector('.worker-name');
-    const path = []; let p = e;
-    for (let i = 0; p && i < 6; i++, p = p.parentElement) path.push(p.tagName.toLowerCase() + '.' + String(p.className || '').split(' ')[0]);
-    return { name: n ? norm(n) : '', text: norm(e).slice(0, 80), path: path.join(' < ') };
+    return { name: n ? norm(n) : '', text: norm(e).slice(0, 120), html: e.outerHTML.slice(0, 2500) };
   });
+}
+"""
+
+# Marks the open pane's on/off controls and lists them.
+TOGGLES_JS = r"""
+() => {
+  const out = [];
+  document.querySelectorAll('sdf-focus-pane').forEach(p => {
+    if (!p.getBoundingClientRect().width) return;
+    p.querySelectorAll('sdf-checkbox, sdf-switch, sdf-radio-button, input[type=checkbox], input[type=radio]').forEach(e => {
+      if (!e.getBoundingClientRect().width || e.name === 'employeeGroup') return;
+      e.setAttribute('data-jarvis-toggle', String(out.length));
+      out.push((e.getAttribute('label') || e.innerText || e.getAttribute('aria-label') || e.id || e.tagName).trim());
+    });
+  });
+  return out;
 }
 """
 
@@ -133,16 +147,34 @@ def run(store: str, week_start: dt.date, *, headless: bool = True) -> int:
             item.first.click(timeout=5000)
             page.wait_for_timeout(3000)
             shot("create-form")
+            options = [o for o in frame.evaluate(wb.PICKER_JS) if o["name"]]
+            frame.locator(f"input[name=employeeGroup][value='{options[0]['value']}']").check(force=True, timeout=5000)
+            wb._click(frame, r"^\s*Next\b", what="Next")
+            page.wait_for_timeout(2500)
+            shot("create-step2")
+            toggles("create")
 
-        def block(kind: str, want: re.Pattern) -> None:
+        def toggles(name: str) -> None:
+            """Flip each on/off control of an unsaved form and record what it reveals."""
+            for i, label in enumerate(frame.evaluate(TOGGLES_JS)):
+                try:
+                    frame.locator(f"[data-jarvis-toggle='{i}']").first.click(timeout=4000)
+                    page.wait_for_timeout(1200)
+                    shot(f"{name}-toggle-{i}")
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[unavail_spike] toggle {i} {label!r}: {type(exc).__name__}")
+
+        def block(kind: str, want: re.Pattern, repeats: bool) -> None:
             blocks = frame.evaluate(BLOCKS_JS, None)
-            print(f"[unavail_spike] {len(blocks)} blocks, e.g. {blocks[:2]}")
-            pick = next((i for i, b in enumerate(blocks) if want.search(b["text"])), None)
+            pick = next((i for i, b in enumerate(blocks) if want.search(b["text"])
+                         and bool(re.search(r"repeat|recur|refresh|rotate", b["html"], re.I)) == repeats), None)
+            (out / f"blocks-{kind}.txt").write_text("\n\n".join(f"{b['name']} | {b['text']}\n{b['html']}" for b in blocks))
+            upload_evidence(out / f"blocks-{kind}.txt", refresh_date=dt.date.today())
             if pick is None:
-                raise RuntimeError(f"no {kind} block this week")
+                raise RuntimeError(f"no {kind} block this week ({len(blocks)} blocks)")
             frame.evaluate(BLOCKS_JS, pick)
             page.wait_for_timeout(800)
-            frame.locator("[data-jarvis-unavail='1']").first.click(timeout=8000)
+            frame.locator("[data-jarvis-unavail='1'] .unavailability-color").first.click(timeout=8000)
             page.wait_for_timeout(2500)
             shot(f"{kind}-details")
             edit = wb._visible_button(frame, r"^\s*Edit\b")
@@ -151,8 +183,10 @@ def run(store: str, week_start: dt.date, *, headless: bool = True) -> int:
             edit.click(timeout=5000)
             page.wait_for_timeout(2500)
             shot(f"{kind}-edit")
+            toggles(f"{kind}-edit")
 
         step("create", create)
-        step("all-day", lambda: block("all-day", re.compile(r"all day", re.I)))
-        step("timed", lambda: block("timed", re.compile(r"\d{1,2}:\d{2}", re.I)))
+        step("once-all-day", lambda: block("once-all-day", re.compile(r"all day", re.I), False))
+        step("weekly-timed", lambda: block("weekly-timed", re.compile(r"\d{1,2}:\d{2}"), True))
+        step("weekly-all-day", lambda: block("weekly-all-day", re.compile(r"all day", re.I), True))
     return 0

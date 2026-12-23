@@ -91,6 +91,12 @@ class Overnight(unittest.TestCase):
         self.assertTrue(ub.covers(self.NIGHT, want))
         self.assertFalse(ub.covers(card("4:01 PM - 12:00 AM"), want))
 
+    def test_the_same_night_read_on_sunday_is_still_the_entry_being_replaced(self):
+        on_sunday = card("Jan 3, 2027 4:01 PM - Jan 4, 2027 12:30 AM", repeat="Every Sunday, Saturday Forever")
+        _how, keep = ub.carve(self.NIGHT, date=self.SAT, series=True, today=TODAY)
+        self.assertFalse(ub.blocked_already([on_sunday], keep[-1], (self.NIGHT,)))
+        self.assertTrue(ub.blocked_already([on_sunday], keep[-1], ()))
+
     def test_the_early_hours_point_to_the_evening_before(self):
         sun = self.SAT + dt.timedelta(1)
         cards = [{"index": 0, "bins": 1, "time": "Jan 2, 2027 4:01 PM - Jan 3, 2027 12:30 AM", "repeat": "", "comment": ""}]
@@ -103,23 +109,20 @@ class Overnight(unittest.TestCase):
             self.assertEqual(ub.read_entries(mock.MagicMock(), frame, "Doe, Alex", sun, (0, 30), strict=False), [])
 
 
-class Overlaps(unittest.TestCase):
-    """What ADP answers "Preference already present" to."""
+class HiddenInALongerBlock(unittest.TestCase):
+    """The grid draws overlapping entries as one block; the day pane lists each (seen live 2026-12-23)."""
 
-    def test_same_day_hours(self):
-        old = card("9:00 AM - 12:00 PM")
-        for hours, want in (((540, 660), True), ((660, 780), True), ((720, 780), False), (None, True)):
-            self.assertEqual(ub.overlaps(old, ub.Entry(hours, first=TUE), TUE), want, hours)
-        self.assertFalse(ub.overlaps(old, ub.Entry((540, 660), first=TUE + dt.timedelta(1)), TUE))
-
-    def test_repeats_ranges_and_nights(self):
-        monday = TUE - dt.timedelta(1)
-        self.assertTrue(ub.overlaps(DAILY, ub.Entry(EARLY, first=monday), TUE))
-        self.assertTrue(ub.overlaps(RANGE, ub.Entry(EARLY, first=monday, weekdays=frozenset({0})), TUE))
-        self.assertFalse(ub.overlaps(card(repeat="Every Tuesday Forever"), ub.Entry(EARLY, first=monday, weekdays=frozenset({0})), TUE))
-        night = card("Dec 29, 2026 4:00 PM - Dec 30, 2026 1:00 AM")
-        self.assertTrue(ub.overlaps(night, ub.Entry((0, 480), first=TUE + dt.timedelta(1)), TUE))
-        self.assertFalse(ub.overlaps(night, ub.Entry((60, 480), first=TUE + dt.timedelta(1)), TUE))
+    def test_an_added_entry_is_found_in_the_longer_block(self):
+        cards = [{"index": i, "bins": 1, "time": x, "repeat": "", "comment": ""} for i, x in enumerate(("9:00 AM - 12:00 PM", "9:00 AM - 11:00 AM"))]
+        frame = mock.MagicMock()
+        frame.evaluate.return_value = cards
+        with mock.patch.multiple(ub, _goto=mock.DEFAULT, _day_blocks=mock.Mock(return_value=["9:00 AM - 12:00 PM"])), \
+                mock.patch.multiple(ub.wb, _back_out=mock.DEFAULT, _pane_text=mock.Mock(return_value="Doe, Alex")):
+            read = lambda hours, **k: [e.hours for e in ub.read_entries(mock.MagicMock(), frame, "Doe, Alex", TUE, hours, **k)]
+            self.assertEqual(read((540, 660), strict=False), [(540, 660)])
+            self.assertEqual(read((540, 660)), [(540, 660)])  # else a longer replacement hides the old entry
+            self.assertEqual(read((600, 660)), [])
+            self.assertEqual(read((540, 780), strict=False), [])
 
 
 class SaveReply(unittest.TestCase):
@@ -133,7 +136,7 @@ class SaveReply(unittest.TestCase):
     def test_a_refused_save_is_not_called_unconfirmed(self):
         with mock.patch.multiple(ub, _ready_form=mock.DEFAULT, _leave_form=mock.DEFAULT,
                                  read_entries=mock.Mock(return_value=[]), _save=mock.Mock(return_value="Preference already present")):
-            with self.assertRaisesRegex(wb.ScheduleWriteError, "ADP refused .*Preference already present") as got:
+            with self.assertRaisesRegex(ub.Refused, "ADP refused .*Preference already present") as got:
                 ub.add(None, None, "Doe, Alex", ub.Entry(EARLY, first=TUE))
         self.assertNotIsInstance(got.exception, wb.UnconfirmedSave)
 
@@ -153,7 +156,7 @@ class AddOnce(unittest.TestCase):
         reads = [[], [card()] if shows else []]
         with mock.patch.object(ub, "_ready_form", side_effect=[save if f == "ok" else f for f in forms]) as form, \
                 mock.patch.object(ub, "read_entries", side_effect=lambda *_a, **_k: reads[0] if len(reads) == 1 else reads.pop(0)), \
-                mock.patch.object(ub.r, "_goto_next_week"), \
+                mock.patch.object(ub.r, "_goto_next_week"), mock.patch.object(ub, "_save", side_effect=lambda _p, _f, b: b.click() and None), \
                 mock.patch.multiple(ub.wb, _back_out=mock.DEFAULT, _pane_text=mock.Mock(return_value=""),
                                     _pane_open=mock.Mock(return_value=False)):
             try:
@@ -196,8 +199,9 @@ class PickChoice(unittest.TestCase):
 class FakeAdp:
     """Entries by behaviour: a card shows on every date it covers."""
 
-    def __init__(self, *entries, fail_delete=False, refuse=()):
-        self.entries, self.fail_delete, self.refuse, self.log = list(entries), fail_delete, refuse, []
+    def __init__(self, *entries, fail_delete=False, refuse=(), overlaps_ok=True):
+        self.entries, self.fail_delete, self.log = list(entries), fail_delete, []
+        self.refuse, self.overlaps_ok = refuse, overlaps_ok
 
     def _on(self, e, d):
         if e.repeats or e.weekdays:
@@ -207,12 +211,11 @@ class FakeAdp:
     def read(self, _p, _f, _n, d, hours):
         return [e for e in self.entries if e.hours == hours and self._on(e, d)]
 
-    def add(self, p, f, n, e, *, dry_run=False):
-        if any(ub.covers(h, e) for h in self.read(p, f, n, e.first, e.hours)):
+    def add(self, p, f, n, e, *, replacing=(), dry_run=False):
+        if ub.blocked_already(self.read(p, f, n, e.first, e.hours), e, replacing):
             raise ub.AlreadyDone("shown")
-        seen = [(o, d) for o in self.entries for d in [e.first + dt.timedelta(i) for i in range(-7, 28)] if self._on(o, d)]
-        if e.hours in self.refuse or (not dry_run and any(ub.overlaps(o, e, d) for o, d in seen)):
-            raise wb.ScheduleWriteError(f"ADP refused {e.label()}: Preference already present")
+        if e.hours in self.refuse or (not self.overlaps_ok and any(self._on(o, e.first) for o in self.entries)):
+            raise ub.Refused(f"ADP refused {e.label()}")
         self.log.append(("add", e.first, e.last, e.weekdays, e.until))
         if not dry_run:
             self.entries.append(ub.dataclasses.replace(e, repeats=bool(e.weekdays), text=e.label()))
@@ -247,7 +250,8 @@ class RemoveAndEdit(unittest.TestCase):
             before = adp.blocked(EARLY)
             adp.run(ub.remove, EARLY, [TUE + dt.timedelta(7 * i) for i in range(3)], series=True)
             self.assertEqual(before - adp.blocked(EARLY), {TUE + dt.timedelta(7 * i) for i in range(4)} & before)
-            self.assertEqual([x[0] for x in adp.log], ["delete", "delete", "add"])  # one add covers both
+            # The days to keep are back before the last entry covering them goes.
+            self.assertEqual([x[0] for x in adp.log][-1], "delete")
 
     def test_a_series_made_of_separate_dates_is_removed_on_each(self):
         nxt = TUE + dt.timedelta(7)
@@ -263,7 +267,7 @@ class RemoveAndEdit(unittest.TestCase):
         old = card(repeat="Every Tuesday until Mar 2, 2027", comment="class")
         adp = FakeAdp(old)
         adp.run(ub.edit, EARLY, [TUE], ub.Entry((540, 600), first=TUE, weekdays=frozenset({1})), series=True)
-        self.assertEqual([x[0] for x in adp.log], ["add", "delete"])  # no overlap: nothing is ever missing
+        self.assertEqual([x[0] for x in adp.log], ["add", "delete"])
         self.assertEqual([(e.hours, e.until, e.comment) for e in adp.entries if self.live(e)], [((540, 600), dt.date(2027, 3, 2), "class")])
 
     def test_edit_can_shorten_a_repeat_with_the_same_hours(self):
@@ -280,13 +284,13 @@ class RemoveAndEdit(unittest.TestCase):
         with self.assertRaises(ub.AlreadyDone):
             FakeAdp(ub.Entry(EARLY, text="old")).run(ub.edit, EARLY, [TUE], ub.Entry(EARLY, first=TUE), series=False)
 
-    def test_an_overlapping_edit_deletes_first(self):
-        adp = FakeAdp(card("9:00 AM - 12:00 PM", comment="class"))
+    def test_a_refused_add_goes_in_after_the_delete(self):
+        adp = FakeAdp(card("9:00 AM - 12:00 PM", comment="class"), overlaps_ok=False)
         adp.run(ub.edit, (540, 720), [TUE], ub.Entry((540, 660), first=TUE), series=False)
         self.assertEqual([x[0] for x in adp.log], ["delete", "add"])
         self.assertEqual([(e.hours, e.comment) for e in adp.entries], [((540, 660), "class")])
 
-    def test_old_hours_are_put_back_when_the_new_ones_are_refused(self):
+    def test_old_hours_are_put_back_when_the_new_ones_stay_refused(self):
         new = (540, 660)
         adp = FakeAdp(card("9:00 AM - 12:00 PM"), refuse=(new,))
         with self.assertRaisesRegex(wb.ScheduleWriteError, "not changed, the old hours are back"):
@@ -305,9 +309,8 @@ class RemoveAndEdit(unittest.TestCase):
         self.assertEqual(adp.blocked(EARLY), before)
 
     def test_days_that_cannot_be_added_back_are_named(self):
-        adp = FakeAdp(RANGE, refuse=(None,))
         with self.assertRaisesRegex(wb.ScheduleWriteError, "now missing from ADP.*2026-12-23 to 2026-12-28.*2026-12-30 to"):
-            adp.run(ub.remove, None, [TUE], series=False)
+            FakeAdp(RANGE, refuse=(None,)).run(ub.remove, None, [TUE], series=False)
 
     def test_a_failed_delete_leaves_both_and_says_so(self):
         adp = FakeAdp(card(), fail_delete=True)

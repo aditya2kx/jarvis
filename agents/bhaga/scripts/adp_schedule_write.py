@@ -902,8 +902,8 @@ def run_apply(store: str, batch_id: str, *, headless: bool, dry_run: bool, rows:
     nothing clicked) or 'failed' (breadcrumb + reason). A failed delete gets one more try
     after the rest of its week, on a reloaded week view; nothing else is retried, and a crash
     marks every unsettled row failed. Then the changed weeks are re-read into BQ.
-    Unavailability changes come after the shifts, deletes first: ADP refuses an entry that
-    overlaps one still there.
+    Unavailability changes come after the shifts, deletes first: ADP can refuse an entry
+    it already has.
     `rows`: walk these unqueued changes instead (dry run only — nothing in BQ to settle).
     `retry_failed`: also the batch's failed deletes — a delete re-checks the grid first, so it can't
     remove twice; other kinds stay never-retried.

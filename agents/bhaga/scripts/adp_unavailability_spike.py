@@ -152,7 +152,36 @@ def run(store: str, week_start: dt.date, *, headless: bool = True) -> int:
             wb._click(frame, r"^\s*Next\b", what="Next")
             page.wait_for_timeout(2500)
             shot("create-step2")
-            toggles("create")
+            for opt in ("Daily", "Weekly", "Custom"):
+                sel = frame.locator("sdf-focus-pane sdf-select-simple").first
+                sel.click(timeout=5000)
+                page.wait_for_timeout(1200)
+                shot(f"repeats-open-{opt}")
+                hit = frame.get_by_role("option", name=re.compile(opt, re.I))
+                print(f"[unavail_spike] repeats {opt}: {hit.count()} of {frame.get_by_role('option').all_inner_texts()}")
+                if hit.count():
+                    hit.first.click(timeout=5000)
+                    page.wait_for_timeout(1500)
+                    shot(f"repeats-{opt}")
+                else:
+                    page.keyboard.press("Escape")
+
+        def strings() -> None:
+            """ADP's own scripts and locale files: every phrase around unavailability deletes."""
+            urls = frame.evaluate("() => performance.getEntriesByType('resource').map(e => e.name)")
+            found = []
+            for u in urls:
+                if not re.search(r"\.(js|json)(\?|$)|i18n|locale|resource", u):
+                    continue
+                try:
+                    body = frame.evaluate("u => fetch(u).then(r => r.text())", u)
+                except Exception:  # noqa: BLE001
+                    continue
+                for m in re.finditer(r"unavailab", body, re.I):
+                    found.append(f"{u.split('?')[0][-60:]} @{m.start()}: {body[max(0, m.start() - 200):m.end() + 300]!r}")
+            f = out / "adp-unavail-strings.txt"
+            f.write_text("\n".join(urls) + "\n\n" + "\n".join(found))
+            print(f"[unavail_spike] {len(urls)} urls {len(found)} hits {upload_evidence(f, refresh_date=dt.date.today())}")
 
         def toggles(name: str) -> None:
             """Flip each on/off control of an unsaved form and record what it reveals."""
@@ -186,7 +215,5 @@ def run(store: str, week_start: dt.date, *, headless: bool = True) -> int:
             toggles(f"{kind}-edit")
 
         step("create", create)
-        step("once-all-day", lambda: block("once-all-day", re.compile(r"all day", re.I), False))
-        step("weekly-timed", lambda: block("weekly-timed", re.compile(r"\d{1,2}:\d{2}"), True))
-        step("weekly-all-day", lambda: block("weekly-all-day", re.compile(r"all day", re.I), True))
+        step("strings", strings)
     return 0

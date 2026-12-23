@@ -83,6 +83,31 @@ BLOCKS_JS = r"""
 }
 """
 
+# The open pane's icon-only delete controls that are not a shift's: marks the last one
+# (unavailability cards follow the shift card).
+TRASH_JS = r"""
+() => {
+  document.querySelectorAll('[data-jarvis-trash]').forEach(e => e.removeAttribute('data-jarvis-trash'));
+  const hits = [...document.querySelectorAll('sdf-focus-pane .fa-trash-o, sdf-focus-pane .fa-trash, sdf-focus-pane [icon*=trash], sdf-focus-pane [icon*=delete], sdf-focus-pane [data-e2e*=delete]')]
+    .filter(e => e.getBoundingClientRect().width > 0 && !/all schedules/i.test((e.closest('button,sdf-button,a') || e).innerText || ''));
+  if (hits.length) hits[hits.length - 1].setAttribute('data-jarvis-trash', '1');
+  return hits.map(e => e.outerHTML.slice(0, 200));
+}
+"""
+
+DIALOG_JS = r"""
+() => {
+  const ser = e => {
+    if (e.nodeType === 3) return e.textContent;
+    if (e.nodeType !== 1 || /^(STYLE|SCRIPT|SVG)$/i.test(e.tagName)) return '';
+    const at = [...e.attributes].filter(a => a.name !== 'style').map(a => ` ${a.name}="${a.value.slice(0, 80)}"`).join('');
+    const kids = [...(e.shadowRoot ? e.shadowRoot.childNodes : []), ...e.childNodes].map(ser).join('');
+    return `<${e.tagName.toLowerCase()}${at}>${kids}</${e.tagName.toLowerCase()}>\n`;
+  };
+  return [...document.querySelectorAll('work-availability-delete')].map(ser).join('\n====\n');
+}
+"""
+
 # Marks the open pane's on/off controls and lists them.
 TOGGLES_JS = r"""
 () => {
@@ -152,46 +177,12 @@ def run(store: str, week_start: dt.date, *, headless: bool = True) -> int:
             wb._click(frame, r"^\s*Next\b", what="Next")
             page.wait_for_timeout(2500)
             shot("create-step2")
-            for opt in ("Daily", "Weekly", "Custom"):
-                sel = frame.locator("sdf-focus-pane sdf-select-simple").first
-                sel.click(timeout=5000)
-                page.wait_for_timeout(1200)
-                shot(f"repeats-open-{opt}")
-                hit = frame.get_by_role("option", name=re.compile(opt, re.I))
-                print(f"[unavail_spike] repeats {opt}: {hit.count()} of {frame.get_by_role('option').all_inner_texts()}")
-                if hit.count():
-                    hit.first.click(timeout=5000)
-                    page.wait_for_timeout(1500)
-                    shot(f"repeats-{opt}")
-                else:
-                    page.keyboard.press("Escape")
-
-        def strings() -> None:
-            """ADP's own scripts and locale files: every phrase around unavailability deletes."""
-            urls = frame.evaluate("() => performance.getEntriesByType('resource').map(e => e.name)")
-            found = []
-            for u in urls:
-                if not re.search(r"\.(js|json)(\?|$)|i18n|locale|resource", u):
-                    continue
-                try:
-                    body = frame.evaluate("u => fetch(u).then(r => r.text())", u)
-                except Exception:  # noqa: BLE001
-                    continue
-                for m in re.finditer(r"unavailab", body, re.I):
-                    found.append(f"{u.split('?')[0][-60:]} @{m.start()}: {body[max(0, m.start() - 200):m.end() + 300]!r}")
-            f = out / "adp-unavail-strings.txt"
-            f.write_text("\n".join(urls) + "\n\n" + "\n".join(found))
-            print(f"[unavail_spike] {len(urls)} urls {len(found)} hits {upload_evidence(f, refresh_date=dt.date.today())}")
-
-        def toggles(name: str) -> None:
-            """Flip each on/off control of an unsaved form and record what it reveals."""
-            for i, label in enumerate(frame.evaluate(TOGGLES_JS)):
-                try:
-                    frame.locator(f"[data-jarvis-toggle='{i}']").first.click(timeout=4000)
-                    page.wait_for_timeout(1200)
-                    shot(f"{name}-toggle-{i}")
-                except Exception as exc:  # noqa: BLE001
-                    print(f"[unavail_spike] toggle {i} {label!r}: {type(exc).__name__}")
+            for opt in ("Every Week", "Every Day"):
+                frame.locator("sdf-focus-pane sdf-select-simple").first.click(timeout=5000)
+                page.wait_for_timeout(1000)
+                frame.locator(f"sdf-select-item[aria-label='{opt}']").first.click(timeout=5000)
+                page.wait_for_timeout(1500)
+                shot(f"form-{opt.replace(' ', '-')}")
 
         def block(kind: str, want: re.Pattern, repeats: bool) -> None:
             blocks = frame.evaluate(BLOCKS_JS, None)
@@ -206,14 +197,20 @@ def run(store: str, week_start: dt.date, *, headless: bool = True) -> int:
             frame.locator("[data-jarvis-unavail='1'] .unavailability-color").first.click(timeout=8000)
             page.wait_for_timeout(2500)
             shot(f"{kind}-details")
-            edit = wb._visible_button(frame, r"^\s*Edit\b")
-            if edit is None:
-                return
-            edit.click(timeout=5000)
+            print(f"[unavail_spike] trash {frame.evaluate(TRASH_JS)}")
+            frame.locator("[data-jarvis-trash]").first.click(timeout=5000)
             page.wait_for_timeout(2500)
-            shot(f"{kind}-edit")
-            toggles(f"{kind}-edit")
+            shot(f"{kind}-delete-dialog")
+            f = out / f"dialog-{kind}.html"
+            f.write_text(frame.evaluate(DIALOG_JS))
+            upload_evidence(f, refresh_date=dt.date.today())
+            cancel = frame.locator("adp-modal [data-e2e=cancel-btn]")
+            print(f"[unavail_spike] cancel buttons {cancel.count()}")
+            cancel.last.click(timeout=5000)
+            page.wait_for_timeout(1500)
+            shot(f"{kind}-after-cancel")
 
         step("create", create)
-        step("strings", strings)
+        step("once", lambda: block("once", re.compile(r"all day", re.I), False))
+        step("weekly", lambda: block("weekly", re.compile(r"\d{1,2}:\d{2}"), True))
     return 0

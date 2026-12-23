@@ -366,12 +366,29 @@ def _fill_date(page, frame, picker: str, date: dt.date) -> None:
         raise wb.ScheduleWriteError(f"ADP's {picker} shows {got!r}, not {want}")
 
 
-def _pick_radio(page, frame, selector: str) -> None:
+# Reads every radio afresh: picking one can make ADP redraw the group. ``key`` = id, value or label.
+RADIO_JS = r"""
+(radios, key) => {
+  const text = e => ((e.closest('.vdl-radio') || e.parentElement).textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const hit = radios.find(e => e.id === key) || radios.find(e => e.value === key) || radios.find(e => text(e).startsWith(key));
+  if (hit && hit.checked) return { ok: true };
+  if (hit) hit.click();
+  return { ok: false, seen: radios.map(e => `${e.id}|${e.value}|${text(e)}|${e.checked}|${e.disabled}`) };
+}
+"""
+
+
+def _pick_radio(page, frame, scope: str, key: str) -> None:
     """ADP hides the real input off-screen, where a mouse click can't reach it."""
-    radio = frame.locator(selector).first
-    radio.evaluate("e => e.click()", timeout=5000)
-    if not wb._wait_for(page, lambda: radio.evaluate("e => e.checked"), 5.0):
-        raise wb.ScheduleWriteError(f"could not pick {selector}")
+    state: dict = {}
+
+    def picked() -> bool:
+        nonlocal state
+        state = frame.locator(f"{scope} input[type=radio]").evaluate_all(RADIO_JS, key)
+        return state["ok"]
+
+    if not wb._wait_for(page, picked, 8.0, 400):
+        raise wb.ScheduleWriteError(f"could not pick {key!r} in ADP (choices: {state.get('seen')})")
 
 
 def _form_week(first: dt.date, today: dt.date) -> dt.date:
@@ -425,7 +442,7 @@ def _fill_form(page, frame, e: Entry) -> None:
             if not wb._wait_for(page, lambda: box.get_attribute("aria-checked") == want, 5.0):
                 raise wb.ScheduleWriteError(f"could not set {day} in Repeats on")
         choice = "date" if e.until else "forever"
-        _pick_radio(page, frame, f"{_PANE} input[type=radio][value={choice}]")
+        _pick_radio(page, frame, _PANE, choice)
         page.wait_for_timeout(500)
         if e.until:
             _fill_date(page, frame, "custom-date-picker", e.until)
@@ -505,7 +522,7 @@ def _delete_card(page, frame, name: str, date: dt.date, old: Entry, how: str | N
         dialog = frame.evaluate(DIALOG_JS)
         radio = pick_choice(dialog["choices"], date=date, how=how)
         if radio:
-            _pick_radio(page, frame, f"{_DIALOG} input[id='{radio}']")
+            _pick_radio(page, frame, _DIALOG, radio)
         if not wb._wait_for(page, lambda: (frame.evaluate(DIALOG_JS) or {}).get("ready"), 5.0):
             raise wb.ScheduleWriteError(f"ADP's Confirm stayed off: {dialog['text'][:200]!r}")
         print(f"[unavail_write] delete ready {name} {date} how={how} entry={old.text!r} dry_run={dry_run}")

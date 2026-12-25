@@ -10,8 +10,6 @@
 -- model_premium_pay_daily  employee x day minutes paid at a rule rate, built by
 --                          the nightly materialize from punches (pay is
 --                          max(base, rule rate); highest rate wins over solo).
--- premium_pay_rate_adp_sync one row per attempt to add a rule rate to an
---                          employee's ADP Payroll info, insert-only.
 --
 -- Apply: BHAGA_DATASTORE=bigquery python3 -c
 --   "from core.datastore import ensure_schema; print(ensure_schema())"
@@ -53,15 +51,6 @@ CREATE TABLE IF NOT EXISTS `jarvis-bhaga-prod.bhaga.model_premium_pay_daily` (
   materialized_at TIMESTAMP
 )
 PARTITION BY date;
-
-CREATE TABLE IF NOT EXISTS `jarvis-bhaga-prod.bhaga.premium_pay_rate_adp_sync` (
-  store STRING NOT NULL,
-  employee STRING NOT NULL,
-  rate_cents INT64 NOT NULL,
-  status STRING NOT NULL,
-  error STRING,
-  synced_at TIMESTAMP NOT NULL
-);
 
 -- One row per (pay period, employee, rate) = one ADP rate line. Days are assigned
 -- to the latest pay_period_start at or before them, never BETWEEN start and end:

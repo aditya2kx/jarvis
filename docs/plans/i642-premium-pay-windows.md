@@ -22,7 +22,7 @@ console edit, not a deploy, and payroll math + ADP keying follow the rule automa
 | D3 | **Highest rate wins, no stacking.** On a rule date the solo premium ($16.25) does not also apply; if a future rule rate were below the solo rate, solo minutes keep solo and only team minutes get the rule rate |
 | D4 | Overlapping rules on one date → the highest rate applies |
 | D5 | Rules are edited from a **Premium pay** panel on `/payroll` (D1 of ui-polish: enhance an existing view); every edit is a new version row — append-only history (user-preferences #31) |
-| D6 | ADP: the premium is a **rate line** (same mechanism as solo). The rule rate is added to each affected employee's ADP profile (People → Payroll info → Add Pay Rate) by a flagged pre-draft write, then the draft splits their Regular hours across base / solo / rule-rate lines |
+| D6 | ADP: the premium is a **rate line** (same mechanism as solo). The draft splits Regular hours across base / solo / rule-rate lines, one pass per rate; a rate the draft does not offer is typed into the row's Rate cell (existing #637 path), so no ADP profile write is needed |
 | D7 | Out of scope: FLSA weighted-average OT (#315) |
 
 Prod baseline (read-only, 2026-12-25): Austin 2026-12-24 punches — Balan 7.38h @15.25, Williams
@@ -51,7 +51,7 @@ not loaded yet (latest 12-23). Pay period 2026-12-14..12-27 → Monday 2026-12-2
 "Can it silently produce wrong numbers?" — the model only pays when an operator creates a rule, so
 no flag on the math. Two kill switches, both default **on**, documented in `docs/FEATURE_FLAGS.md`:
 - `CONSOLE_PREMIUM_PAY_WRITE` → `FEATURES.writePremiumPay` (console editor).
-- `BHAGA_ADP_PAY_RATE_WRITE=0` disables the ADP Add-Pay-Rate write (mirrors `BHAGA_ADP_ADVANCE_WRITE`).
+- Rule rate lines ride the existing `BHAGA_ADP_SOLO_RATE2` kill switch (off = no premium lines keyed, printed for hand-off).
   Rate-line keying stays under the existing `BHAGA_ADP_SOLO_RATE2` kill switch.
 
 ---
@@ -164,19 +164,17 @@ cd apps/operator-console && npm run lint && npm run test && npm run build
 **Pass:** green; localhost demo of `/payroll` (period 12-14) showing the two rules and Austin rows
 approved by the operator before `gh pr create`.
 
-## M3 — ADP: Add Pay Rate + N-rate-line keying (Opus 4.8 thinking medium)
+## M3 — ADP: N-rate-line keying (Opus 4.8 thinking medium)
 
-1. **Read-only spike** (user-playwright, announced OTP via BHAGA bot): People → Payroll info →
-   Add Pay Rate form selectors; confirm an added rate appears in Enter payroll's
-   *Select Available Rates*. Record selectors in `agents/bhaga/knowledge-base/selectors/`.
-2. `skills/adp_run_automation/pay_rate_backend.py` — `needed_rates(store, period) -> dict[emp, set[cents]]`,
-   `sync_pay_rates(page, *, store, needed, apply) -> dict[str, str]`, insert-only
-   `premium_pay_rate_adp_sync` log; called next to `_sync_advance_deductions` (`payroll_draft_backend.py:3348`).
-3. `payroll_draft_backend.py`: `PayrollPacketRow.rate_lines: dict[float, float]` (premium rate →
-   hours, solo + rules merged, clamped to regular hours); one reconciler
-   `plan_rate_lines(lines, *, want, want_total) -> RateLinesPlan` replacing the 2-row-only
-   `classify_rate2_state` / `classify_unowed_rate2`; `_apply_rate_lines` (decreases first, then
-   increases; verify by re-read; once per employee); `expected_gross_dollars` sums every line's uplift.
+1. `payroll_draft_backend.py`: `PayrollPacketRow.rule_lines: dict[float, float]` (rule rate → hours,
+   clamped to regular − solo) from `_merge_premium_lines` (`vw_premium_pay_period`); `_merge_solo_hours`
+   reads `premium_solo_hours`. `rate_line_passes(packet, solo_rate)` → one `_apply_solo_rate2` /
+   `_fold_back_unowed_rate2` pass per rate, each with `foreign_rates` = the other premium rates, whose
+   lines it neither counts nor touches (`split_foreign_lines`). `classify_rate2_state(full_total=)`
+   recognises a re-imported base row next to other rates' lines. `expected_gross_dollars` adds
+   `rule_lines_uplift_dollars`.
+2. Tests: `skills/adp_run_automation/test_premium_rate_lines.py` (stateful fake grid: fresh, rerun,
+   re-import, rule-only, deleted-rule fold-back).
 
 ```bash
 python3 -m pytest skills/adp_run_automation/ -q

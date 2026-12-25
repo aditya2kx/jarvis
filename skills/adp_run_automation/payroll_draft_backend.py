@@ -14,7 +14,7 @@ import os
 import pathlib
 import re
 import sys
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, field
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, NamedTuple
 from zoneinfo import ZoneInfo
@@ -71,6 +71,9 @@ class PayrollPacketRow:
     # anyone ineligible, so it is always exactly what belongs on an ADP rate-2
     # line item.
     solo_premium_hours: float = 0.0
+    # Premium pay rule lines (#642): rule rate in dollars -> hours, each its own
+    # ADP rate line. Also a subset of regular_hours, never overlapping solo.
+    rule_lines: dict[float, float] = field(default_factory=dict)
 
 
 def abort_if_forbidden_label(label: str) -> None:
@@ -164,12 +167,15 @@ def solo_premium_keying_lines(packet: list["PayrollPacketRow"]) -> list[str]:
     lines: list[str] = []
     for row in packet:
         solo = round(float(row.solo_premium_hours or 0), 2)
-        if solo <= 0:
+        rules = {rate: h for rate, h in row.rule_lines.items() if h > 0}
+        if solo <= 0 and not rules:
             continue
-        lines.append(
-            f"{row.employee}: rate-1 {round(row.regular_hours - solo, 2)}h, "
-            f"rate-2 {solo}h"
-        )
+        base = round(row.regular_hours - solo - sum(rules.values()), 2)
+        parts = [f"rate-1 {base}h"]
+        if solo > 0:
+            parts.append(f"rate-2 {solo}h")
+        parts += [f"${rate:.2f} {h}h" for rate, h in sorted(rules.items())]
+        lines.append(f"{row.employee}: {', '.join(parts)}")
     return lines
 
 
@@ -227,6 +233,9 @@ def solo_premium_uplift_dollars(
 def expected_gross_dollars(row: "PayrollPacketRow", *, premium_rate: float) -> float:
     """ADP Preview Gross we expect for one employee: wages + premium + additions.
 
+    ``premium_rate`` 0 means rate lines are not keyed (``BHAGA_ADP_SOLO_RATE2=0``),
+    so neither the solo nor the premium-rule uplift is expected.
+
     One definition for both the per-employee line and the summary tally, which
     had drifted into two copies of the same sum.
     """
@@ -239,6 +248,8 @@ def expected_gross_dollars(row: "PayrollPacketRow", *, premium_rate: float) -> f
         if premium_rate > 0
         else 0.0
     )
+    if premium_rate > 0:
+        uplift += rule_lines_uplift_dollars(row)
     return round(
         (row.est_wages_dollars or 0)
         + uplift
@@ -308,7 +319,62 @@ def packet_from_view_rows(rows: list[dict[str, Any]]) -> list[PayrollPacketRow]:
                 solo_premium_hours=_solo_premium_hours(r, regular_hours=max(hours - ot, 0)),
             )
         )
+        row = out[-1]
+        row.rule_lines = _rule_lines(
+            r, room=row.regular_hours - row.solo_premium_hours, wage_rate=rate
+        )
     return out
+
+
+def _rule_lines(
+    row: dict[str, Any], *, room: float, wage_rate: float | None
+) -> dict[float, float]:
+    """Premium pay rule lines for one employee-period, clamped like solo hours.
+
+    The model already skips anyone whose base meets the rate; re-checking against
+    the view's rate keeps a mid-period raise from keying a line that pays less.
+    """
+    out: dict[float, float] = {}
+    room = round(max(room, 0.0), 2)
+    for rate, hours in sorted((row.get("premium_lines") or {}).items(), reverse=True):
+        rate = round(float(rate), 2)
+        h = round(min(float(hours or 0), room), 2)
+        if h <= 0 or (wage_rate is not None and rate <= wage_rate):
+            continue
+        out[rate] = round(out.get(rate, 0.0) + h, 2)
+        room = round(room - h, 2)
+    return out
+
+
+def rate_line_passes(
+    packet: list[PayrollPacketRow], *, solo_rate: float
+) -> list[tuple[float, dict[str, float]]]:
+    """(premium rate, hours by employee) for every premium rate line the draft keys.
+
+    Solo first, then rule rates ascending. A rule paying exactly the solo rate
+    shares the solo line: ADP pays one line per rate.
+    """
+    by_rate: dict[float, dict[str, float]] = {}
+    for r in packet:
+        lines = dict(r.rule_lines)
+        if solo_rate > 0 and r.solo_premium_hours > 0:
+            lines[solo_rate] = round(lines.get(solo_rate, 0.0) + r.solo_premium_hours, 2)
+        for rate, hours in lines.items():
+            if hours > 0:
+                by_rate.setdefault(round(rate, 2), {})[r.employee] = round(hours, 2)
+    order = sorted(by_rate, key=lambda rate: (rate != solo_rate, rate))
+    return [(rate, by_rate[rate]) for rate in order]
+
+
+def rule_lines_uplift_dollars(row: PayrollPacketRow) -> float:
+    """What premium pay rule lines add over pricing their hours at base."""
+    if row.wage_rate is None:
+        return 0.0
+    total = Decimal("0")
+    for rate, hours in row.rule_lines.items():
+        if rate > row.wage_rate:
+            total += Decimal(str(hours)) * (Decimal(str(rate)) - Decimal(str(row.wage_rate)))
+    return float(total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
 def est_wages_dollars(
@@ -753,7 +819,39 @@ def _load_view_rows(period_start: str, period_end: str) -> list[dict[str, Any]]:
             f"WHERE period_start = DATE '{period_start}' "
             "ORDER BY employee"
         )
-    return _merge_solo_hours(rows, period_start)
+    return _merge_premium_lines(_merge_solo_hours(rows, period_start), period_start)
+
+
+def _merge_premium_lines(
+    rows: list[dict[str, Any]], period_start: str
+) -> list[dict[str, Any]]:
+    """Attach premium pay rule lines (#642) as ``premium_lines`` {rate $: hours}.
+
+    Same contract as solo: an unreadable view leaves base hours untouched. It
+    does not block the draft, but it is loud, because those hours are then
+    keyed at base.
+    """
+    from core.datastore import fq, read_query
+
+    try:
+        lines = read_query(
+            f"SELECT employee, rate_cents, hours FROM {fq('vw_premium_pay_period')} "
+            f"WHERE period_start = DATE '{period_start}'"
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(f"[adp_payroll_draft] BREADCRUMB premium_pay_lines_unavailable {exc}")
+        return rows
+    by_name: dict[str, dict[float, float]] = {}
+    for line in lines or []:
+        key = name_key(str(line.get("employee") or ""))
+        rate = round(int(line.get("rate_cents") or 0) / 100, 2)
+        bucket = by_name.setdefault(key, {})
+        bucket[rate] = round(bucket.get(rate, 0.0) + float(line.get("hours") or 0), 2)
+    for row in rows:
+        match = by_name.get(name_key(str(row.get("employee") or "")))
+        if match:
+            row["premium_lines"] = match
+    return rows
 
 
 def _merge_solo_hours(
@@ -768,14 +866,20 @@ def _merge_solo_hours(
     """
     from core.datastore import fq, read_query
 
+    where = f"FROM {fq('vw_solo_hours_period')} WHERE period_start = DATE '{period_start}'"
     try:
+        # Eligible days only (migration 109): a day a premium pay rule
+        # supersedes still counts as solo time but is paid on the rule's line.
         solo = read_query(
-            f"SELECT employee, solo_hours, eligible FROM {fq('vw_solo_hours_period')} "
-            f"WHERE period_start = DATE '{period_start}'"
+            f"SELECT employee, premium_solo_hours AS solo_hours, eligible {where}"
         )
     except Exception as exc:  # noqa: BLE001
-        print(f"[adp_payroll_draft] BREADCRUMB solo_hours_unavailable {exc}")
-        return rows
+        print(f"[adp_payroll_draft] BREADCRUMB solo_premium_hours_unavailable {exc}")
+        try:
+            solo = read_query(f"SELECT employee, solo_hours, eligible {where}")
+        except Exception as exc2:  # noqa: BLE001
+            print(f"[adp_payroll_draft] BREADCRUMB solo_hours_unavailable {exc2}")
+            return rows
 
     by_name = {name_key(str(s.get("employee") or "")): s for s in solo or []}
     for row in rows:
@@ -1850,14 +1954,39 @@ def _row_is_empty(row: dict) -> bool:
     )
 
 
+def _is_foreign_line(row: dict, foreign_rates: frozenset[float]) -> bool:
+    """A funded row at another premium rate: another pass's line, not this one's."""
+    if not foreign_rates or _row_is_empty(row):
+        return False
+    rate = float(row.get("rate") or 0)
+    return any(abs(rate - f) < 0.005 for f in foreign_rates)
+
+
+def split_foreign_lines(
+    rows: list[dict], foreign_rates: frozenset[float]
+) -> tuple[list[dict], float]:
+    """(rows this pass owns, Regular hours on other premium lines)."""
+    own = [r for r in rows if not _is_foreign_line(r, foreign_rates)]
+    foreign = round(
+        sum(float(r.get("reg") or 0) for r in rows if _is_foreign_line(r, foreign_rates)), 2
+    )
+    return own, foreign
+
+
 def classify_rate2_state(
     lines: list[dict],
     *,
     solo_hours: float,
     want_total: float | None,
     premium_rate: float = 0.0,
+    full_total: float | None = None,
 ) -> Rate2Plan:
     """Decide whether an employee still needs the premium split, from their rows.
+
+    ``lines`` exclude rows already carrying one of the employee's *other*
+    premium rates (#642), and ``want_total`` excludes their hours. ``full_total``
+    is all their regular hours: re-importing timecards puts that back on the base
+    row while every premium line stays, which is a half-applied split too.
 
     Three things can be true of a live draft, and conflating them is how money
     goes wrong:
@@ -1930,7 +2059,9 @@ def classify_rate2_state(
                     f"rate={solo_row.get('rate')} want_rate={premium_rate}"
                 ),
             )
-        if abs(reg(base_row) - want_total) < 0.011:
+        if abs(reg(base_row) - want_total) < 0.011 or (
+            full_total is not None and abs(reg(base_row) - full_total) < 0.011
+        ):
             # Half-applied: the premium row was added but the base row was never
             # reduced, so the employee gained `solo_hours` instead of having them
             # repriced. Live 2026-09-21 this inflated Huynh by 0.97h and Perales
@@ -1948,6 +2079,21 @@ def classify_rate2_state(
             why=f"total={total} want_total={want_total} lines={len(lines)}",
         )
 
+    if (
+        len(funded) == 1
+        and full_total is not None
+        and abs(total - full_total) < 0.011
+        and abs(total - want_total) >= 0.011
+    ):
+        # Re-imported base row next to another rate's line, and no line at this
+        # rate yet: split it down to what is left after the other line.
+        return Rate2Plan(
+            "split",
+            base_index=str(funded[0].get("row_index")),
+            base_hours=want_total,
+            reuse_index=str(empty[0].get("row_index")) if empty else None,
+            why=f"base_reimported total={total} want_total={want_total}",
+        )
     if abs(total - want_total) >= 0.011:
         return Rate2Plan(
             "suspect",
@@ -2015,18 +2161,28 @@ def _fold_back_unowed_rate2(
     premium_rate: float,
     on_rate2_line: dict[str, float],
     skip: set[str] | None = None,
+    hours: dict[str, float] | None = None,
+    foreign_rates: frozenset[float] = frozenset(),
 ) -> dict:
     """Empty premium lines for employees now owed no premium (see ``classify_unowed_rate2``).
 
     The premium line is emptied before the base row is raised, so a stall
     leaves the draft short rather than overstated. Each employee is tried once.
+
+    ``hours`` is who is owed this rate (default: solo hours); lines at
+    ``foreign_rates`` belong to other passes and are left as they are.
     """
     skip_k = {name_key(s) for s in (skip or set())}
     on_line_k = {name_key(k) for k, v in on_rate2_line.items() if v > 0}
+    owed = (
+        {name_key(k): v for k, v in hours.items()}
+        if hours is not None
+        else {name_key(r.employee): float(r.solo_premium_hours or 0) for r in packet}
+    )
     want = {
         name_key(r.employee): round(float(r.regular_hours or 0), 2)
         for r in packet
-        if float(r.solo_premium_hours or 0) <= 0
+        if float(owed.get(name_key(r.employee)) or 0) <= 0
         and name_key(r.employee) in on_line_k
         and name_key(r.employee) not in skip_k
     }
@@ -2041,7 +2197,8 @@ def _fold_back_unowed_rate2(
         )
         if name is None:
             continue
-        lines = rec.get("rows") or []
+        lines, foreign = split_foreign_lines(rec.get("rows") or [], foreign_rates)
+        want_total = round(want_total - foreign, 2)
         plan = classify_unowed_rate2(
             lines, want_total=want_total, premium_rate=premium_rate
         )
@@ -2078,7 +2235,8 @@ def _fold_back_unowed_rate2(
                     raise RuntimeError(f"base_fill_failed want={want_total}")
             page.wait_for_timeout(600)
             after = [
-                r for r in _employee_rows_all_pages(page, name) if not _row_is_empty(r)
+                r for r in _employee_rows_all_pages(page, name)
+                if not _row_is_empty(r) and not _is_foreign_line(r, foreign_rates)
             ]
             after_total = round(sum(float(r.get("reg") or 0) for r in after), 2)
             if len(after) != 1 or abs(after_total - want_total) >= 0.011:
@@ -2108,8 +2266,14 @@ def _apply_solo_rate2(
     *,
     premium_rate: float,
     skip: set[str] | None = None,
+    hours: dict[str, float] | None = None,
+    foreign_rates: frozenset[float] = frozenset(),
 ) -> dict:
     """Key each eligible employee's premium hours onto a second rate line.
+
+    One pass per premium rate (#642): ``hours`` is who is owed ``premium_rate``
+    (default: solo hours). Rows at ``foreign_rates`` are the other passes'
+    lines; this pass neither counts nor touches them.
 
     Sequence per employee, from the live grid probe: the row's overflow menu ->
     "Add row" creates a second line item, its "Select Available Rates" control
@@ -2134,21 +2298,24 @@ def _apply_solo_rate2(
     applied: list[str] = []
     failed: list[str] = []
     skip_k = {name_key(s) for s in (skip or set())}
+    owed = (
+        {name_key(k): round(float(v or 0), 2) for k, v in hours.items()}
+        if hours is not None
+        else {
+            name_key(r.employee): round(float(r.solo_premium_hours or 0), 2)
+            for r in packet
+        }
+    )
     wanted = {
-        name_key(r.employee): round(float(r.solo_premium_hours or 0), 2)
-        for r in packet
-        if float(r.solo_premium_hours or 0) > 0
-        and name_key(r.employee) not in skip_k
+        k: v for k, v in owed.items() if v > 0 and k not in skip_k
     }
     for r in packet:
-        if (
-            float(r.solo_premium_hours or 0) > 0
-            and name_key(r.employee) in skip_k
-        ):
+        key = name_key(r.employee)
+        if float(owed.get(key) or 0) > 0 and key in skip_k:
             failed.append(f"{r.employee}:hours_disagree_not_a_split")
             print(
                 f"[adp_payroll_draft] BREADCRUMB solo_rate2_employee_skipped "
-                f"{r.employee!r} premium={r.solo_premium_hours} "
+                f"{r.employee!r} premium={owed[key]} rate={premium_rate} "
                 f"reason=hours_disagree_not_a_split"
             )
     if not wanted:
@@ -2190,13 +2357,17 @@ def _apply_solo_rate2(
             done.add(key)  # one attempt each, success or not: never retry a
             # half-applied split, which would double the premium line.
             solo = wanted[key]
-            lines = rec.get("rows") or []
-            want_total = expected_total.get(key)
+            lines, foreign = split_foreign_lines(rec.get("rows") or [], foreign_rates)
+            full_total = expected_total.get(key)
+            want_total = (
+                round(full_total - foreign, 2) if full_total is not None else None
+            )
             plan = classify_rate2_state(
                 lines,
                 solo_hours=solo,
                 want_total=want_total,
                 premium_rate=premium_rate,
+                full_total=full_total if foreign else None,
             )
             if plan.verdict == "already_split":
                 print(
@@ -2272,7 +2443,11 @@ def _apply_solo_rate2(
                     # used to do and which otherwise reads identically from this
                     # employee's side.
                     grew = len(_ag_grid_rows(page)) - rows_before
-                    mine = _employee_line_count(page, name)
+                    mine = (
+                        len(split_foreign_lines(_employee_rows(page, name), foreign_rates)[0])
+                        if foreign_rates
+                        else _employee_line_count(page, name)
+                    )
                     if grew > 0 and mine < 2:
                         raise RuntimeError(
                             f"add_row_landed_elsewhere grew={grew} mine={mine}"
@@ -2282,7 +2457,8 @@ def _apply_solo_rate2(
                     # original row can move too, so neither the remembered base
                     # index nor "whatever is not the base index" is trustworthy.
                     base_now, new_now = _rate2_row_indices(
-                        page, employee=name, base_reg=base_reg
+                        page, employee=name, base_reg=base_reg,
+                        foreign_rates=foreign_rates,
                     )
                     if new_now is None or base_now is None:
                         raise RuntimeError(
@@ -2341,6 +2517,7 @@ def _apply_solo_rate2(
                     after_rows = [
                         r for r in _employee_rows_all_pages(page, name)
                         if not _row_is_empty(r)
+                        and not _is_foreign_line(r, foreign_rates)
                     ]
                     after_total = round(
                         sum(float(r.get("reg") or 0) for r in after_rows), 2
@@ -2374,7 +2551,8 @@ def _apply_solo_rate2(
                 applied.append(name)
                 print(
                     f"[adp_payroll_draft] BREADCRUMB solo_rate2_applied {name!r} "
-                    f"rate1={keep} rate2={premium} total={base_reg}",
+                    f"rate1={keep} rate2={premium} total={base_reg} "
+                    f"rate={premium_rate}",
                     flush=True,
                 )
             except Exception as exc:  # noqa: BLE001
@@ -2428,7 +2606,8 @@ def _employee_line_count(page, employee: str) -> int:
 
 
 def _rate2_row_indices(
-    page, *, employee: str, base_reg: float
+    page, *, employee: str, base_reg: float,
+    foreign_rates: frozenset[float] = frozenset(),
 ) -> tuple[str | None, str | None]:
     """Locate (original, newly-added) row indices after an "Add row".
 
@@ -2437,7 +2616,7 @@ def _rate2_row_indices(
     usable because the insert renumbers rows, and "the index that is not the old
     base index" silently resolves to the original when the insert lands above it.
     """
-    rows = _employee_rows(page, employee)
+    rows, _foreign = split_foreign_lines(_employee_rows(page, employee), foreign_rates)
     if len(rows) != 2:
         return (None, None)
     base = next(
@@ -3425,12 +3604,16 @@ def run_live_preview(
                 )
             for lab in _visible_action_labels(page):
                 print(f"[adp_payroll_draft] after_import control {lab!r}")
+            solo_rate = _solo_premium_rate(store)
+            passes = rate_line_passes(packet, solo_rate=solo_rate)
+            # Every rate line an employee is owed, solo and premium pay rules (#642).
             solo_by_name = {
-                r.employee: float(r.solo_premium_hours or 0) for r in packet
+                r.employee: round(
+                    float(r.solo_premium_hours or 0) + sum(r.rule_lines.values()), 2
+                )
+                for r in packet
             }
-            on_rate2_line = extra_rate_line_hours(
-                adp_detail, premium_rate=_solo_premium_rate(store)
-            )
+            on_rate2_line = extra_rate_line_hours(adp_detail, premium_rate=solo_rate)
             if on_rate2_line:
                 print(
                     f"[adp_payroll_draft] existing_rate2_lines {on_rate2_line}"
@@ -3478,24 +3661,50 @@ def run_live_preview(
                 # The one exception is a mismatch that *is* a half-applied split:
                 # blocking on it deadlocks, since the broken state can then only
                 # ever be fixed by hand. Hours are re-read below either way.
-                unsplit = _fold_back_unowed_rate2(
-                    page,
-                    packet,
-                    premium_rate=_solo_premium_rate(store),
-                    on_rate2_line=on_rate2_line,
-                    skip=blocked_names,
-                )
+                # The solo rate always gets a fold-back pass, owed or not, so a
+                # line left by a punch fix is emptied even in a no-solo period.
+                rates = [rate for rate, _h in passes]
+                if solo_rate not in rates:
+                    rates.insert(0, solo_rate)
+                owed_at = dict(passes)
+                unsplit = {"folded": [], "failed": []}
+                for rate in rates:
+                    res = _fold_back_unowed_rate2(
+                        page,
+                        packet,
+                        premium_rate=rate,
+                        on_rate2_line=on_rate2_line,
+                        skip=blocked_names,
+                        hours=owed_at.get(rate, {}),
+                        foreign_rates=frozenset(r for r in rates if r != rate),
+                    )
+                    unsplit["folded"] += res["folded"]
+                    unsplit["failed"] += res["failed"]
                 if unsplit["folded"] or unsplit["failed"]:
                     print(
                         f"[adp_payroll_draft] BREADCRUMB solo_rate2_unsplit_done "
                         f"folded={len(unsplit['folded'])} failed={len(unsplit['failed'])}"
                     )
-                rate2 = _apply_solo_rate2(
-                    page,
-                    packet,
-                    premium_rate=_solo_premium_rate(store),
-                    skip=blocked_names,
-                )
+                rate2 = {"applied": [], "failed": [], "premium_hours": 0.0}
+                for rate, owed in passes:
+                    res = _apply_solo_rate2(
+                        page,
+                        packet,
+                        premium_rate=rate,
+                        skip=blocked_names,
+                        hours=owed,
+                        foreign_rates=frozenset(r for r in rates if r != rate),
+                    )
+                    print(
+                        f"[adp_payroll_draft] BREADCRUMB rate_line_pass rate={rate} "
+                        f"applied={len(res['applied'])} failed={len(res['failed'])} "
+                        f"hours={res['premium_hours']}"
+                    )
+                    rate2["applied"] += res["applied"]
+                    rate2["failed"] += res["failed"]
+                    rate2["premium_hours"] = round(
+                        rate2["premium_hours"] + res["premium_hours"], 2
+                    )
                 print(
                     f"[adp_payroll_draft] BREADCRUMB solo_rate2 "
                     f"applied={len(rate2['applied'])} failed={len(rate2['failed'])} "
@@ -3515,7 +3724,7 @@ def run_live_preview(
                         f"solo_rate2:{f}" for f in rate2["failed"] + unsplit["failed"]
                     ]
                 shots.append(screenshot_preview(page, "after-solo-rate2"))
-            elif any(float(r.solo_premium_hours or 0) > 0 for r in packet):
+            elif passes:
                 why = (
                     "hours_disagree_not_a_split" if unattributable
                     else "solo_hours_stale" if solo_gap

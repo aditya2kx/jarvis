@@ -39,6 +39,8 @@ class TestModelAndPeriodView(unittest.TestCase):
         table = _statement("CREATE TABLE IF NOT EXISTS", "model_premium_pay_daily")
         self.assertIn("premium_cents INT64", table)
         self.assertIn("PARTITION BY date", table)
+        # load_model_rows stamps this column on every model row (materialize_model_bq._coerce).
+        self.assertIn("materialized_at_utc TIMESTAMP", table)
 
     def test_period_view_is_one_row_per_rate_line(self):
         view = _statement("CREATE OR REPLACE VIEW", "vw_premium_pay_period")

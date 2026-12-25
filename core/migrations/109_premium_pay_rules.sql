@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS `jarvis-bhaga-prod.bhaga.model_premium_pay_daily` (
   minutes INT64,
   hours FLOAT64,
   premium_cents INT64,
-  materialized_at TIMESTAMP
+  materialized_at_utc TIMESTAMP
 )
 PARTITION BY date;
 

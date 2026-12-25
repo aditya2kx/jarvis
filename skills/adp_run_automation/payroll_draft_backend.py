@@ -366,6 +366,30 @@ def rate_line_passes(
     return [(rate, by_rate[rate]) for rate in order]
 
 
+def stale_line_rates(
+    detail: dict[str, dict], packet: list[PayrollPacketRow], *, known: set[float]
+) -> list[float]:
+    """Rates on extra grid lines that no pass keys any more (#642).
+
+    A rule edited from $18.25 to $19.00 after a draft keyed it leaves an $18.25
+    line nobody is owed; folding it back needs its rate named. A line at the
+    employee's own base rate is a failed rate pick, not a stale rate.
+    """
+    base = {name_key(r.employee): r.wage_rate for r in packet}
+    out: set[float] = set()
+    for name, rec in detail.items():
+        own = base.get(name_key(name))
+        for row in (rec.get("rows") or [])[1:]:
+            rate = round(float(row.get("rate") or 0), 2)
+            if _row_is_empty(row) or rate <= 0:
+                continue
+            if own is not None and abs(rate - own) < 0.005:
+                continue
+            if not any(abs(rate - k) < 0.005 for k in known):
+                out.add(rate)
+    return sorted(out)
+
+
 def rule_lines_uplift_dollars(row: PayrollPacketRow) -> float:
     """What premium pay rule lines add over pricing their hours at base."""
     if row.wage_rate is None:
@@ -2113,7 +2137,11 @@ def classify_rate2_state(
 
 
 def classify_unowed_rate2(
-    lines: list[dict], *, want_total: float | None, premium_rate: float
+    lines: list[dict],
+    *,
+    want_total: float | None,
+    premium_rate: float,
+    full_total: float | None = None,
 ) -> Rate2Plan:
     """An employee owed no premium who still has a funded premium-rated line.
 
@@ -2141,7 +2169,8 @@ def classify_unowed_rate2(
     base_row = next(r for r in funded if r is not premium_row)
     base = float(base_row.get("reg") or 0)
     total = round(base + float(premium_row.get("reg") or 0), 2)
-    if abs(base - want_total) >= 0.011 and abs(total - want_total) >= 0.011:
+    reimported = full_total is not None and abs(base - full_total) < 0.011
+    if abs(base - want_total) >= 0.011 and abs(total - want_total) >= 0.011 and not reimported:
         return Rate2Plan(
             "suspect", why=f"base={base} total={total} want_total={want_total}"
         )
@@ -2198,9 +2227,13 @@ def _fold_back_unowed_rate2(
         if name is None:
             continue
         lines, foreign = split_foreign_lines(rec.get("rows") or [], foreign_rates)
+        full_total = want_total
         want_total = round(want_total - foreign, 2)
         plan = classify_unowed_rate2(
-            lines, want_total=want_total, premium_rate=premium_rate
+            lines,
+            want_total=want_total,
+            premium_rate=premium_rate,
+            full_total=full_total if foreign else None,
         )
         if plan.verdict == "clean":
             continue
@@ -3666,6 +3699,10 @@ def run_live_preview(
                 rates = [rate for rate, _h in passes]
                 if solo_rate not in rates:
                     rates.insert(0, solo_rate)
+                stale = stale_line_rates(adp_detail, packet, known=set(rates))
+                if stale:
+                    print(f"[adp_payroll_draft] BREADCRUMB stale_rate_lines rates={stale}")
+                rates += stale
                 owed_at = dict(passes)
                 unsplit = {"folded": [], "failed": []}
                 for rate in rates:
@@ -3685,13 +3722,16 @@ def run_live_preview(
                         f"[adp_payroll_draft] BREADCRUMB solo_rate2_unsplit_done "
                         f"folded={len(unsplit['folded'])} failed={len(unsplit['failed'])}"
                     )
+                # A line that could not be emptied is still on the grid: keying
+                # the other rates around it would price those hours twice.
+                not_folded = {f.split(": ", 1)[0] for f in unsplit["failed"]}
                 rate2 = {"applied": [], "failed": [], "premium_hours": 0.0}
                 for rate, owed in passes:
                     res = _apply_solo_rate2(
                         page,
                         packet,
                         premium_rate=rate,
-                        skip=blocked_names,
+                        skip=blocked_names | not_folded,
                         hours=owed,
                         foreign_rates=frozenset(r for r in rates if r != rate),
                     )

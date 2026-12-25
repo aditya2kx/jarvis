@@ -21,6 +21,7 @@ from skills.adp_run_automation.payroll_draft_backend import (
     rate_line_passes,
     solo_premium_keying_lines,
     split_foreign_lines,
+    stale_line_rates,
 )
 
 MOD = "skills.adp_run_automation.payroll_draft_backend"
@@ -284,6 +285,74 @@ class TestRateLinePassesOnAGrid(unittest.TestCase):
             )
         self.assertEqual(out["failed"], [])
         self.assertEqual(grid.lines(), {BASE: 40.0})
+
+
+def _run_like_the_draft(grid: FakeGrid, packet: list[PayrollPacketRow]) -> tuple[dict, list[dict]]:
+    """Fold-back over every known and stale rate, then the apply passes (run_live_preview order)."""
+    passes = rate_line_passes(packet, solo_rate=SOLO)
+    rates = [rate for rate, _h in passes]
+    if SOLO not in rates:
+        rates.insert(0, SOLO)
+    rates += stale_line_rates(grid.detail(None), packet, known=set(rates))
+    owed_at = dict(passes)
+    folded = {"folded": [], "failed": []}
+    applied: list[dict] = []
+    with grid.patches():
+        on_line = {NAME: sum(r["reg"] for r in grid.rows[1:])}
+        for rate in rates:
+            res = _fold_back_unowed_rate2(
+                _Page(), packet, premium_rate=rate, on_rate2_line=on_line,
+                hours=owed_at.get(rate, {}), foreign_rates=frozenset(r for r in rates if r != rate),
+            )
+            folded["folded"] += res["folded"]
+            folded["failed"] += res["failed"]
+        not_folded = {f.split(": ", 1)[0] for f in folded["failed"]}
+        for rate, owed in passes:
+            applied.append(_apply_solo_rate2(
+                _Page(), packet, premium_rate=rate, hours=owed, skip=not_folded,
+                foreign_rates=frozenset(r for r in rates if r != rate),
+            ))
+    return folded, applied
+
+
+class TestARuleWhoseRateChanged(unittest.TestCase):
+    """The operator edits $18.25 to $19.00 after a draft keyed the $18.25 line."""
+
+    def test_stale_rate_is_named(self):
+        grid = FakeGrid([_r("4", 32.62, BASE), _r("6", 7.38, HOLIDAY)])
+        packet = _packet(solo_eligible=False, premium_lines={19.0: 7.38})
+        self.assertEqual(stale_line_rates(grid.detail(None), packet, known={SOLO, 19.0}), [HOLIDAY])
+
+    def test_a_failed_pick_at_base_is_not_stale(self):
+        grid = FakeGrid([_r("4", 32.62, BASE), _r("6", 7.38, BASE)])
+        self.assertEqual(stale_line_rates(grid.detail(None), _packet(), known={SOLO}), [])
+
+    def test_old_line_is_emptied_and_the_new_rate_keyed(self):
+        grid = FakeGrid([_r("4", 32.62, BASE), _r("6", 7.38, HOLIDAY)])
+        packet = _packet(solo_eligible=False, premium_lines={19.0: 7.38})
+        folded, applied = _run_like_the_draft(grid, packet)
+        self.assertEqual(folded["failed"], [])
+        self.assertTrue(all(not r["failed"] for r in applied), applied)
+        self.assertEqual(grid.lines(), {BASE: 32.62, 19.0: 7.38})
+
+    def test_after_reimport_with_solo_too(self):
+        grid = FakeGrid([_r("4", 40.0, BASE), _r("5", 6.0, SOLO), _r("6", 7.38, HOLIDAY)])
+        packet = _packet(premium_lines={19.0: 7.38})
+        folded, applied = _run_like_the_draft(grid, packet)
+        self.assertEqual(folded["failed"], [])
+        self.assertTrue(all(not r["failed"] for r in applied), applied)
+        self.assertEqual(grid.lines(), {BASE: 26.62, SOLO: 6.0, 19.0: 7.38})
+
+
+class TestAFailedFoldBackStopsTheOtherPasses(unittest.TestCase):
+    def test_employee_is_skipped_not_stacked(self):
+        # Base disagrees with every explanation, so the stale line cannot be emptied.
+        grid = FakeGrid([_r("4", 30.0, BASE), _r("6", 7.38, HOLIDAY)])
+        packet = _packet(solo_eligible=False, premium_lines={19.0: 7.38})
+        folded, applied = _run_like_the_draft(grid, packet)
+        self.assertEqual(len(folded["failed"]), 1)
+        self.assertEqual(grid.lines(), {BASE: 30.0, HOLIDAY: 7.38})
+        self.assertIn("hours_disagree_not_a_split", applied[0]["failed"][0])
 
 
 if __name__ == "__main__":

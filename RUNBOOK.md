@@ -311,6 +311,10 @@ keeps its solo minutes but pays them on the rule's line (`premium_solo_hours` in
   as solo below (`BREADCRUMB rate_line_pass rate=…`). Each pass ignores lines at the other premium
   rates. A rule rate the draft does not offer is typed into the Rate cell (`rate_typed`), so no ADP profile
   change is needed. `BHAGA_ADP_SOLO_RATE2=0` stops all rate lines (they print for hand-off).
+- **Changing a rule after a draft keyed it** is safe: the next draft run (the stale-draft re-run fires
+  because the totals moved) empties any extra line at a rate nobody is owed any more
+  (`BREADCRUMB stale_rate_lines`, then `solo_rate2_unsplit`) and keys the new rate. An employee whose
+  old line cannot be emptied is skipped and reported, never keyed around it.
 - **Console flag:** `CONSOLE_PREMIUM_PAY_WRITE=0` on the operator-console service makes the panel
   read-only.
 - **Without the console:** `/prod-ops premium-pay add 2026-12-24 2026-12-25 18.25 "Holiday 2026"

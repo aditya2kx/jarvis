@@ -94,8 +94,8 @@ jobs:
             --iap \
             --memory 512Mi \
             --min-instances 1 \
-            --update-env-vars BQ_PROJECT=${{ env.PROJECT_ID }},BQ_DATASET=bhaga,PLAID_ENV=production,PLAID_WEBHOOK_URL=https://bhaga-webhook-4yl5izovxq-uc.a.run.app/plaid/webhook \
-            --set-secrets GEMINI_TOKEN=operator-console-gemini-token:latest,PLAID_CLIENT_ID=plaid_client_id:latest,PLAID_SECRET=plaid_secret:latest,CLICKUP_PAT=jarvis-clickup-palmetto-pat:latest
+            --update-env-vars BQ_PROJECT=${{ env.PROJECT_ID }},BQ_DATASET=bhaga,PLAID_ENV=production,PLAID_WEBHOOK_URL=https://bhaga-webhook-4yl5izovxq-uc.a.run.app/plaid/webhook,STORE_TASKS_API_URL=https://store-tasks-api-887772634501.us-central1.run.app,STORE_TASKS_SLACK_URL=https://store-tasks-slack-887772634501.us-central1.run.app \
+            --set-secrets GEMINI_TOKEN=operator-console-gemini-token:latest,PLAID_CLIENT_ID=plaid_client_id:latest,PLAID_SECRET=plaid_secret:latest,CLICKUP_PAT=jarvis-clickup-palmetto-pat:latest,STORE_TASKS_INTERNAL_TOKEN=store-tasks-internal-token:latest
 
       # Sticky tags (e.g. pr234 preview) can leave % traffic on an old revision so
       # a successful deploy lands at 0% (Issue #240 / #239 incident). Always pin

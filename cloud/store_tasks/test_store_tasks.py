@@ -93,7 +93,7 @@ def test_access_needs_an_allowed_google_account_then_a_session_then_a_role(env):
     assert c.get("/v1/days/2026-11-19", headers=env.ipad).status_code == 401  # shared account, no PIN yet
     assert c.get("/v1/templates", headers=env.crew_h).status_code == 403
     assert c.get("/v1/templates", headers=env.boss_h).status_code == 200
-    assert c.post("/internal/stores/palmetto/check-shifts").status_code == 401
+    assert c.post("/internal/tick").status_code == 401
     forged = {**env.crew_h, "X-Staff-Session": env.crew_h["X-Staff-Session"][:-2] + "xx"}
     assert c.get("/v1/days/2026-11-19", headers=forged).status_code == 401
     # A session made on one Google account is useless on another.
@@ -337,7 +337,7 @@ def test_clickup_days_can_be_used_and_an_empty_clickup_never_undoes_them(env):
     seen = svc.clickup_view(env.tasks.docs.get(st.TASKS, task))
     assert seen["status"] == "open" and seen["assignee_id"] is None and seen["photos"] == [kept]
     assert [c["id"] for c in seen["comments"]] == ["cu9"]
-    assert "0 of" in summaries.shift_summary(env.tasks, "palmetto", datetime.date(2026, 11, 19), "closing")
+    assert summaries.shift_summary(env.tasks, "palmetto", datetime.date(2026, 11, 19), "closing")["done"] == 0
     assert env.tasks.docs.get(st.TEMPLATES, tid).get("recent_photos") is None  # a try-out photo is not history
 
     # The sync sees ClickUp still open and unassigned: the app's tick, assignee, photo and note stay.
@@ -397,7 +397,7 @@ def test_one_day_tasks_on_a_clickup_day_stay_here_and_out_of_summaries(env):
     # Summaries and alerts read ClickUp's tasks only.
     day = datetime.date(2026, 11, 19)
     assert oid not in {t["id"] for t in svc.clickup_only(cfg, day, env.tasks.ensure_day(cfg, day))}
-    assert "Fix the sign" not in summaries.shift_summary(env.tasks, "palmetto", day, "closing")
+    assert "Fix the sign" not in summaries.shift_summary(env.tasks, "palmetto", day, "closing")["left"]
     # Nothing is sent to ClickUp, and a later sync leaves it alone.
     ci.write_tasks(env.tasks, cfg, [ci.to_task(cfg, "closing", raw, day)])
     assert env.tasks.docs.get(st.TASKS, oid)["title"] == "Fix the sign"
@@ -444,7 +444,7 @@ def test_a_clickup_day_shows_the_definition_and_drops_stopped_ones(env):
     assert c.get("/v1/tasks/cu_g1", headers=h).get_json()["task"]["title"] == "Mop the floor"
     # ClickUp's copy and the summary are unchanged.
     assert env.tasks.docs.get(st.TASKS, "cu_g1")["title"] == "Mop"
-    assert "Sweep" in summaries.shift_summary(env.tasks, "palmetto", day, "closing")
+    assert "Sweep" in summaries.shift_summary(env.tasks, "palmetto", day, "closing")["left"]
 
 
 def test_editing_a_definition_never_touches_clickup_copies(env):
@@ -757,15 +757,100 @@ def test_a_count_tried_on_a_clickup_day_gives_way_to_the_clickup_count(env):
     assert kept["items"] == {FIELD: "40"} and kept["photos"] == []
 
 
-def test_unfinished_shift_alerts_once(env):
-    h = {"Authorization": f"Bearer {INTERNAL}"}
+def _summaries(env):
+    return [e for e in env.tasks.events.sent if e["type"] == "shift.summary"]
+
+
+def _tick_at(env, hour, minute, day=19):
+    env.clock.at = datetime.datetime(2026, 11, day, hour, minute, tzinfo=TZ)
+    return env.client.post("/internal/tick", headers={"Authorization": f"Bearer {INTERNAL}"}).get_json()["palmetto"]["summaries"]
+
+
+def test_summary_goes_out_once_30_minutes_after_the_last_task_is_due(env, monkeypatch):
+    monkeypatch.setattr(shared_sync, "sync", lambda tasks, sid: {})
+    env.clock.at = datetime.datetime(2026, 11, 19, 6, 0, tzinfo=TZ)
     env.client.get("/v1/days/2026-11-19", headers=env.crew_h)
-    env.clock.at = datetime.datetime(2026, 11, 19, 7, 20, tzinfo=TZ)
-    assert env.client.post("/internal/stores/palmetto/check-shifts", headers=h).get_json()["alerts"] == []
-    env.clock.at = datetime.datetime(2026, 11, 19, 7, 31, tzinfo=TZ)
-    alerts = env.client.post("/internal/stores/palmetto/check-shifts", headers=h).get_json()["alerts"]
-    assert [(a["shift"], a["open"], a["total"]) for a in alerts] == [("opening", 3, 3)]
-    assert env.client.post("/internal/stores/palmetto/check-shifts", headers=h).get_json()["alerts"] == []
+    assert _tick_at(env, 7, 29) == []
+    # A task added with a later due time moves the post.
+    made = env.client.post("/v1/tasks", json={"title": "Prep list", "shift": "opening", "date": "2026-11-19", "due": "11:00"},
+                           headers=env.boss_h).get_json()
+    assert made["due_at"].startswith("2026-11-19T11:00")
+    assert _tick_at(env, 7, 40) == [] and _tick_at(env, 11, 29) == []
+    assert _tick_at(env, 11, 30) == ["palmetto_2026-11-19_opening_duties"]
+    assert _tick_at(env, 11, 40) == [] and len(_summaries(env)) == 1
+    sent = _summaries(env)[0]
+    assert (sent["label"], sent["done"], sent["total"], sent["left"]) == ("Opening", 0, 3, ["Unlock", "Deep Clean", "Prep list"])
+
+
+def test_summary_is_skipped_when_very_late_or_nobody_opened_the_day(env, monkeypatch):
+    monkeypatch.setattr(shared_sync, "sync", lambda tasks, sid: {})
+    assert _tick_at(env, 7, 45, day=20) == []  # closed: no list, and the tick does not build one
+    assert env.tasks.docs.query(st.TASKS, store="palmetto", date="2026-11-20") == []
+    env.clock.at = datetime.datetime(2026, 11, 19, 6, 0, tzinfo=TZ)
+    env.client.get("/v1/days/2026-11-19", headers=env.crew_h)
+    assert _tick_at(env, 9, 31) == [] and _summaries(env) == []
+
+
+def test_a_summary_that_could_not_be_published_is_tried_again(env, monkeypatch):
+    monkeypatch.setattr(shared_sync, "sync", lambda tasks, sid: {})
+    env.client.get("/v1/days/2026-11-19", headers=env.crew_h)
+    real = env.tasks.events.publish
+    monkeypatch.setattr(env.tasks.events, "publish", lambda *a: False)
+    assert _tick_at(env, 7, 31) == []
+    monkeypatch.setattr(env.tasks.events, "publish", real)
+    assert _tick_at(env, 7, 41) == ["palmetto_2026-11-19_opening_duties"]
+
+
+def test_console_settings_change_when_where_and_whether_a_summary_posts(env, monkeypatch):
+    monkeypatch.setattr(shared_sync, "sync", lambda tasks, sid: {})
+    h, url = {"Authorization": f"Bearer {INTERNAL}"}, "/internal/stores/palmetto/duty-summaries"
+    assert env.client.get(url).status_code == 401 and env.client.put(url, json={}).status_code == 401
+    env.client.get("/v1/days/2026-11-19", headers=env.crew_h)
+    seen = env.client.get(url, headers=h).get_json()
+    opening = next(s for s in seen["shifts"] if s["id"] == "opening")
+    assert (opening["mode"], opening["minutes"], opening["post_at"][11:16]) == ("after_due", 30, "07:30")
+    assert opening["summary"]["total"] == 2 and {"id": "t2", "shift": "opening", "title": "Deep Clean", "due": None, "today": True} in seen["tasks"]
+    save = lambda body: env.client.put(url, json={"by": "a@b.com", **body}, headers=h)
+    assert save({"due": {"t2": "10:00"}, "shifts": {"opening": {"enabled": True, "mode": "after_due", "minutes": 15, "channel_id": "C9", "channel_name": "x"},
+                                                    "closing": {"enabled": False, "mode": "after_due", "minutes": 30}}}).status_code == 200
+    assert _tick_at(env, 10, 14) == [] and _tick_at(env, 10, 15) == ["palmetto_2026-11-19_opening_duties"]
+    assert _summaries(env)[0]["channel"] == "C9"
+    assert _tick_at(env, 21, 5) == []  # closing is off
+    assert save({"shifts": {"closing": {"enabled": True, "mode": "fixed", "at": "20:00"}}}).status_code == 200
+    assert next(s for s in env.client.get(url, headers=h).get_json()["shifts"] if s["id"] == "opening")["minutes"] == 15  # untouched
+    assert _tick_at(env, 21, 5) == ["palmetto_2026-11-19_closing_duties"]
+    for bad in ({"mode": "fixed", "at": ""}, {"mode": "after_due", "minutes": 999}, {"mode": "soon"}):
+        assert save({"shifts": {"closing": bad}}).status_code == 400
+    assert len(env.tasks.docs.get(st.SUMMARY_SETTINGS, "palmetto")["history"]) == 1
+
+
+def test_a_task_keeps_its_own_due_time(env):
+    c, h = env.client, env.boss_h
+    c.get("/v1/days/2026-11-19", headers=h)
+    saved = env.tasks.save_template("palmetto", {"id": "t1", "shift": "opening", "title": "Unlock", "order": 1, "due": "11:00"}, "test")
+    assert saved.due == "11:00"
+    due = lambda day: next(t["due_at"] for t in c.get(f"/v1/days/{day}", headers=h).get_json()["tasks"] if t.get("template_id") == "t1")
+    assert due("2026-11-19")[11:16] == "11:00" and due("2026-11-20")[11:16] == "11:00"
+    # A save that does not mention it keeps it; the shift's own time or a blank clears it.
+    assert env.tasks.save_template("palmetto", {"id": "t1", "shift": "opening", "title": "Unlock"}, "test").due == "11:00"
+    assert env.tasks.save_template("palmetto", {"id": "t1", "shift": "opening", "title": "Unlock", "due": "7:00"}, "test").due is None
+    with pytest.raises(svc.Invalid):
+        env.tasks.save_template("palmetto", {"id": "t1", "shift": "opening", "title": "Unlock", "due": "25:00"}, "test")
+
+
+def test_due_times_come_back_from_clickup_and_shift_to_another_store(env):
+    tasks = env.tasks
+    for day, at in (("2026-11-17", "09:00"), ("2026-11-18", "11:00")):
+        tasks.docs.set(st.TASKS, f"cu_{day}", {"id": f"cu_{day}", "store": "palmetto", "date": day, "shift": "opening", "title": "Unlock",
+                                              "template_id": "t1", "source": "clickup", "status": "done", "due_at": f"{day}T{at}:00-06:00"})
+    assert [(r["id"], r["was"], r["due"]) for r in admin.due_times(tasks, "palmetto")] == [("t1", "07:00", "11:00")]
+    tasks.save_template("palmetto", {"id": "t1", "shift": "opening", "title": "Unlock", "due": "11:00"}, "test")
+    assert admin.due_times(tasks, "palmetto") == []  # re-running changes nothing
+    cfg = tasks.store("palmetto")
+    early = tuple(dataclasses.replace(s, due="06:00") if s.id == "opening" else s for s in cfg.shifts)
+    tasks.put_store(dataclasses.replace(cfg, id="houston", shifts=early))
+    tasks.save_template("houston", {"id": "h1", "shift": "opening", "title": "unlock"}, "test")
+    assert [(r["id"], r["due"]) for r in admin.due_times(tasks, "houston", "palmetto")] == [("h1", "10:00")]
 
 
 def test_tick_runs_hourly_jobs_once_per_hour(env, monkeypatch):
@@ -783,56 +868,23 @@ def test_tick_runs_hourly_jobs_once_per_hour(env, monkeypatch):
     monkeypatch.setattr(ci, "mirror", lambda tasks, sid: {"tasks": 3})
     monkeypatch.setattr(cw, "ensure", lambda tasks, sid, root: {"root": root})
     monkeypatch.setattr(cw, "drain", lambda tasks, sid: {})
-    posts = []
-    monkeypatch.setattr(app_mod.clickup_chat, "post_message", lambda channel, text: posts.append((channel, text)))
     out = env.client.post("/internal/tick", headers=h).get_json()["palmetto"]
-    assert out["mirror"] == {"tasks": 3} and out["posted"] == ["palmetto_2026-11-19_opening"]
+    assert out["mirror"] == {"tasks": 3}
     assert out["webhooks"] == {"root": "https://localhost/"}
-    assert env.client.post("/internal/tick", headers=h).get_json()["palmetto"]["posted"] == []
-    assert [c for c, _ in posts] == ["8cr6661-7217"] and posts[0][1].startswith("**Opening duties · Thu Nov 19**")
 
 
-def test_shift_summary_counts_shoutouts_open_tasks_and_missing_photos(env):
+def test_shift_summary_counts_top_level_tasks_and_credits_people(env):
     tasks, day = env.tasks, datetime.date(2026, 11, 19)
     env.client.get("/v1/days/2026-11-19", headers=env.crew_h)
     _give(env, "palmetto_2026-11-19_t1")
     tasks.complete("palmetto", "palmetto_2026-11-19_t1", {"sid": env.crew["id"], "role": "crew"})
-    tasks.docs.set(st.TASKS, "palmetto_2026-11-19_t2", {"status": "done", "completed_by": env.crew["id"]}, merge=True)
-    # A task ticked with tonight's step undone is called out (a Friday step on a ClickUp day is not).
-    tasks.docs.set(st.TASKS, "palmetto_2026-11-19_fri", {
-        "id": "palmetto_2026-11-19_fri", "store": "palmetto", "date": "2026-11-19", "shift": "opening",
-        "title": "Fri: shelf", "parent_id": "palmetto_2026-11-19_t2", "status": "open", "order": 3})
-    text = summaries.shift_summary(tasks, "palmetto", day, "opening")
-    assert text.splitlines() == [
-        "**Opening duties · Thu Nov 19**", "2 of 2 done 🎉", "Shoutouts: Dolce Johnson 2", "Steps not ticked: Thu: blender"]
-    # ClickUp never enforced photos: a step done without its photo is called out.
-    tasks.docs.set(st.TASKS, "palmetto_2026-11-19_t3", {"status": "done", "completed_by": env.crew["id"]}, merge=True)
-    assert summaries.shift_summary(tasks, "palmetto", day, "opening").splitlines()[-1] == (
-        "Done without the photo it needs: Thu: blender")
+    got = summaries.shift_summary(tasks, "palmetto", day, "opening")
+    assert (got["done"], got["total"], got["left"]) == (1, 2, ["Deep Clean"])  # its step is not counted on its own
+    assert got["people"] == [{"name": "Dolce Johnson", "adp_name": "", "done": 1}]
 
 
-def test_a_clickup_day_waits_for_fresh_clickup_data_before_its_summary(env):
+def test_closing_count_sections_follow_the_clickup_form(env):
     tasks = env.tasks
-    tasks.put_store(dataclasses.replace(tasks.store("palmetto"), cutover_date=None))
-    env.clock.at = datetime.datetime(2026, 11, 19, 8, 29, tzinfo=TZ)
-    assert summaries.pending(tasks, "palmetto") == []  # the opening crew is still on until 08:00, + 30 min
-    env.clock.at = datetime.datetime(2026, 11, 19, 8, 45, tzinfo=TZ)
-    assert summaries.wants_mirror(tasks, "palmetto")
-    sent = []
-    assert summaries.post_due(tasks, "palmetto", lambda c, t: sent.append(t)) == [] and sent == []
-    tasks.job_done("palmetto", "mirror")
-    assert not summaries.wants_mirror(tasks, "palmetto")
-    assert summaries.post_due(tasks, "palmetto", lambda c, t: sent.append(t)) == ["palmetto_2026-11-19_opening"]
-    # ClickUp unreachable: after an hour the summary goes out from what is stored.
-    env.clock.at = datetime.datetime(2026, 11, 19, 15, 35, tzinfo=TZ)
-    assert summaries.wants_mirror(tasks, "palmetto")
-    env.clock.at = datetime.datetime(2026, 11, 19, 16, 31, tzinfo=TZ)
-    assert summaries.post_due(tasks, "palmetto", lambda c, t: sent.append(t)) == ["palmetto_2026-11-19_shift_change"]
-
-
-def test_closing_update_follows_the_form_sections_and_posts_again_when_resent(env):
-    tasks = env.tasks
-    env.clock.at = datetime.datetime(2026, 11, 19, 7, 5, tzinfo=TZ)  # before any shift summary is due
     cfg = tasks.store("palmetto")
     items = ({"id": "b-mango", "name": "Mango", "kind": "text"}, {"id": "f-mango", "name": "Mango", "kind": "text"},
              {"id": FIELD, "name": "Açaí", "kind": "text"}, {"id": "new", "name": "Kiwi", "kind": "text"})
@@ -845,19 +897,6 @@ def test_closing_update_follows_the_form_sections_and_posts_again_when_resent(en
     # Same name, told apart by that day's values; a field the post never showed keeps its place at the end.
     assert [(i["id"], i.get("section")) for i in placed] == [
         (FIELD, "Bases"), ("b-mango", "Bases"), ("f-mango", "Fruit"), ("new", None)]
-    tasks.put_store(dataclasses.replace(tasks.store("palmetto"), count_items=placed))
-    full = {**count["items"], "new": "2"}
-    env.client.put("/v1/counts/2026-11-19", json={"items": full, "notes": {"shift": "Steady", "low": "oat milk"}},
-                   headers=env.crew_h)
-    sent = []
-    send = lambda c, t: sent.append(t)
-    assert summaries.post_due(tasks, "palmetto", send)[0].startswith("palmetto_2026-11-19_count_")
-    assert "Sent by Dolce Johnson at 7:05 AM" in sent[0] and "**BASES**\n*   Açaí: 25+40%\n*   Mango: 12+65%" in sent[0]
-    assert "Running low: oat milk · Out of: None" in sent[0] and "**FRUIT**\n*   Mango: 8 palettes" in sent[0]
-    assert summaries.post_due(tasks, "palmetto", send) == []
-    env.clock.at += datetime.timedelta(minutes=5)
-    env.client.put("/v1/counts/2026-11-19", json={"items": {**full, FIELD: "24+10%"}}, headers=env.crew_h)
-    assert len(summaries.post_due(tasks, "palmetto", send)) == 1
 
 
 def test_closing_count_requires_every_stock_field(env):
@@ -1441,12 +1480,6 @@ def test_store_not_on_the_account_is_refused(env):
     _second_store(env)
     assert env.client.get("/v1/bootstrap", headers={"X-Test-Google": OWNER, "X-Store": "dallas"}).status_code == 403
     assert env.client.get("/v1/bootstrap", headers={**env.ipad, "X-Store": "houston"}).status_code == 403
-
-
-def test_store_without_a_clickup_chat_posts_no_summaries(env):
-    _second_store(env)
-    sent = []
-    assert summaries.post_due(env.tasks, "houston", lambda ch, text: sent.append(ch)) == [] and not sent
 
 
 def test_a_repeating_project_task_comes_back_due_on_its_next_day(env):

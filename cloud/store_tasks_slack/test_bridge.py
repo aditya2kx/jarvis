@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import datetime
 import hashlib
 import hmac
 import json
@@ -25,6 +26,8 @@ def client(monkeypatch):
     monkeypatch.setattr(bridge, "slack_post", lambda ch, text, thread_ts=None: calls["posts"].append((ch, text, thread_ts)))
     monkeypatch.setattr(bridge, "create_task", lambda store, title, shift, source, key: (
         calls["tasks"].append((store, title, shift, key)) or {"title": title, "shift": shift or "opening"}))
+    monkeypatch.setattr(bridge, "slack_members", lambda: [
+        {"id": "U1", "names": ["Robin Vale", "robin"]}, {"id": "U2", "names": ["Jordan Hart"]}])
     c = bridge.create_app().test_client()
     c.calls = calls
     return c
@@ -38,22 +41,62 @@ def signed(client, path, form, secret="shh"):
                        headers={"X-Slack-Request-Timestamp": ts, "X-Slack-Signature": sig})
 
 
-def push(client, event, token=PUSH):
+def push(client, event, token=PUSH, age_seconds=0):
     data = base64.b64encode(json.dumps(event).encode()).decode()
-    return client.post(f"/events?token={token}", json={"message": {"data": data}})
+    at = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=age_seconds)
+    return client.post(f"/events?token={token}", json={"message": {
+        "data": data, "publishTime": at.strftime("%Y-%m-%dT%H:%M:%S.123456789Z")}})
 
 
-def test_unfinished_shift_and_count_post_but_ticks_do_not(client):
+SUMMARY = {"type": "shift.summary", "store": "palmetto", "shift": "closing", "label": "Closing", "date": "2026-11-19",
+           "done": 40, "total": 40, "left": [], "people": [{"name": "Robin Vale", "adp_name": "", "done": 24},
+                                                           {"name": "Jojo", "adp_name": "Hart, Jordan T", "done": 16}]}
+
+
+def test_summary_and_count_post_but_ticks_do_not(client):
     assert push(client, {"type": "task.completed", "store": "palmetto"}).status_code == 200
     assert client.calls["posts"] == []
-    push(client, {"type": "shift.incomplete", "store": "palmetto", "label": "Opening", "open": 12, "total": 27,
-                  "date": "2026-11-19", "titles": ["Unlock", "Fill sink"]})
+    push(client, SUMMARY)
     push(client, {"type": "count.submitted", "store": "palmetto", "date": "2026-11-19", "items": 39,
                   "notes": {"out": "Water bottles", "low": "", "shift": ""}})
-    (ch, alert, _), (_, count, _) = client.calls["posts"]
-    assert ch == "C1" and "12 of 27" in alert and "• Unlock" in alert and "and 10 more" in alert
-    assert "39 items" in count and "Out of:* Water bottles" in count and "Running low" not in count
-    assert push(client, {"type": "shift.incomplete", "store": "palmetto"}, token="wrong").status_code == 401
+    (ch, summary, _), (_, count, _) = client.calls["posts"]
+    assert ch == "C1" and "39 items" in count and "Out of:* Water bottles" in count and "Running low" not in count
+    lines = summary.splitlines()
+    assert lines[0].startswith("*Closing Duties: ") and lines[1] == "Checklist: 40/40 done today, 0 left."
+    assert lines[2].startswith("Shoutouts: <@U1> 24, <@U2> 16. ") and len(lines) == 3  # tagged by name or ADP name
+    assert push(client, SUMMARY, token="wrong").status_code == 401
+
+
+def test_summary_says_what_is_left_at_every_stage():
+    def text(done, total, left, people=()):
+        return bridge.format_summary({**SUMMARY, "done": done, "total": total, "left": left, "people": list(people)}, [], "https://app")
+    stages = {k: text(*v).splitlines()[0].split(": ", 1)[1][:-1] for k, v in {
+        "all": (9, 9, []), "most": (8, 9, ["Mop"]), "some": (3, 9, ["Mop"]), "none": (0, 9, ["Mop"])}.items()}
+    assert all(line in bridge.HEADLINES[k] for k, line in stages.items())
+    none = text(0, 9, ["A", "B", "C", "D", "Wipe <door> & sink"])
+    assert "No check-offs yet" in none and "…and 4 more" in none and "Wipe &lt;door&gt; &amp; sink" in none and "<https://app|Open tasks>" in none
+    assert "Shoutouts: Robin Vale 3." in text(3, 9, ["Mop"], [{"name": "Robin Vale", "adp_name": "", "done": 3}])  # no match: plain name
+
+
+def test_a_person_is_tagged_only_when_there_is_one_match():
+    members = [{"id": "U1", "names": ["Robin Vale"]}, {"id": "U2", "names": ["Robin Vale"]}, {"id": "U3", "names": ["Casey"]}]
+    assert bridge.slack_id({"name": "Robin Vale"}, members) is None  # two of them
+    assert bridge.slack_id({"name": "Casey Marlow"}, members) is None  # a first name alone is a guess
+    assert bridge.slack_id({"name": "Robin Vale"}, members[:1]) == "U1"
+    assert bridge.slack_id({"name": "Marisol Cadiz"}, [{"id": "U4", "names": ["marisol cádiz"]}]) == "U4"
+
+
+def test_old_events_and_permanent_slack_errors_are_not_retried(client, monkeypatch):
+    assert push(client, SUMMARY, age_seconds=4000).get_json()["skipped"] == "too old" and client.calls["posts"] == []
+
+    def fails(code):
+        def post(*a, **k):
+            raise bridge.SlackError("chat.postMessage", code)
+        return post
+    monkeypatch.setattr(bridge, "slack_post", fails("channel_not_found"))
+    assert push(client, SUMMARY).status_code == 200
+    monkeypatch.setattr(bridge, "slack_post", fails("ratelimited"))
+    assert push(client, SUMMARY).status_code == 502  # temporary: Pub/Sub tries again
 
 
 def test_slash_command_creates_a_task_only_when_signed(client):
@@ -72,3 +115,21 @@ def test_message_shortcut_makes_a_task_and_replies_in_thread(client):
     assert signed(client, "/slack/interactions", {"payload": json.dumps(payload)}).status_code == 200
     assert client.calls["tasks"] == [("palmetto", "freezer door is sticking", None, "C1-171.5")]
     assert client.calls["posts"][0][2] == "171.5"
+
+
+def test_console_previews_and_tests_a_summary(client, monkeypatch):
+    monkeypatch.setenv("STORE_TASKS_INTERNAL_TOKEN", "internal-token-for-tests-012345")
+    monkeypatch.setattr(bridge, "bot_channels", lambda: [{"id": "C5", "name": "drafts"}])
+    h = {"Authorization": "Bearer internal-token-for-tests-012345"}
+    assert client.get("/internal/channels").status_code == 401 and client.post("/internal/summary", json={}).status_code == 401
+    assert client.get("/internal/channels", headers=h).get_json() == {"channels": [{"id": "C5", "name": "drafts"}], "defaults": {"palmetto": "C1"}}
+    text = client.post("/internal/summary", json={"event": SUMMARY}, headers=h).get_json()["text"]
+    assert "@Robin Vale 24" in text and client.calls["posts"] == []
+    client.post("/internal/summary", json={"event": SUMMARY, "channel": "C5"}, headers=h)
+    assert client.calls["posts"][0][0] == "C5" and "<@U1> 24" in client.calls["posts"][0][1]
+
+
+def test_a_summary_goes_to_the_channel_picked_for_it(client):
+    push(client, {**SUMMARY, "channel": "C7"})
+    push(client, {**SUMMARY, "store": "houston", "channel": None})
+    assert [c for c, _, _ in client.calls["posts"]] == ["C7"]

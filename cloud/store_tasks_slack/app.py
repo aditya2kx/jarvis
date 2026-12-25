@@ -12,12 +12,16 @@ STORE_TASKS_INTERNAL_TOKEN, STORE_TASKS_PUSH_TOKEN, STORE_TASKS_SLACK_CHANNELS
 from __future__ import annotations
 
 import base64
+import datetime
 import hashlib
 import hmac
 import json
 import logging
 import os
+import re
 import time
+import unicodedata
+import zlib
 import urllib.parse
 import urllib.request
 
@@ -28,6 +32,28 @@ log = logging.getLogger("store_tasks_slack")
 
 MAX_SKEW_SECONDS = 300
 SHORTCUT = "make_task"
+STALE_SECONDS = 3600  # an event retried longer than this is old news: dropped, never posted late
+MEMBERS_TTL_SECONDS = 3600
+# Slack answers that a retry cannot fix (someone has to invite the bot or fix the config).
+PERMANENT = {"channel_not_found", "not_in_channel", "is_archived", "invalid_auth", "account_inactive",
+             "token_revoked", "missing_scope", "no_text", "msg_too_long"}
+
+# One is picked per store, day and shift, by how far along the list is.
+HEADLINES = {
+    "all": ("all wrapped! 🎉", "nailed it! 🎉", "every box checked! 🙌", "outstanding work! 🌟"),
+    "most": ("so close, final push! 💪", "big progress, nearly there! 🎉", "strong work, just a few to go! ☀️"),
+    "some": ("nice momentum, let's finish strong! 💪", "good progress, keep it rolling! ☀️"),
+    "none": ("let's build momentum! ☀️", "time to get the first wins! 💪"),
+}
+CHEERS = ("Awesome work!", "Fantastic teamwork!", "Thank you, team!", "Way to go!")
+MOST = 0.8
+_members: dict = {"at": 0.0, "rows": []}
+
+
+class SlackError(RuntimeError):
+    def __init__(self, method: str, code: str) -> None:
+        super().__init__(f"slack {method}: {code}")
+        self.code = code
 
 
 def channels() -> dict[str, str]:
@@ -58,7 +84,100 @@ def slack_post(channel: str, text: str, thread_ts: str | None = None) -> None:
     out = _post_json("https://slack.com/api/chat.postMessage", os.environ["SLACK_BOT_TOKEN"],
                      {"channel": channel, "text": text, "thread_ts": thread_ts, "unfurl_links": False})
     if not out.get("ok"):
-        raise RuntimeError(f"slack chat.postMessage: {out.get('error')}")
+        raise SlackError("chat.postMessage", out.get("error") or "unknown")
+
+
+def slack_members() -> list[dict]:
+    """People in the workspace as ``{"id", "names"}``, read at most hourly."""
+    if _members["rows"] and time.time() - _members["at"] < MEMBERS_TTL_SECONDS:
+        return _members["rows"]
+    rows, cursor = [], ""
+    while True:
+        req = urllib.request.Request(
+            "https://slack.com/api/users.list?" + urllib.parse.urlencode({"limit": 200, "cursor": cursor}),
+            headers={"Authorization": f"Bearer {os.environ['SLACK_BOT_TOKEN']}"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            page = json.loads(resp.read().decode())
+        if not page.get("ok"):
+            raise SlackError("users.list", page.get("error") or "unknown")
+        for m in page.get("members") or []:
+            if m.get("deleted") or m.get("is_bot") or m.get("id") == "USLACKBOT":
+                continue
+            prof = m.get("profile") or {}
+            rows.append({"id": m["id"], "names": [n for n in (prof.get("real_name"), prof.get("display_name")) if n]})
+        cursor = (page.get("response_metadata") or {}).get("next_cursor") or ""
+        if not cursor:
+            break
+    _members.update(at=time.time(), rows=rows)
+    return rows
+
+
+def _tokens(name: str) -> frozenset[str]:
+    plain = "".join(c for c in unicodedata.normalize("NFKD", name or "") if not unicodedata.combining(c))  # é = e
+    return frozenset(t for t in re.split(r"[^a-z]+", plain.lower()) if len(t) > 1)
+
+
+def slack_id(person: dict, members: list[dict]) -> str | None:
+    """The one Slack account with this person's first and last name. None when unsure: a wrong tag is worse than none."""
+    wanted = [t for t in (_tokens(person.get("name", "")), _tokens(person.get("adp_name", ""))) if len(t) >= 2]
+    hits = {m["id"] for m in members for have in map(_tokens, m["names"])
+            if len(have) >= 2 and any(have <= want or want <= have for want in wanted)}
+    return hits.pop() if len(hits) == 1 else None
+
+
+def _escape(text: str) -> str:
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def format_summary(event: dict, members: list[dict], link: str = "") -> str:
+    """A shift's duties: how far along, who did them, what is left."""
+    done, total = event["done"], event["total"]
+    left = total - done
+    stage = "all" if not left else "none" if not done else "most" if done / total >= MOST else "some"
+    seed = zlib.crc32(f"{event['store']}{event['date']}{event['shift']}".encode())
+    lines = [f"*{event['label']} Duties: {HEADLINES[stage][seed % len(HEADLINES[stage])]}*",
+             f"Checklist: {done}/{total} done today, {left} left."]
+    people = []
+    for p in event.get("people") or []:
+        uid = slack_id(p, members)
+        people.append(f"{f'<@{uid}>' if uid else _escape(p['name'])} {p['done']}")
+    if people:
+        lines.append(f"Shoutouts: {', '.join(people)}. {CHEERS[seed % len(CHEERS)]}")
+    elif not done:
+        lines.append("No check-offs yet. Tick tasks as you go so the team gets the credit!")
+    titles = event.get("left") or []
+    if titles:
+        more = left - len(titles)
+        lines.append("Still to do:\n" + "\n".join(f"• {_escape(t)}" for t in titles) + (f"\n…and {more} more" if more > 0 else ""))
+        if link:
+            lines.append(f"<{link}|Open tasks>")
+    return "\n".join(lines)
+
+
+def bot_channels() -> list[dict]:
+    """Channels the bot is in, private ones included: the only places it can post."""
+    rows, cursor = [], ""
+    while True:
+        req = urllib.request.Request("https://slack.com/api/users.conversations?" + urllib.parse.urlencode(
+            {"types": "public_channel,private_channel", "exclude_archived": "true", "limit": 200, "cursor": cursor}),
+            headers={"Authorization": f"Bearer {os.environ['SLACK_BOT_TOKEN']}"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            page = json.loads(resp.read().decode())
+        if not page.get("ok"):
+            raise SlackError("users.conversations", page.get("error") or "unknown")
+        rows += [{"id": c["id"], "name": c["name"]} for c in page.get("channels") or []]
+        cursor = (page.get("response_metadata") or {}).get("next_cursor") or ""
+        if not cursor:
+            return sorted(rows, key=lambda c: c["name"])
+
+
+def _age_seconds(message: dict) -> float:
+    try:
+        # Pub/Sub sends up to nanoseconds; seconds are enough here.
+        at = datetime.datetime.fromisoformat(message["publishTime"][:19] + "+00:00")
+    except (KeyError, TypeError, ValueError):
+        return 0.0
+    return time.time() - at.timestamp()
 
 
 def create_task(store: str, title: str, shift: str | None, source: str, key: str) -> dict:
@@ -73,12 +192,13 @@ def format_event(event: dict) -> str | None:
     link = os.environ.get("STORE_TASKS_APP_URL", "")
     more = f"\n<{link}|Open tasks>" if link else ""
     kind = event.get("type")
-    if kind == "shift.incomplete":
-        titles = "\n".join(f"• {t}" for t in event.get("titles") or [])
-        extra = event["open"] - len(event.get("titles") or [])
-        tail = f"\n…and {extra} more" if extra > 0 else ""
-        return (f":warning: *{event['label']}* is past due with {event['open']} of {event['total']} "
-                f"tasks still open ({event['date']}).\n{titles}{tail}{more}")
+    if kind == "shift.summary":
+        try:
+            members = slack_members()
+        except Exception as e:  # names instead of tags; the summary still goes out
+            log.error("store-tasks-slack fail reason=members err=%r", e)
+            members = []
+        return format_summary(event, members, link)
     if kind == "count.submitted":
         notes = event.get("notes") or {}
         lines = [f":clipboard: *Closing count sent* for {event['date']} — {event['items']} items."]
@@ -117,16 +237,47 @@ def create_app() -> Flask:
             event = json.loads(base64.b64decode(message.get("data") or "e30="))
         except ValueError:
             return jsonify(ok=True, skipped="bad payload")  # ack: a retry cannot fix it
-        channel = channels().get(event.get("store") or "")
-        text = format_event(event)
+        if _age_seconds(message) > STALE_SECONDS:
+            return jsonify(ok=True, skipped="too old")
+        channel = event.get("channel") or channels().get(event.get("store") or "")
+        text = format_event(event) if channel else None
         if not channel or not text:
             return jsonify(ok=True, skipped="no channel or nothing to post")
         try:
             slack_post(channel, text)
         except Exception as e:
             log.error("store-tasks-slack fail reason=post type=%s store=%s err=%r", event.get("type"), event.get("store"), e)
+            if isinstance(e, SlackError) and e.code in PERMANENT:
+                return jsonify(ok=True, skipped=e.code)  # ack: logged once, and never a pile of late posts
             return jsonify(error="post failed"), 502  # Pub/Sub retries
         return jsonify(ok=True)
+
+    def internal() -> bool:
+        want = os.environ.get("STORE_TASKS_INTERNAL_TOKEN", "")
+        got = request.headers.get("Authorization", "").removeprefix("Bearer ")
+        return len(want) >= 24 and hmac.compare_digest(got, want)
+
+    @app.get("/internal/channels")
+    def list_channels():
+        if not internal():
+            return jsonify(error="unauthorized"), 401
+        return jsonify(channels=bot_channels(), defaults=channels())
+
+    @app.post("/internal/summary")
+    def summary():
+        """The console's preview, and its test send when ``channel`` is given."""
+        if not internal():
+            return jsonify(error="unauthorized"), 401
+        b = request.get_json(silent=True) or {}
+        event = {**(b.get("event") or {}), "type": "shift.summary"}
+        text = format_event(event)
+        if b.get("channel"):
+            try:
+                slack_post(b["channel"], f"_Test of the {event['label']} summary_\n{text}")
+            except SlackError as e:
+                return jsonify(error=f"Slack said {e.code}"), 502
+        names = {m["id"]: m["names"][0] for m in slack_members() if m["names"]}
+        return jsonify(text=re.sub(r"<@(\w+)>", lambda m: "@" + names.get(m[1], m[1]), text))
 
     def verified() -> bool:
         return signed_by_slack(request.get_data(), request.headers.get("X-Slack-Request-Timestamp", ""),

@@ -77,7 +77,7 @@ export function TaskDetail({ task, subtasks, shift, names, session, readOnly, on
   const duplicate = () => {
     const { id: _id, ...copy } = definition ?? ({} as Partial<Template>);
     onDuplicate(
-      { ...copy, title: task.title, instructions: task.instructions, shift: task.shift, needs_photo: task.needs_photo, order: undefined, copy_from: definition?.id },
+      { ...copy, title: task.title, instructions: task.instructions, shift: task.shift, due: task.due_at?.slice(11, 16), needs_photo: task.needs_photo, order: undefined, copy_from: definition?.id },
       !(definition && isManager),
     );
   };
@@ -291,6 +291,7 @@ export function TaskDetail({ task, subtasks, shift, names, session, readOnly, on
                     title: task.title,
                     instructions: task.instructions,
                     shift: task.shift,
+                    due: task.due_at?.slice(11, 16),
                     needs_photo: task.needs_photo,
                     assignee_id: task.assignee_id,
                   },

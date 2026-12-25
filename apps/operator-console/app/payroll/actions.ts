@@ -4,16 +4,26 @@ import { revalidatePath } from "next/cache";
 import { operatorEmail } from "@/lib/auth/identity";
 import { currentStore } from "@/lib/config/current-store";
 import { FEATURES } from "@/lib/config/features";
+import { randomUUID } from "node:crypto";
 import {
   addTrainingShift,
   addRecognitionBonus,
   addEmployeePerk,
+  addPremiumPayRule,
   applyTipExemptions,
   type TipExemptionDraft,
 } from "@/lib/bq/writes";
 import { triggerModelRecompute } from "@/lib/bhaga/recompute";
 import { failAck, okAck, type ActionAck } from "@/lib/actions/types";
-import { listPayPeriodsWithPaidStatus } from "@/lib/bq/queries";
+import { listPayPeriodsWithPaidStatus, premiumPayRuleVersions } from "@/lib/bq/queries";
+import { chicagoTodayIso } from "@/lib/filters/range";
+import {
+  currentRules,
+  datesToRecompute,
+  ruleProblems,
+  sameDetails,
+  type PremiumPayRuleDetails,
+} from "@/lib/payroll/premium-pay";
 import {
   pollPayrollDraft,
   startPayrollDraft,
@@ -129,6 +139,67 @@ export async function applyTipExemptionsAction(
         : blocked
           ? `Updated ${drafts.length} exemption(s). Model recompute NOT queued — a refresh is already running. Re-apply once it finishes.`
           : `Updated ${drafts.length} exemption(s).`,
+    });
+  } catch (e) {
+    return failAck(e);
+  }
+}
+
+/**
+ * Create, edit or delete a premium pay rule (Issue #642). Every save is a new
+ * version row, so the history of who changed which rate stays on record. Dates
+ * already materialized are rebuilt by one model recompute.
+ */
+export async function savePremiumPayRuleAction(
+  intent: "create" | "update" | "delete",
+  details: PremiumPayRuleDetails,
+  ruleId?: string,
+): Promise<ActionAck<{ ruleId: string; recomputed: string[] }>> {
+  const store = await currentStore();
+  const denied = await actionDenied("savePremiumPayRuleAction");
+  if (denied) return denied;
+  try {
+    if (!FEATURES.writePremiumPay) throw new Error("Premium pay rules are disabled");
+    const by = await operatorEmail();
+    const today = chicagoTodayIso();
+    const clean: PremiumPayRuleDetails = {
+      label: details.label.trim(),
+      startDate: details.startDate,
+      endDate: details.endDate,
+      rateCents: Math.round(Number(details.rateCents)),
+      note: details.note.trim(),
+    };
+    const current =
+      intent === "create"
+        ? null
+        : currentRules(await premiumPayRuleVersions(store), today).find((r) => r.ruleId === ruleId);
+    if (intent !== "create" && !current) throw new Error("That rule is not on record.");
+    if (intent !== "delete") {
+      const problems = ruleProblems(clean);
+      if (problems.length) throw new Error(problems.join(" "));
+      if (current && sameDetails(current, clean)) {
+        return okAck({ data: { ruleId: current.ruleId, recomputed: [] }, message: "No changes." });
+      }
+    }
+    const id = current?.ruleId ?? randomUUID();
+    const written = intent === "delete" ? current! : clean;
+    await addPremiumPayRule({ store, ruleId: id, ...written, by, deleted: intent === "delete" });
+    const dates = datesToRecompute(current ? [current, clean] : [clean], today);
+    const { started, blockedReason } = dates.length
+      ? await triggerModelRecompute(dates)
+      : { started: false, blockedReason: undefined };
+    revalidatePath("/payroll");
+    const verb = intent === "create" ? "added" : intent === "delete" ? "deleted" : "saved";
+    return okAck({
+      data: { ruleId: id, recomputed: started ? dates : [] },
+      queued: started ? ["model-recompute"] : undefined,
+      message: !dates.length
+        ? `Rule ${verb}. It applies from the nightly on its first date.`
+        : started
+          ? `Rule ${verb}; pay for ${dates[0]}…${dates[dates.length - 1]} is being recalculated.`
+          : blockedReason === "already-running"
+            ? `Rule ${verb}. A refresh is already running — save again once it finishes to recalculate past dates.`
+            : `Rule ${verb}.`,
     });
   } catch (e) {
     return failAck(e);

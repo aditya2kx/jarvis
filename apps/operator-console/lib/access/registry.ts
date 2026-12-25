@@ -69,6 +69,7 @@ export const ACCESS_PAGES = [
       { id: "tip-exemptions", label: "Tip exemptions" },
       { id: "perks", label: "Reimbursements" },
       { id: "advances", label: "Wage advances" },
+      { id: "premium-pay", label: "Premium pay rules" },
       { id: "recognition", label: "Recognition bonuses" },
       { id: "review-bonuses", label: "Google review bonuses" },
     ],

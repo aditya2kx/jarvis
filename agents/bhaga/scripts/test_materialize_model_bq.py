@@ -697,6 +697,23 @@ class TestBuildSoloHoursRows(unittest.TestCase):
         self.assertEqual({r["premium_cents"] for r in rows}, {0})
         self.assertEqual({r["solo_minutes"] for r in rows}, {0})
 
+    def test_superseded_day_keeps_minutes_but_earns_no_solo_premium(self):
+        m = _load_module()
+        from skills.bhaga_labor.solo_shift import SoloConfig
+
+        rows = m.build_solo_hours_rows(
+            punches=[{"date": "2026-12-24", "employee_name": "Solo, Sam",
+                      "in_time": "09:00", "out_time": "17:00"}],
+            wage_rates=[{"employee_name": "Solo, Sam", "wage_rate_dollars": 15.25}],
+            aliases={},
+            config=SoloConfig(**self.CONFIG_KWARGS),
+            superseded=frozenset({("2026-12-24", "Solo, Sam")}),
+        )
+        row = dict(zip(rows[0], rows[1]))
+        self.assertEqual(row["solo_minutes"], 480)
+        self.assertFalse(row["eligible"])
+        self.assertEqual(row["premium_cents"], 0)
+
     def test_missing_rate_leaves_base_rate_blank_and_no_premium(self):
         _, rows = self._build(
             [{"date": "2026-09-10", "employee_name": "New, Hire",
@@ -876,6 +893,113 @@ class TestParseRemoteDays(unittest.TestCase):
             ' {"date": "2026-09-07", "employee": "Good, One"}]'
         )
         self.assertEqual(len(keys), 1)
+
+
+class TestBuildPremiumPayRows(unittest.TestCase):
+    """Premium pay windows (Issue #642) at the materialize boundary."""
+
+    PUNCHES = [
+        {"date": "2026-12-24", "employee_name": "Base, Bea",
+         "in_time": "09:00", "out_time": "15:00"},
+        {"date": "2026-12-24", "employee_name": "Senior, Sue",
+         "in_time": "09:00", "out_time": "10:00"},
+        {"date": "2026-12-23", "employee_name": "Base, Bea",
+         "in_time": "09:00", "out_time": "15:00"},
+    ]
+    RATES = [
+        {"employee_name": "Base, Bea", "wage_rate_dollars": 15.25},
+        {"employee_name": "Senior, Sue", "wage_rate_dollars": 18.00},
+        {"employee_name": "Boss, Bo", "wage_rate_dollars": 10.0, "is_salaried": True},
+    ]
+
+    def _build(self, rules, punches=None):
+        m = _load_module()
+        from skills.bhaga_labor.solo_shift import SoloConfig
+
+        rows, superseded = m.build_premium_pay_rows(
+            punches=punches or self.PUNCHES,
+            wage_rates=self.RATES,
+            aliases={},
+            config=SoloConfig(**TestBuildSoloHoursRows.CONFIG_KWARGS),
+            rules=rules,
+        )
+        return [dict(zip(rows[0], r)) for r in rows[1:]], superseded
+
+    def _rule(self, rate_cents=1825):
+        from skills.bhaga_labor.premium_pay import PremiumRule
+        return PremiumRule("r1", "Holiday 2026", "2026-12-24", "2026-12-25", rate_cents)
+
+    def test_header_matches_migration_109_columns(self):
+        m = _load_module()
+        from skills.bhaga_labor.solo_shift import SoloConfig
+
+        rows, _ = m.build_premium_pay_rows(
+            punches=[], wage_rates=[], aliases={},
+            config=SoloConfig(**TestBuildSoloHoursRows.CONFIG_KWARGS), rules=[],
+        )
+        self.assertEqual(rows[0], [
+            "date", "employee", "rule_id", "label",
+            "base_rate_cents", "rate_cents", "minutes", "hours", "premium_cents",
+        ])
+
+    def test_no_rules_means_no_rows(self):
+        rows, superseded = self._build([])
+        self.assertEqual(rows, [])
+        self.assertEqual(superseded, frozenset())
+
+    def test_rule_date_rows_only_and_floor_semantics(self):
+        rows, superseded = self._build([self._rule()])
+        by = {r["employee"]: r for r in rows}
+        self.assertEqual(set(by), {"Base, Bea", "Senior, Sue"})
+        self.assertEqual({r["date"] for r in rows}, {"2026-12-24"})
+        self.assertEqual(by["Base, Bea"]["premium_cents"], 1800)  # 6h x $3.00
+        self.assertEqual(by["Senior, Sue"]["premium_cents"], 25)  # 1h x $0.25
+        # Bea was alone 10:00-15:00: that solo day is superseded by the rule.
+        self.assertIn(("2026-12-24", "Base, Bea"), superseded)
+
+    def test_salaried_never_paid(self):
+        punches = [{"date": "2026-12-24", "employee_name": "Boss, Bo",
+                    "in_time": "09:00", "out_time": "10:00"}]
+        rows, _ = self._build([self._rule()], punches=punches)
+        self.assertEqual(rows, [])
+
+    def test_premium_pay_is_a_scope_cleared_per_employee_table(self):
+        m = _load_module()
+        self.assertEqual(m._MERGE_KEYS["model_premium_pay_daily"], ["date", "employee"])
+        self.assertEqual(m._SCOPE_CLEAR_COL["model_premium_pay_daily"], "date")
+
+
+class TestPremiumPayEviction(unittest.TestCase):
+    """A deleted or narrowed rule must not leave premium rows behind."""
+
+    T = "`p.d.model_premium_pay_daily`"
+
+    def test_full_rebuild_with_no_rows_clears_the_table(self):
+        m = _load_module()
+        self.assertEqual(
+            m.premium_pay_eviction_sql(self.T, set(), None),
+            f"DELETE FROM {self.T} WHERE TRUE",
+        )
+
+    def test_full_rebuild_keeps_dates_still_paid(self):
+        m = _load_module()
+        sql = m.premium_pay_eviction_sql(self.T, {"2026-12-24"}, None)
+        self.assertEqual(sql, f"DELETE FROM {self.T} WHERE date NOT IN (DATE '2026-12-24')")
+
+    def test_scoped_run_only_touches_its_dates(self):
+        m = _load_module()
+        sql = m.premium_pay_eviction_sql(self.T, {"2026-12-24"}, {"2026-12-24", "2026-12-25"})
+        self.assertIn("date IN (DATE '2026-12-24', DATE '2026-12-25')", sql)
+        self.assertIn("date NOT IN (DATE '2026-12-24')", sql)
+
+    def test_empty_scope_deletes_nothing(self):
+        m = _load_module()
+        self.assertIsNone(m.premium_pay_eviction_sql(self.T, set(), set()))
+
+    def test_non_date_is_rejected(self):
+        m = _load_module()
+        with self.assertRaises(ValueError):
+            m.premium_pay_eviction_sql(self.T, {"2026-12-24' OR '1'='1"}, None)
 
 
 if __name__ == "__main__":

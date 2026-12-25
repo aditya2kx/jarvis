@@ -96,6 +96,10 @@ to the Model Google Sheet. Named after the Vedic Aditya whose name means *the ap
    total recorded on `/payroll` (Dollar, goal amount; ADP stops at the goal) — Save once, read back,
    never lower a goal, failures don't stop the draft (`BHAGA_ADP_ADVANCE_WRITE=0` kills it;
    `RUNBOOK.md` § Wage advances).
+   Issue #642: premium pay rules (`/payroll` → Premium pay) pay max(base, rule rate) on their
+   dates and replace, never stack on, the solo premium. The draft keys each rule rate as its own
+   rate line, one pass per rate; a pass never counts or touches another rate's line
+   (`RUNBOOK.md` § Premium pay rules).
    Issue #337: the ADP **schedule** write is operator-clicked and flagged
    (`FEATURES.adpScheduleWrite` / `CONSOLE_ADP_SCHEDULE_WRITE`): **Save to ADP as drafts**
    (Team Schedule Create shift / Create open shift → Save as draft) and a separate

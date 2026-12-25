@@ -70,6 +70,27 @@ class ProdOpsTests(unittest.TestCase):
             with self.assertRaises(RequestError, msg=body):
                 parse_comment(body)
 
+    def test_premium_pay_adds_or_deletes_a_rule(self):
+        cmd = commands(parse_comment(
+            '/prod-ops premium-pay add 2026-12-24 2026-12-25 18.25 "Holiday 2026" store=palmetto'), "642")[0]
+        self.assertEqual(cmd[1:], ["-m", "agents.bhaga.scripts.set_premium_pay_rule", "--store", "palmetto",
+                                   "--by", "prod-ops PR #642", "add", "2026-12-24", "2026-12-25", "18.25",
+                                   "Holiday 2026"])
+        cmd = commands(parse_comment(
+            "/prod-ops premium-pay delete 1b2c3d4e-0000-4000-8000-000000000000 store=houston"), None)[0]
+        self.assertEqual(cmd[-2:], ["delete", "1b2c3d4e-0000-4000-8000-000000000000"])
+        self.assertEqual(prod_ops.tier(parse_comment(
+            '/prod-ops premium-pay add 2026-12-24 2026-12-25 18.25 "Holiday" store=houston'), Path("."))[0],
+            "changes-prod")
+        for body in ('/prod-ops premium-pay add 2026-12-24 2026-12-25 18.25 "Holiday"',
+                     '/prod-ops premium-pay add 2026-12-25 2026-12-24 18.25 "Holiday" store=houston',
+                     '/prod-ops premium-pay add 2026-12-24 2026-12-25 $18 "Holiday" store=houston',
+                     '/prod-ops premium-pay add 2026-12-24 2026-12-25 18.25 "a;rm -rf" store=houston',
+                     "/prod-ops premium-pay delete xyz store=houston",
+                     "/prod-ops premium-pay delete 1b2c3d4e-0000 store=mars"):
+            with self.assertRaises(RequestError, msg=body):
+                parse_comment(body)
+
     def test_shift_windows_takes_a_first_name_and_windows(self):
         cmd = commands(parse_comment("/prod-ops shift-windows Ana 09:00-17:00 16:00-20:30"), "480")[0]
         self.assertEqual(cmd[1:], ["-m", "agents.bhaga.scripts.set_shift_windows", "--by", "prod-ops PR #480",

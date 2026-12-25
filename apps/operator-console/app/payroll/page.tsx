@@ -16,6 +16,8 @@ import {
   soloCoverageGap,
   soloPremiumDeltaDollars,
   employeeAdvances,
+  payrollPremiumPay,
+  premiumPayRuleVersions,
 } from "@/lib/bq/queries";
 import { formatCents, formatDate, formatDollars, formatHours } from "@/lib/format";
 import { storeDisplayName } from "@/lib/config/stores";
@@ -32,6 +34,8 @@ import { RecognitionDrawer } from "@/components/drawers/RecognitionDrawer";
 import { PerkDrawer } from "@/components/drawers/PerkDrawer";
 import { AdvanceDrawer } from "@/components/drawers/AdvanceDrawer";
 import { AdvancesTable } from "@/components/payroll/AdvancesTable";
+import { PremiumPayDrawer } from "@/components/drawers/PremiumPayDrawer";
+import { PremiumPayTable } from "@/components/payroll/PremiumPayTable";
 import { TipExemptionsEditor } from "@/components/drawers/TipExemptionsEditor";
 import { FEATURES } from "@/lib/config/features";
 import { currentStore } from "@/lib/config/current-store";
@@ -49,6 +53,11 @@ import { buildPunchGaps, mergePunchDays, type PunchGap } from "@/lib/labor/punch
 import { PayrollReadinessCard } from "@/components/payroll/PayrollReadinessCard";
 import { mergeSoloPremium } from "@/lib/payroll/solo-premium";
 import {
+  currentRules,
+  mergePremiumPay,
+  type PayrollRowWithPremium,
+} from "@/lib/payroll/premium-pay";
+import {
   LABOR_TYPE_OPTIONS,
   parseLaborTypes,
   serializeLaborTypes,
@@ -64,11 +73,12 @@ import type {
   PayrollSoloPremiumRow,
   PunchFixNotInHoursRow,
   EmployeeAdvanceRow,
+  PayrollPremiumPayRow,
+  PremiumPayRuleVersionRow,
 } from "@/lib/bq/queries";
-import type { PayrollRowWithSolo } from "@/lib/payroll/solo-premium";
 import { advancesForPeriod } from "@/lib/payroll/advances";
 
-type PayrollTableRow = PayrollRowWithSolo & {
+type PayrollTableRow = PayrollRowWithPremium & {
   advance_cents: number | null;
   after_advance: number | null;
 };
@@ -145,6 +155,8 @@ export default async function PayrollPage({
   let reviews: ReviewBonusDetailRow[] = [];
   let recognitions: RecognitionBonusRow[] = [];
   let advances: EmployeeAdvanceRow[] = [];
+  let premiumVersions: PremiumPayRuleVersionRow[] = [];
+  let premiumRows: PayrollPremiumPayRow[] = [];
   let shifts: AdpShiftRow[] = [];
   let exemptions: TipExemptionRow[] = [];
   let employees: string[] = [];
@@ -162,11 +174,14 @@ export default async function PayrollPage({
       reviewBonusDetail(30),
       recognitionBonuses(store, 2),
       can("advances") ? employeeAdvances(store) : Promise.resolve([]),
+      // Before migration 109 lands the table is missing; the panel just reads empty.
+      can("premium-pay") ? premiumPayRuleVersions(store).catch(() => []) : Promise.resolve([]),
     ]);
     periodOptions = settled[0];
     reviews = settled[1];
     recognitions = settled[2];
     advances = settled[3];
+    premiumVersions = settled[4];
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
   }
@@ -180,7 +195,7 @@ export default async function PayrollPage({
 
   if (!error && selectedPeriodStart && periodEnd) {
     try {
-      const [periodRowsAll, run, solo, delta, gap] = await Promise.all([
+      const [periodRowsAll, run, solo, delta, gap, premium] = await Promise.all([
         payrollPeriod(6),
         FEATURES.adpPayrollDraft
           ? payrollDraftRun(store, selectedPeriodStart, periodEnd)
@@ -192,12 +207,14 @@ export default async function PayrollPage({
         // An unreadable coverage check counts as stale, not as clean: the point is
         // to refuse to vouch for a premium we cannot verify.
         soloCoverageGap(selectedPeriodStart, periodEnd).catch(() => ["unknown"]),
+        payrollPremiumPay(selectedPeriodStart).catch(() => []),
       ]);
       periods = periodRowsAll;
       draftRun = run;
       soloRows = solo;
       soloDelta = delta;
       soloGap = gap;
+      premiumRows = premium;
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     }
@@ -214,8 +231,14 @@ export default async function PayrollPage({
   // Solo premium (#309) is merged after the labor-type filter so the stat and
   // the table always describe the same set of people.
   const solo = mergeSoloPremium(periodRows, soloRows, soloDelta);
-  const displayRows: PayrollRowWithSolo[] = solo.rows;
+  // Premium pay rules (#642) go on top: their hours come out of the base line.
+  const premium = mergePremiumPay(solo.rows, premiumRows);
+  const displayRows: PayrollRowWithPremium[] = premium.rows;
   const showSolo = soloRows.length > 0;
+  const showPremium = premium.people > 0;
+  const showLines = showSolo || showPremium;
+  const wagesTotal = showLines ? displayRows.reduce((s, p) => s + p.total_wages, 0) : null;
+  const premiumRules = currentRules(premiumVersions, chicagoTodayIso());
   // Remote is annotated per shift in store_config, so most periods have none and
   // the column would be a wall of 0.00. Show it only when it carries information.
   const showRemote = solo.remoteHours > 0;
@@ -327,7 +350,7 @@ export default async function PayrollPage({
             accessorKey: "remote_hours",
             header: "of which remote",
             meta: { format: { kind: "number" as const, digits: 2, minDigits: 2 } },
-          } satisfies ColumnDef<PayrollRowWithSolo>,
+          } satisfies ColumnDef<PayrollTableRow>,
         ]
       : []),
     ...(showSolo
@@ -336,23 +359,49 @@ export default async function PayrollPage({
             accessorKey: "solo_hours",
             header: "of which solo",
             meta: { format: { kind: "number" as const, digits: 2, minDigits: 2 } },
-          } satisfies ColumnDef<PayrollRowWithSolo>,
+          } satisfies ColumnDef<PayrollTableRow>,
+        ]
+      : []),
+    ...(showPremium
+      ? [
+          {
+            accessorKey: "premium_pay_hours",
+            header: "of which premium",
+            meta: { format: { kind: "number" as const, digits: 2, minDigits: 2 } },
+          } satisfies ColumnDef<PayrollTableRow>,
+        ]
+      : []),
+    ...(showLines
+      ? [
           {
             accessorKey: "primary_wages",
             header: "Primary wages",
             meta: { format: { kind: "dollars" as const } },
-          } satisfies ColumnDef<PayrollRowWithSolo>,
+          } satisfies ColumnDef<PayrollTableRow>,
+        ]
+      : []),
+    ...(showSolo
+      ? [
           {
             accessorKey: "solo_wages",
             header: "Solo wages",
             meta: { format: { kind: "dollars" as const } },
-          } satisfies ColumnDef<PayrollRowWithSolo>,
+          } satisfies ColumnDef<PayrollTableRow>,
+        ]
+      : []),
+    ...(showPremium
+      ? [
+          {
+            accessorKey: "premium_pay_wages",
+            header: "Premium wages",
+            meta: { format: { kind: "dollars" as const } },
+          } satisfies ColumnDef<PayrollTableRow>,
         ]
       : []),
     {
-      // Blended once a solo rate is in play: the two rate lines ADP will carry,
-      // added up. Without solo data this is the view's hours x base figure.
-      accessorKey: showSolo ? "total_wages" : "est_gross_pay",
+      // Blended once a solo or premium rate is in play: the rate lines ADP will
+      // carry, added up. Otherwise this is the view's hours x base figure.
+      accessorKey: showLines ? "total_wages" : "est_gross_pay",
       header: "Est. wages",
       meta: { format: { kind: "dollars" } },
     },
@@ -378,14 +427,14 @@ export default async function PayrollPage({
             meta: {
               format: { kind: "adp_diff" as const, paidKey: "adp_wages_paid" },
             },
-          } satisfies ColumnDef<PayrollRowWithSolo>,
+          } satisfies ColumnDef<PayrollTableRow>,
           {
             accessorKey: "bonus_diff",
             header: "Bonus vs ADP",
             meta: {
               format: { kind: "adp_diff" as const, paidKey: "adp_bonus_paid" },
             },
-          } satisfies ColumnDef<PayrollRowWithSolo>,
+          } satisfies ColumnDef<PayrollTableRow>,
         ]
       : []),
     ...(periodAdvances.size
@@ -534,7 +583,9 @@ export default async function PayrollPage({
               </p>
               <div
                 className={
-                  showSolo
+                  showSolo && showPremium
+                    ? "grid grid-cols-2 gap-4 max-sm:gap-2.5 sm:grid-cols-3 lg:grid-cols-5"
+                    : showSolo || showPremium
                     ? "grid grid-cols-2 gap-4 max-sm:gap-2.5 max-sm:[&>*:last-child:nth-child(odd)]:col-span-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-9"
                     : "grid grid-cols-2 gap-4 max-sm:gap-2.5 max-sm:[&>*:last-child:nth-child(odd)]:col-span-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7"
                 }
@@ -545,20 +596,29 @@ export default async function PayrollPage({
                 />
                 <HeadlineStat
                   label="Wages"
-                  display={formatDollars(showSolo ? solo.totalWages : totalWages)}
+                  display={formatDollars(wagesTotal ?? totalWages)}
                   hint={
-                    showSolo && solo.blendedRate != null
-                      ? `${formatDollars(solo.blendedRate)}/h blended`
+                    wagesTotal != null && totalHours > 0
+                      ? `${formatDollars(wagesTotal / totalHours)}/h blended`
                       : undefined
                   }
                 />
+                {showLines ? (
+                  <HeadlineStat
+                    label="Primary wages"
+                    display={formatDollars(displayRows.reduce((s, p) => s + p.primary_wages, 0))}
+                    hint="base rate + OT"
+                  />
+                ) : null}
+                {showPremium ? (
+                  <HeadlineStat
+                    label="Premium wages"
+                    display={formatDollars(premium.wages)}
+                    hint={`${formatHours(premium.hours)}h · ${formatCents(premium.upliftCents)} over base · ${premium.labels.join(", ")}`}
+                  />
+                ) : null}
                 {showSolo ? (
                   <>
-                    <HeadlineStat
-                      label="Primary wages"
-                      display={formatDollars(solo.primaryWages)}
-                      hint="base rate + OT"
-                    />
                     <HeadlineStat
                       label="Solo wages"
                       display={formatDollars(solo.soloWages)}
@@ -688,6 +748,30 @@ export default async function PayrollPage({
               periodLabel={periodLabel}
               refreshRunning={refreshRunning}
             />
+          ) : null}
+
+          {can("premium-pay") && (FEATURES.writePremiumPay || premiumRules.length) ? (
+            <div className="flex flex-col gap-2" data-testid="premium-pay">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-foreground">Premium pay</h2>
+                {FEATURES.writePremiumPay ? (
+                  <PremiumPayDrawer today={chicagoTodayIso()} storeName={storeDisplayName(store)} />
+                ) : null}
+              </div>
+              <PremiumPayTable
+                rules={premiumRules}
+                today={chicagoTodayIso()}
+                canEdit={FEATURES.writePremiumPay}
+                storeName={storeDisplayName(store)}
+              />
+              <p className="text-xs text-muted-foreground">
+                Everyone who works a rule&apos;s dates is paid at least its rate for those
+                hours. Anyone already paid more keeps their rate, and the
+                solo rate does not stack on top. The next ADP draft keys the hours as their own
+                rate line. Changing a past date recalculates that pay; dates in a
+                paid pay period can&apos;t be changed.
+              </p>
+            </div>
           ) : null}
 
           {can("advances") && (FEATURES.writeAdvances || advances.length) ? (

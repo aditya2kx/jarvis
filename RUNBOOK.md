@@ -293,6 +293,48 @@ BHAGA_BQ_DATASET=bhaga_houston python3 -m skills.adp_run_automation.advance_dedu
 Migration `108_employee_advances.sql` is applied to `bhaga` by the deploy; for Houston run
 `BHAGA_BQ_DATASET=bhaga_houston` schema apply after merge (§ Running SQL migrations).
 
+### Premium pay rules — a higher rate for everyone on chosen dates (Issue #642)
+
+"Anyone working Dec 24–25 earns $18.25" is a **premium pay rule**, edited on `/payroll` → **Premium pay**
+(name, first / last date, hourly rate, note; edit and delete keep every version in
+`premium_pay_rules`, insert-only, migration 109). Pay on rule dates is **max(base, rule rate)** for every
+hour worked: anyone already paid more, and salaried staff, are unchanged; the highest rule wins on
+overlapping dates; and the solo premium does **not** stack — a day a rule pays more than the solo rate
+keeps its solo minutes but pays them on the rule's line (`premium_solo_hours` in `vw_solo_hours_period`).
+
+- **Model:** the nightly writes `model_premium_pay_daily` (employee × date: base, rate, minutes,
+  `premium_cents` over base) and evicts rows on dates a rule no longer covers. Saving a rule that
+  touches a past date queues one model recompute from the console; saving it again unchanged re-queues
+  it (`BREADCRUMB premium_pay_recompute_failed` when the job could not start). A delete whose recompute
+  cannot start is undone (the rule is re-saved), so pay never keeps a rule the panel no longer shows.
+  Dates, rate and delete are locked on paid or submitted pay periods; name and note stay editable.
+- **Payroll:** `/payroll` shows **of which premium** / **Premium wages** columns and stat; Total pay
+  includes it. `vw_premium_pay_period` is one row per (period, employee, rate) = one ADP rate line.
+- **ADP draft:** one rate-line pass per rate — solo first, then each rule rate — on the same machinery
+  as solo below (`BREADCRUMB rate_line_pass rate=…`). Each pass ignores lines at the other premium
+  rates. A rule rate the draft does not offer is typed into the Rate cell (`rate_typed`), so no ADP profile
+  change is needed. `BHAGA_ADP_SOLO_RATE2=0` stops all rate lines (they print for hand-off).
+- **Changing a rule after a draft keyed it** is safe: the next draft run (the stale-draft re-run fires
+  because the totals moved) empties any extra line at a rate nobody is owed any more
+  (`BREADCRUMB stale_rate_lines`, then `solo_rate2_unsplit`) and keys the new rate. An employee whose
+  old line cannot be emptied is skipped and reported, never keyed around it.
+- **Console flag:** `CONSOLE_PREMIUM_PAY_WRITE=0` on the operator-console service makes the panel
+  read-only.
+- **Without the console:** `/prod-ops premium-pay add 2026-12-24 2026-12-25 18.25 "Holiday 2026"
+  store=palmetto` (or `delete <rule_id> store=…`) runs `set_premium_pay_rule.py`; then recompute past
+  dates (`/payroll` save does this, or run the model refresh for those dates).
+- **Breadcrumbs:** `premium_rules_unavailable` (rules unread → no premium that night),
+  `premium_pay_no_base_rate`, `premium_pay_lines_unavailable` (draft keys those hours at base).
+
+```bash
+# What a rule paid, per employee and day
+bq query --nouse_legacy_sql 'SELECT date, employee, rate_cents, minutes, premium_cents
+  FROM `jarvis-bhaga-prod.bhaga.model_premium_pay_daily` WHERE date >= "2026-12-24" ORDER BY date, employee'
+```
+
+Migration `109_premium_pay_rules.sql` is applied to `bhaga` by the deploy; for Houston run the
+`BHAGA_BQ_DATASET=bhaga_houston` schema apply after merge (§ Running SQL migrations).
+
 ### Solo-shift premium — keying the second rate into ADP (Issue #309)
 
 Employees on the eligible base rate earn a higher rate for hours they worked **alone**. BHAGA computes

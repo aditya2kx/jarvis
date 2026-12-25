@@ -394,6 +394,20 @@ Frozen `model_labor_daily` dollars are not a presentation source (Issue #267).
   `solo_shift_effective_date`, `solo_shift_end_date` (optional; first date the premium stops), and `solo_shift_remote_days` (JSON list of
   `{"date", "employee"}`). Annotating a remote shift is a config edit, never a deploy.
 
+### Premium pay rules — `model_premium_pay_daily` (Issue #642)
+
+- A **rule** is (store, label, first date, last date, rate cents), edited on `/payroll`. Every edit or
+  delete is a new row in `premium_pay_rules`; `vw_premium_pay_rules_current` is the latest version
+  of each rule that is not deleted.
+- On a rule date every hour an hourly employee worked pays **max(base, rule rate)**. Overlapping rules:
+  the highest rate wins. Salaried staff and anyone at or above the rate are not included.
+- **Solo interplay:** when the rule rate is at or above the solo rate, that day's solo row stays
+  (minutes kept, so `solo + team == total`) but turns ineligible with `premium_cents = 0`. When the solo
+  rate is higher, the solo minutes keep the solo rate and only the rest of the day takes the rule rate.
+- `premium_cents = round(minutes × (rate − base) ÷ 60)`, integer cents, additive like solo:
+  `total_labor_cost` and tip allocation are untouched.
+- `vw_premium_pay_period` — one row per (pay period, employee, rate), the ADP rate line.
+
 ---
 
 ## 5. Tip allocation (pool-by-day fairness) — `tip_alloc_daily` / `tip_alloc_period`

@@ -32,6 +32,9 @@ operator's only gate is PR approval. `tier()` labels each op in the reply:
                                                       # limit=N = first N assigned only (canary); dry-run is safe
     /prod-ops solo-premium-end 2027-01-04 [store=houston]  # solo-shift premium stops on that date (exclusive),
                                                       # both stores unless store= ; `clear` = open-ended
+    /prod-ops premium-pay add 2026-12-24 2026-12-25 18.25 "Holiday 2026" store=palmetto
+    /prod-ops premium-pay delete <rule_id> store=houston  # premium pay rule (#642): everyone earns at least
+                                                      # the rate on those dates; history kept
     /prod-ops run-job-pr bhaga-daily-refresh [KEY=v …] # PR comments only: build the PR head's image,
                                                       # copy the job as <job>-pr<N> on it, run once, delete the copy.
                                                       # Cloud Agent comments post as cursor[bot]; the guard accepts that login.
@@ -70,6 +73,9 @@ _FIRST_NAME = re.compile(r"^[A-Za-z][A-Za-z'-]{0,30}$")
 _WINDOW = re.compile(r"^\d{2}:\d{2}-\d{2}:\d{2}$")
 _DAYS = re.compile(r"^[A-Za-z]{3}(,[A-Za-z]{3}){0,6}$")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_RATE = re.compile(r"^\d{1,3}(\.\d{1,2})?$")
+_RULE_ID = re.compile(r"^[0-9a-f-]{8,64}$")
+_LABEL = re.compile(r"^[\w .,'&()#/-]{1,60}$")
 # Set by the deploy workflow; changing them here would desync prod from git.
 _DEPLOY_OWNED = {"BQ_PROJECT", "BQ_DATASET", "PLAID_ENV", "PLAID_WEBHOOK_URL", "CONSOLE_PREVIEW"}
 # A safe run-job-pr may set only these, and must be an `apply` dry run: any other key
@@ -117,7 +123,7 @@ def parse_comment(body: str) -> dict:
         raise RequestError("comment must start with /prod-ops")
     argv = shlex.split(first)[1:]
     if not argv:
-        raise RequestError("missing operation: whoami | console-env | run-job | apply-migrations | experienced-staff | training-trainer | shift-windows | clear-weeks | solo-premium-end")
+        raise RequestError("missing operation: whoami | console-env | run-job | apply-migrations | experienced-staff | training-trainer | shift-windows | clear-weeks | solo-premium-end | premium-pay")
     op, rest = argv[0], argv[1:]
     if op in ("whoami", "apply-migrations"):
         if rest:
@@ -171,6 +177,22 @@ def parse_comment(body: str) -> dict:
                 or (stores and stores[0] not in ("palmetto", "houston"))):
             raise RequestError("solo-premium-end <YYYY-MM-DD|clear> [store=palmetto|houston]")
         return {"op": op, "value": rest[0], "store": stores[0] if stores else None}
+    if op == "premium-pay":
+        stores = [t[6:] for t in rest if t.startswith("store=")]
+        args = [t for t in rest if not t.startswith("store=")]
+        usage = ('premium-pay add <YYYY-MM-DD> <YYYY-MM-DD> <rate> "<label>" store=palmetto|houston'
+                 " | premium-pay delete <rule_id> store=palmetto|houston")
+        if len(stores) != 1 or stores[0] not in ("palmetto", "houston"):
+            raise RequestError(usage)
+        if args[:1] == ["add"] and len(args) == 5:
+            first, last, rate, label = args[1:]
+            if (all(_DATE.match(d) and _is_date(d) for d in (first, last)) and first <= last
+                    and _RATE.match(rate) and _LABEL.match(label)):
+                return {"op": op, "action": "add", "store": stores[0], "first": first, "last": last,
+                        "rate": rate, "label": label}
+        if args[:1] == ["delete"] and len(args) == 2 and _RULE_ID.match(args[1]):
+            return {"op": op, "action": "delete", "store": stores[0], "rule_id": args[1]}
+        raise RequestError(usage)
     if op == "clear-weeks":
         dates, opts = rest[:2], rest[2:]
         limit = [t[6:] for t in opts if t.startswith("limit=")]
@@ -350,6 +372,13 @@ def commands(req: dict, pr: str | None = None) -> list[list[str]]:
         store = ["--store", req["store"]] if req["store"] else []
         return [[sys.executable, "-m", "agents.bhaga.scripts.set_solo_premium_end", "--by", by, *store,
                  req["value"]]]
+    if op == "premium-pay":
+        by = f"prod-ops PR #{pr}" if pr else "prod-ops"
+        head = [sys.executable, "-m", "agents.bhaga.scripts.set_premium_pay_rule", "--store", req["store"],
+                "--by", by]
+        if req["action"] == "add":
+            return [[*head, "add", req["first"], req["last"], req["rate"], req["label"]]]
+        return [[*head, "delete", req["rule_id"]]]
     if op == "clear-weeks":
         by = f"prod-ops PR #{pr}" if pr else "prod-ops"
         extra = (["--limit", str(req["limit"])] if req["limit"] else []) + (["--dry-run"] if req["dry_run"] else [])

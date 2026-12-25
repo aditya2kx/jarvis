@@ -20,8 +20,10 @@ import { chicagoTodayIso } from "@/lib/filters/range";
 import {
   currentRules,
   datesToRecompute,
+  paidPeriodProblem,
   ruleProblems,
   sameDetails,
+  samePay,
   type PremiumPayRuleDetails,
 } from "@/lib/payroll/premium-pay";
 import {
@@ -166,7 +168,7 @@ export async function savePremiumPayRuleAction(
       label: details.label.trim(),
       startDate: details.startDate,
       endDate: details.endDate,
-      rateCents: Math.round(Number(details.rateCents)),
+      rateCents: Number(details.rateCents),
       note: details.note.trim(),
     };
     const current =
@@ -177,29 +179,61 @@ export async function savePremiumPayRuleAction(
     if (intent !== "delete") {
       const problems = ruleProblems(clean);
       if (problems.length) throw new Error(problems.join(" "));
-      if (current && sameDetails(current, clean)) {
-        return okAck({ data: { ruleId: current.ruleId, recomputed: [] }, message: "No changes." });
-      }
+    }
+    const unchanged = intent !== "delete" && !!current && sameDetails(current, clean);
+    const dates = datesToRecompute(current ? [current, clean] : [clean], today);
+    if (intent === "delete" || !current || !samePay(current, clean)) {
+      const open = (await listPayPeriodsWithPaidStatus(8)).filter((p) => p.unpaid && !p.submitted);
+      const problem = paidPeriodProblem(dates, open.map((p) => ({ start: p.period_start, end: p.period_end })));
+      if (problem) throw new Error(problem);
     }
     const id = current?.ruleId ?? randomUUID();
-    const written = intent === "delete" ? current! : clean;
-    await addPremiumPayRule({ store, ruleId: id, ...written, by, deleted: intent === "delete" });
-    const dates = datesToRecompute(current ? [current, clean] : [clean], today);
-    const { started, blockedReason } = dates.length
-      ? await triggerModelRecompute(dates)
-      : { started: false, blockedReason: undefined };
-    revalidatePath("/payroll");
-    const verb = intent === "create" ? "added" : intent === "delete" ? "deleted" : "saved";
+    if (!unchanged) {
+      const written = intent === "delete" ? current! : clean;
+      await addPremiumPayRule({ store, ruleId: id, ...written, by, deleted: intent === "delete" });
+      revalidatePath("/payroll");
+    }
+    const verb = unchanged
+      ? "No changes"
+      : intent === "create" ? "Rule added" : intent === "delete" ? "Rule deleted" : "Rule saved";
+    if (!dates.length) {
+      return okAck({
+        data: { ruleId: id, recomputed: [] },
+        message: unchanged ? `${verb}.` : `${verb}. It applies from the nightly on its first date.`,
+      });
+    }
+    const span = `${dates[0]}…${dates[dates.length - 1]}`;
+    let recompute: Awaited<ReturnType<typeof triggerModelRecompute>> | null = null;
+    try {
+      recompute = await triggerModelRecompute(dates);
+    } catch (e) {
+      console.error(`BREADCRUMB premium_pay_recompute_failed rule=${id} dates=${span}: ${e}`);
+    }
+    if (intent === "delete" && !recompute?.started) {
+      // A deleted rule cannot be saved again to retry, so keep it until its pay can be rebuilt.
+      const { label, startDate, endDate, rateCents, note } = current!;
+      await addPremiumPayRule({ store, ruleId: id, label, startDate, endDate, rateCents, note, by, deleted: false });
+      revalidatePath("/payroll");
+      throw new Error(
+        recompute?.blockedReason === "already-running"
+          ? `A refresh is running, so the rule is kept. Delete again once it finishes to recalculate ${span}.`
+          : `Recalculating pay for ${span} didn't start, so the rule is kept. Try deleting again.`,
+      );
+    }
+    if (!recompute) {
+      return okAck({
+        data: { ruleId: id, recomputed: [] },
+        message: `${verb}, but recalculating pay for ${span} didn't start. Save again to retry.`,
+      });
+    }
     return okAck({
-      data: { ruleId: id, recomputed: started ? dates : [] },
-      queued: started ? ["model-recompute"] : undefined,
-      message: !dates.length
-        ? `Rule ${verb}. It applies from the nightly on its first date.`
-        : started
-          ? `Rule ${verb}; pay for ${dates[0]}…${dates[dates.length - 1]} is being recalculated.`
-          : blockedReason === "already-running"
-            ? `Rule ${verb}. A refresh is already running — save again once it finishes to recalculate past dates.`
-            : `Rule ${verb}.`,
+      data: { ruleId: id, recomputed: recompute.started ? dates : [] },
+      queued: recompute.started ? ["model-recompute"] : undefined,
+      message: recompute.started
+        ? `${verb}; pay for ${span} is being recalculated.`
+        : recompute.blockedReason === "already-running"
+          ? `${verb}. A refresh is already running — save again once it finishes to recalculate ${span}.`
+          : `${verb}.`,
     });
   } catch (e) {
     return failAck(e);

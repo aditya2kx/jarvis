@@ -4,6 +4,8 @@ import {
   currentRules,
   datesToRecompute,
   mergePremiumPay,
+  paidPeriodProblem,
+  rateCentsFromInput,
   ruleProblems,
   ruleStatus,
   sameDetails,
@@ -83,6 +85,32 @@ describe("ruleProblems", () => {
     expect(ruleProblems({ ...details, endDate: "2026-12-23" })).toHaveLength(1);
     expect(ruleProblems({ ...details, label: "  " })).toHaveLength(1);
     expect(ruleProblems({ ...details, endDate: "2028-01-01" })).toHaveLength(1);
+  });
+});
+
+describe("rateCentsFromInput", () => {
+  it("reads dollars and cents", () => {
+    expect(rateCentsFromInput("18.25")).toBe(1825);
+    expect(rateCentsFromInput("18.5")).toBe(1850);
+    expect(rateCentsFromInput(" 18 ")).toBe(1800);
+  });
+  it("refuses fractions of a cent and junk rather than rounding", () => {
+    for (const bad of ["18.257", "", "abc", "-18", "18.2.5", "1e3"]) {
+      expect(rateCentsFromInput(bad)).toBeNaN();
+    }
+    expect(ruleProblems({ label: "x", startDate: "2027-01-01", endDate: "2027-01-01", rateCents: rateCentsFromInput("18.257"), note: "" }))
+      .toEqual(["Hourly rate must be dollars and cents between $1.00 and $100.00, like 18.25."]);
+  });
+});
+
+describe("paidPeriodProblem", () => {
+  const open = [{ start: "2026-12-14", end: "2026-12-27" }];
+  it("allows dates in an unpaid period", () => {
+    expect(paidPeriodProblem(["2026-12-24", "2026-12-25"], open)).toBeNull();
+  });
+  it("names the paid dates", () => {
+    expect(paidPeriodProblem(["2026-12-12", "2026-12-13", "2026-12-14"], open)).toMatch(/^2026-12-12…2026-12-13 are in a paid pay period/);
+    expect(paidPeriodProblem(["2026-11-26"], open)).toMatch(/^2026-11-26 is in a paid pay period/);
   });
 });
 

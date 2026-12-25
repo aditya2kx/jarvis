@@ -768,7 +768,8 @@ export default async function PayrollPage({
                 Everyone who works a rule&apos;s dates is paid at least its rate for those
                 hours. Anyone already paid more keeps their rate, and the
                 solo rate does not stack on top. The next ADP draft keys the hours as their own
-                rate line. Changing a past date recalculates that pay.
+                rate line. Changing a past date recalculates that pay; dates in a
+                paid pay period can&apos;t be changed.
               </p>
             </div>
           ) : null}

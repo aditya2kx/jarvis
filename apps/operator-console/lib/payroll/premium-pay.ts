@@ -2,6 +2,7 @@ import type {
   PayrollPremiumPayRow,
   PremiumPayRuleVersionRow,
 } from "@/lib/bq/queries";
+import { formatDate } from "@/lib/format";
 import type { PayrollRowWithSolo } from "@/lib/payroll/solo-premium";
 
 /**
@@ -38,6 +39,12 @@ function days(startIso: string, endIso: string): number {
   return Math.round((Date.parse(`${endIso}T00:00:00Z`) - Date.parse(`${startIso}T00:00:00Z`)) / 86_400_000) + 1;
 }
 
+/** "18.25" → 1825. NaN for anything that is not dollars and whole cents, so a typo like 18.257 is refused, not rounded. */
+export function rateCentsFromInput(input: string): number {
+  const m = /^\s*(\d+)(?:\.(\d{1,2}))?\s*$/.exec(input);
+  return m ? Number(m[1]) * 100 + Number((m[2] ?? "").padEnd(2, "0")) : NaN;
+}
+
 export function ruleProblems(d: PremiumPayRuleDetails): string[] {
   const problems: string[] = [];
   if (!d.label.trim()) problems.push("Give the rule a name, like “Holiday 2026”.");
@@ -49,9 +56,14 @@ export function ruleProblems(d: PremiumPayRuleDetails): string[] {
     problems.push("A rule can cover at most a year.");
   }
   if (!Number.isInteger(d.rateCents) || d.rateCents < MIN_RATE_CENTS || d.rateCents > MAX_RATE_CENTS) {
-    problems.push("Hourly rate must be between $1.00 and $100.00.");
+    problems.push("Hourly rate must be dollars and cents between $1.00 and $100.00, like 18.25.");
   }
   return problems;
+}
+
+/** "Dec 24 – Dec 25", or "Dec 24" for a one-day rule. */
+export function formatRuleDates(startIso: string, endIso: string): string {
+  return startIso === endIso ? formatDate(startIso) : `${formatDate(startIso)} – ${formatDate(endIso)}`;
 }
 
 export function ruleStatus(
@@ -91,13 +103,26 @@ function prevDay(iso: string): string {
 }
 
 export function sameDetails(a: PremiumPayRuleDetails, b: PremiumPayRuleDetails): boolean {
-  return (
-    a.label.trim() === b.label.trim() &&
-    a.startDate === b.startDate &&
-    a.endDate === b.endDate &&
-    a.rateCents === b.rateCents &&
-    a.note.trim() === b.note.trim()
-  );
+  return samePay(a, b) && a.label.trim() === b.label.trim() && a.note.trim() === b.note.trim();
+}
+
+/** Same dates and rate: a rename or note edit, which changes nobody's pay. */
+export function samePay(a: PremiumPayRuleDetails, b: PremiumPayRuleDetails): boolean {
+  return a.startDate === b.startDate && a.endDate === b.endDate && a.rateCents === b.rateCents;
+}
+
+/**
+ * Refusal for a pay change on dates whose payroll ADP already ran: the console
+ * would stop matching what staff were paid. Null when every date is unpaid.
+ */
+export function paidPeriodProblem(
+  dates: string[],
+  unpaid: { start: string; end: string }[],
+): string | null {
+  const paid = dates.filter((d) => !unpaid.some((w) => w.start <= d && d <= w.end));
+  if (!paid.length) return null;
+  const span = paid.length === 1 ? paid[0] : `${paid[0]}…${paid[paid.length - 1]}`;
+  return `${span} ${paid.length === 1 ? "is" : "are"} in a paid pay period, so this rule can't change pay there. Only the name and note can still be edited.`;
 }
 
 /** Group version rows into current rules (latest version, not deleted), newest first. */

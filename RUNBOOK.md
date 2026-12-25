@@ -304,7 +304,10 @@ keeps its solo minutes but pays them on the rule's line (`premium_solo_hours` in
 
 - **Model:** the nightly writes `model_premium_pay_daily` (employee × date: base, rate, minutes,
   `premium_cents` over base) and evicts rows on dates a rule no longer covers. Saving a rule that
-  touches a past date queues one model recompute from the console.
+  touches a past date queues one model recompute from the console; saving it again unchanged re-queues
+  it (`BREADCRUMB premium_pay_recompute_failed` when the job could not start). A delete whose recompute
+  cannot start is undone (the rule is re-saved), so pay never keeps a rule the panel no longer shows.
+  Dates, rate and delete are locked on paid or submitted pay periods; name and note stay editable.
 - **Payroll:** `/payroll` shows **of which premium** / **Premium wages** columns and stat; Total pay
   includes it. `vw_premium_pay_period` is one row per (period, employee, rate) = one ADP rate line.
 - **ADP draft:** one rate-line pass per rate — solo first, then each rule rate — on the same machinery

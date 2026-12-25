@@ -10,8 +10,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { PremiumPayDrawer } from "@/components/drawers/PremiumPayDrawer";
-import { formatCents, formatDate } from "@/lib/format";
-import type { PremiumPayRule, PremiumPayRuleStatus } from "@/lib/payroll/premium-pay";
+import { formatCents, formatDateTime } from "@/lib/format";
+import { formatRuleDates, type PremiumPayRule, type PremiumPayRuleStatus } from "@/lib/payroll/premium-pay";
 
 function StatusBadge({ status }: { status: PremiumPayRuleStatus }) {
   switch (status) {
@@ -49,8 +49,8 @@ export function PremiumPayTable({
           <TableHead>Name</TableHead>
           <TableHead>Dates</TableHead>
           <TableHead className="text-right">Hourly rate</TableHead>
-          <TableHead>Status</TableHead>
-          <TableHead>Last changed</TableHead>
+          <TableHead className="max-sm:hidden">Status</TableHead>
+          <TableHead className="max-sm:hidden">Last changed</TableHead>
           {canEdit ? <TableHead className="sr-only">Edit</TableHead> : null}
         </TableRow>
       </TableHeader>
@@ -60,20 +60,21 @@ export function PremiumPayTable({
             <TableCell className="whitespace-nowrap">
               {r.label}
               {r.note ? (
-                <span className="block max-w-56 truncate text-xs text-muted-foreground">{r.note}</span>
+                <span className="block max-w-56 truncate text-xs text-muted-foreground max-sm:hidden">{r.note}</span>
               ) : null}
+              <span className="mt-1 block sm:hidden">
+                <StatusBadge status={r.status} />
+              </span>
             </TableCell>
             <TableCell className="whitespace-nowrap tabular-nums">
-              {r.startDate === r.endDate
-                ? formatDate(r.startDate)
-                : `${formatDate(r.startDate)} – ${formatDate(r.endDate)}`}
+              {formatRuleDates(r.startDate, r.endDate)}
             </TableCell>
             <TableCell className="text-right tabular-nums">{formatCents(r.rateCents)}</TableCell>
-            <TableCell>
+            <TableCell className="max-sm:hidden">
               <StatusBadge status={r.status} />
             </TableCell>
-            <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-              {r.updatedBy ?? "—"} · {formatDate(r.updatedAt.slice(0, 10))}
+            <TableCell className="whitespace-nowrap text-xs text-muted-foreground max-sm:hidden">
+              {r.updatedBy ?? "—"} · {formatDateTime(r.updatedAt)}
               {r.history.length > 1 ? ` · ${r.history.length} versions` : ""}
             </TableCell>
             {canEdit ? (

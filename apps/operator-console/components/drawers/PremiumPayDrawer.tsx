@@ -16,8 +16,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { savePremiumPayRuleAction } from "@/app/payroll/actions";
 import { useConsoleAction } from "@/lib/actions/useConsoleAction";
-import { formatCents, formatDate } from "@/lib/format";
-import { ruleProblems, type PremiumPayRule } from "@/lib/payroll/premium-pay";
+import { formatCents, formatDateTime } from "@/lib/format";
+import { formatRuleDates, rateCentsFromInput, ruleProblems, type PremiumPayRule } from "@/lib/payroll/premium-pay";
 
 /** Add a premium pay rule, or (with `rule`) edit or delete one and see its history. */
 export function PremiumPayDrawer({
@@ -49,7 +49,7 @@ export function PremiumPayDrawer({
     label: form.label,
     startDate: form.startDate,
     endDate: form.endDate,
-    rateCents: Math.round(Number(form.rate) * 100),
+    rateCents: rateCentsFromInput(form.rate),
     note: form.note,
   });
 
@@ -180,11 +180,12 @@ export function PremiumPayDrawer({
                 {rule.history.map((v) => (
                   <li key={v.created_at} className="flex flex-col gap-0.5 px-3 py-2">
                     <span className="tabular-nums">
-                      {formatDate(v.start_date)} – {formatDate(v.end_date)} ·{" "}
+                      {formatRuleDates(v.start_date, v.end_date)} ·{" "}
                       {formatCents(Number(v.rate_cents))}/h · {v.label}
+                      {v.deleted ? " · deleted" : ""}
                     </span>
                     <span className="text-muted-foreground">
-                      {v.created_by ?? "unknown"} · {v.created_at.replace("T", " ").slice(0, 16)} UTC
+                      {v.created_by ?? "unknown"} · {formatDateTime(v.created_at)}
                     </span>
                   </li>
                 ))}

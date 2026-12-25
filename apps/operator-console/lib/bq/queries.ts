@@ -2227,7 +2227,7 @@ export function premiumPayRuleVersions(store: string): Promise<PremiumPayRuleVer
        FORMAT_DATE('%Y-%m-%d', start_date) AS start_date,
        FORMAT_DATE('%Y-%m-%d', end_date) AS end_date,
        rate_cents, note, created_by,
-       FORMAT_TIMESTAMP('%Y-%m-%dT%H:%M:%SZ', created_at) AS created_at,
+       FORMAT_TIMESTAMP('%Y-%m-%dT%H:%M:%E6SZ', created_at) AS created_at,
        IFNULL(deleted, FALSE) AS deleted
      FROM ${fq("premium_pay_rules")}
      WHERE store = @store

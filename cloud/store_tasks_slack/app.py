@@ -32,6 +32,7 @@ log = logging.getLogger("store_tasks_slack")
 
 MAX_SKEW_SECONDS = 300
 SHORTCUT = "make_task"
+# How long an event may wait in the queue. Separate from summaries.TOO_LATE, which is how late one may be sent.
 STALE_SECONDS = 3600  # an event retried longer than this is old news: dropped, never posted late
 MEMBERS_TTL_SECONDS = 3600
 # Slack answers that a retry cannot fix (someone has to invite the bot or fix the config).

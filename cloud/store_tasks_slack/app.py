@@ -42,10 +42,11 @@ PERMANENT = {"channel_not_found", "not_in_channel", "is_archived", "invalid_auth
 # One is picked per store, day and shift, by how far along the list is.
 HEADLINES = {
     "all": ("all wrapped! 🎉", "nailed it! 🎉", "every box checked! 🙌", "outstanding work! 🌟"),
-    "most": ("so close, final push! 💪", "big progress, nearly there! 🎉", "strong work, just a few to go! ☀️"),
-    "some": ("nice momentum, let's finish strong! 💪", "good progress, keep it rolling! ☀️"),
-    "none": ("let's build momentum! ☀️", "time to get the first wins! 💪"),
+    "most": ("so close, final push! 💪", "big progress, nearly there! 🎉", "strong work, just a few to go! ✨"),
+    "some": ("nice momentum, let's finish strong! 💪", "good progress, keep it rolling! ✨"),
+    "none": ("let's build momentum! ✨", "time to get the first wins! 💪"),
 }
+SHIFT_EMOJI = {"opening": "🌅", "shift_change": "🔄", "closing": "🌙"}
 CHEERS = ("Awesome work!", "Fantastic teamwork!", "Thank you, team!", "Way to go!")
 MOST = 0.8
 _members: dict = {"at": 0.0, "rows": []}
@@ -136,20 +137,20 @@ def format_summary(event: dict, members: list[dict], link: str = "") -> str:
     left = total - done
     stage = "all" if not left else "none" if not done else "most" if done / total >= MOST else "some"
     seed = zlib.crc32(f"{event['store']}{event['date']}{event['shift']}".encode())
-    lines = [f"*{event['label']} Duties: {HEADLINES[stage][seed % len(HEADLINES[stage])]}*",
-             f"Checklist: {done}/{total} done today, {left} left."]
+    lines = [f"{SHIFT_EMOJI.get(event['shift'], '📋')} *{event['label']} Duties: {HEADLINES[stage][seed % len(HEADLINES[stage])]}*",
+             f"✅ Checklist: {done}/{total} done today, {left} left."]
     people = []
     for p in event.get("people") or []:
         uid = slack_id(p, members)
         people.append(f"{f'<@{uid}>' if uid else _escape(p['name'])} {p['done']}")
     if people:
-        lines.append(f"Shoutouts: {', '.join(people)}. {CHEERS[seed % len(CHEERS)]}")
+        lines.append(f"👏 Shoutouts: {', '.join(people)}. {CHEERS[seed % len(CHEERS)]}")
     elif not done:
-        lines.append("No check-offs yet. Tick tasks as you go so the team gets the credit!")
+        lines.append("⏳ No check-offs yet. Tick tasks as you go so the team gets the credit!")
     titles = event.get("left") or []
     if titles:
         more = left - len(titles)
-        lines.append("Still to do:\n" + "\n".join(f"• {_escape(t)}" for t in titles) + (f"\n…and {more} more" if more > 0 else ""))
+        lines.append("📝 Still to do:\n" + "\n".join(f"• {_escape(t)}" for t in titles) + (f"\n…and {more} more" if more > 0 else ""))
         if link:
             lines.append(f"<{link}|Open tasks>")
     return "\n".join(lines)

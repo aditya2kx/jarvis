@@ -62,8 +62,8 @@ def test_summary_and_count_post_but_ticks_do_not(client):
     (ch, summary, _), (_, count, _) = client.calls["posts"]
     assert ch == "C1" and "39 items" in count and "Out of:* Water bottles" in count and "Running low" not in count
     lines = summary.splitlines()
-    assert lines[0].startswith("*Closing Duties: ") and lines[1] == "Checklist: 40/40 done today, 0 left."
-    assert lines[2].startswith("Shoutouts: <@U1> 24, <@U2> 16. ") and len(lines) == 3  # tagged by name or ADP name
+    assert lines[0].startswith("🌙 *Closing Duties: ") and lines[1] == "✅ Checklist: 40/40 done today, 0 left."
+    assert lines[2].startswith("👏 Shoutouts: <@U1> 24, <@U2> 16. ") and len(lines) == 3  # tagged by name or ADP name
     assert push(client, SUMMARY, token="wrong").status_code == 401
 
 

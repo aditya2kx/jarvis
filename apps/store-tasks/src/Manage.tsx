@@ -395,6 +395,7 @@ function PersonForm({ token, value, slack, staff, onClose, onSaved }: PersonForm
           <Field label="Slack account">
             <select value={s.slack_id ?? ""} onChange={(e) => setS({ ...s, slack_id: e.target.value || null })} className={inputClass}>
               <option value="">Not linked</option>
+              {s.slack_id && !slack.accounts.some((a) => a.id === s.slack_id) && <option value={s.slack_id}>No longer in Slack</option>}
               {slack.accounts.filter((a) => !taken.has(a.id)).map((a) => (
                 <option key={a.id} value={a.id}>{a.name}</option>
               ))}

@@ -67,17 +67,19 @@ async function syncChannel(
   const days = firstSync ? FIRST_SYNC_DAYS : LOOKBACK_DAYS;
   const oldest = full ? "" : String((Date.now() - days * DAY_MS) / 1000);
   const known = await storedReplyCounts(channelId);
-  const rows: ChatUpsertRow[] = [];
+  // One row per message: a reply also sent to the channel comes back from both the
+  // history and its thread, and the MERGE rejects two source rows with one key.
+  const rows = new Map<string, ChatUpsertRow>();
   for (const m of await allMessages(channelId, { oldest })) {
-    rows.push(toRow(channelId, m, null));
+    rows.set(m.ts, toRow(channelId, m, m.thread_ts && m.thread_ts !== m.ts ? m.thread_ts : null));
     const recent = Date.now() - Number(m.ts) * 1000 < RECENT_THREAD_DAYS * DAY_MS;
     if (m.reply_count > 0 && wantThread(m) && (known.get(m.ts) !== m.reply_count || recent)) {
       for (const r of await allMessages(channelId, { threadTs: m.ts })) {
-        if (r.ts !== m.ts) rows.push(toRow(channelId, r, m.ts));
+        if (r.ts !== m.ts) rows.set(r.ts, toRow(channelId, r, m.ts));
       }
     }
   }
-  return rows;
+  return [...rows.values()];
 }
 
 export type SyncResult =

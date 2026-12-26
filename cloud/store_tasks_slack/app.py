@@ -20,12 +20,13 @@ import logging
 import os
 import re
 import time
-import unicodedata
 import zlib
 import urllib.parse
 import urllib.request
 
 from flask import Flask, jsonify, request
+
+from cloud.store_tasks.slack_names import match
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("store_tasks_slack")
@@ -114,24 +115,17 @@ def slack_members() -> list[dict]:
     return rows
 
 
-def _tokens(name: str) -> frozenset[str]:
-    plain = "".join(c for c in unicodedata.normalize("NFKD", name or "") if not unicodedata.combining(c))  # é = e
-    return frozenset(t for t in re.split(r"[^a-z]+", plain.lower()) if len(t) > 1)
-
-
-def slack_id(person: dict, members: list[dict]) -> str | None:
-    """The one Slack account with this person's first and last name. None when unsure: a wrong tag is worse than none."""
-    wanted = [t for t in (_tokens(person.get("name", "")), _tokens(person.get("adp_name", ""))) if len(t) >= 2]
-    hits = {m["id"] for m in members for have in map(_tokens, m["names"])
-            if len(have) >= 2 and any(have <= want or want <= have for want in wanted)}
-    return hits.pop() if len(hits) == 1 else None
-
-
 def _escape(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def format_summary(event: dict, members: list[dict], link: str = "") -> str:
+def list_link(app_url: str, event: dict) -> str:
+    """The app opened on this summary's store, day and list."""
+    query = urllib.parse.urlencode({"store": event["store"], "date": event["date"], "shift": event["shift"]})
+    return f"{app_url.rstrip('/')}/?{query}"
+
+
+def format_summary(event: dict, members: list[dict], app_url: str = "") -> str:
     """A shift's duties: how far along, who did them, what is left."""
     done, total = event["done"], event["total"]
     left = total - done
@@ -141,7 +135,7 @@ def format_summary(event: dict, members: list[dict], link: str = "") -> str:
              f"✅ Checklist: {done}/{total} done today, {left} left."]
     people = []
     for p in event.get("people") or []:
-        uid = slack_id(p, members)
+        uid = p.get("slack_id") or match(p, members)  # the saved account; by name until there is one
         people.append(f"{f'<@{uid}>' if uid else _escape(p['name'])} {p['done']}")
     if people:
         lines.append(f"👏 Shoutouts: {', '.join(people)}. {CHEERS[seed % len(CHEERS)]}")
@@ -151,9 +145,25 @@ def format_summary(event: dict, members: list[dict], link: str = "") -> str:
     if titles:
         more = left - len(titles)
         lines.append("📝 Still to do:\n" + "\n".join(f"• {_escape(t)}" for t in titles) + (f"\n…and {more} more" if more > 0 else ""))
-        if link:
-            lines.append(f"<{link}|Open tasks>")
+    if app_url:
+        lines.append(f"🔗 <{_escape(list_link(app_url, event))}|Open the {_escape(event['label'])} list>")
     return "\n".join(lines)
+
+
+def channel_members(channel: str) -> set[str]:
+    ids, cursor = set(), ""
+    while True:
+        req = urllib.request.Request(
+            "https://slack.com/api/conversations.members?" + urllib.parse.urlencode({"channel": channel, "limit": 200, "cursor": cursor}),
+            headers={"Authorization": f"Bearer {os.environ['SLACK_BOT_TOKEN']}"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            page = json.loads(resp.read().decode())
+        if not page.get("ok"):
+            raise SlackError("conversations.members", page.get("error") or "unknown")
+        ids.update(page.get("members") or [])
+        cursor = (page.get("response_metadata") or {}).get("next_cursor") or ""
+        if not cursor:
+            return ids
 
 
 def bot_channels() -> list[dict]:
@@ -252,6 +262,15 @@ def create_app() -> Flask:
         if not internal():
             return jsonify(error="unauthorized"), 401
         return jsonify(channels=bot_channels(), defaults=channels())
+
+    @app.get("/internal/members")
+    def list_members():
+        """Everyone in Slack, and whether they are in the store's channel."""
+        if not internal():
+            return jsonify(error="unauthorized"), 401
+        channel = channels().get(request.args.get("store", ""))
+        inside = channel_members(channel) if channel else set()
+        return jsonify(members=[{**m, "in_channel": m["id"] in inside} for m in slack_members()])
 
     @app.post("/internal/summary")
     def summary():

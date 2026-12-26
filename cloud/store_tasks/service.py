@@ -97,11 +97,11 @@ def planned(cfg: model.StoreConfig, day: datetime.date, tasks: list[dict],
 def public_staff(s: dict) -> dict:
     return {"id": s["id"], "name": s["name"], "role": s.get("role", auth.CREW),
             "active": s.get("active", True), "has_pin": bool(s.get("pin_hash")),
-            "adp_name": s.get("adp_name") or "", "assignable": assignable(s)}
+            "adp_name": s.get("adp_name") or "", "slack_id": s.get("slack_id") or None, "assignable": assignable(s)}
 
 
 SHOP_STAFF = {"id": auth.SHOP, "name": "Shop", "role": auth.CREW, "active": True, "has_pin": False,
-              "adp_name": "", "assignable": False}
+              "adp_name": "", "slack_id": None, "assignable": False}
 
 
 CLICKUP_STATE = ("status", "assignee_id", "completed_by", "completed_at", "ticked_by", "assigned_by", "note")
@@ -141,6 +141,11 @@ def assignable(s: dict) -> bool:
     return s.get("active", True) and s.get("adp_active", True)
 
 
+def same_person(a: dict, b: dict) -> bool:
+    """One record, or one person's records in two stores."""
+    return a["id"] == b["id"] or (a["store"] != b["store"] and a["name"].lower().split() == b["name"].lower().split())
+
+
 class Tasks:
     def __init__(self, docs: st.DocStore, photos: st.PhotoStore, events: ev.Events, now=_now) -> None:
         self.docs = docs
@@ -167,6 +172,10 @@ class Tasks:
             rows = [r for r in rows if r.get("active", True)]
         return sorted(rows, key=lambda r: r["name"].lower())
 
+    def slack_owner(self, slack_id: str, person: dict) -> dict | None:
+        """Someone else who already has this Slack account. The same person in another store is not someone else."""
+        return next((s for s in self.docs.query(st.STAFF, slack_id=slack_id) if not same_person(s, person)), None)
+
     def save_staff(self, store_id: str, data: dict, by: str) -> dict:
         name = (data.get("name") or "").strip()
         if not name:
@@ -181,7 +190,11 @@ class Tasks:
         doc = {**cur, "id": staff_id, "store": store_id, "name": name, "role": role,
                "adp_name": (data.get("adp_name") or cur.get("adp_name") or "").strip(),
                "active": bool(data.get("active", True)),
+               "slack_id": (data["slack_id"] if "slack_id" in data else cur.get("slack_id")) or None,
                "updated_at": self.now().isoformat(), "updated_by": by}
+        owner = self.slack_owner(doc["slack_id"], doc) if doc["slack_id"] else None
+        if owner:
+            raise Invalid(f"that Slack account is already {owner['name']}'s")
         if cur.get("role") and cur["role"] != role:
             # PIN length depends on role, so a role change needs a fresh PIN.
             doc.pop("pin_hash", None)
@@ -863,7 +876,8 @@ class Tasks:
             raise Invalid("that person is not on the ADP roster")
 
     def assign(self, store_id: str, task_ids: list[str], assignee_id: str | None, staff: dict) -> list[dict]:
-        """Anyone signed in can say who is doing a task, as in ClickUp. ``None`` clears it."""
+        """Anyone signed in can say who is doing a task, as in ClickUp. ``None`` clears it.
+        On a done task the credit moves too: the list and the duty summary name the same person."""
         if not task_ids or len(task_ids) > MAX_ASSIGN:
             raise Invalid(f"pick between 1 and {MAX_ASSIGN} tasks")
         if assignee_id:
@@ -872,8 +886,9 @@ class Tasks:
         patch = {"assignee_id": assignee_id or None, "assigned_by": staff["sid"],
                  "updated_at": self.now().isoformat()}
         for t in picked:
-            if t.get("assignee_id") != patch["assignee_id"]:
-                mine = {**self._trial(t), **patch}
+            credit = {"completed_by": assignee_id} if assignee_id and t["status"] == model.DONE else {}
+            if t.get("assignee_id") != patch["assignee_id"] or (credit and t.get("completed_by") != assignee_id):
+                mine = {**self._trial(t), **patch, **credit}
                 self.docs.set(st.TASKS, t["id"], mine, merge=True)
                 t.update(mine)
         return picked

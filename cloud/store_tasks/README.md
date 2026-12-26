@@ -275,7 +275,7 @@ A new store: add `stores/<id>.json`, run `seed`, add people, add its iPad's Goog
 - **One-time setup:** `bash cloud/store_tasks/provision.sh` (service account, database,
   bucket, topic, secrets). Run `python3 scripts/gcp_access_probe.py` first.
 - **Schedule:** one Cloud Scheduler job, `store-tasks-tick`, every 10 minutes →
-  `POST /internal/tick` (duty summaries every call, schedule copy hourly, ClickUp mirror
+  `POST /internal/tick` (duty summaries every call, schedule copy and Slack account links hourly, ClickUp mirror
   two-hourly until cutover).
 - **Failures** log one line starting `store-tasks fail reason=…` with the store and cause.
 - **Local run:** `STORE_TASKS_BACKEND=memory` uses in-memory storage; tests use the same.
@@ -305,8 +305,15 @@ shoutouts (ticks per person), and the first five tasks still to do.
 - **No post** when nobody opened the day's list (closed), or when it would be over 2 hours late.
 - **Once:** recorded in `posts` (`<store>_<date>_<shift>_duties`) before publishing; the record is
   removed if publishing fails, so the next tick tries again.
-- **Tags:** a person is @tagged when exactly one Slack account has their first and last name (or
-  their ADP name); otherwise their plain name shows. Headlines are a fixed set picked by progress.
+- **Link:** every post ends with a link to that store, day and list
+  (`/?store=<id>&date=<YYYY-MM-DD>&shift=<id>`). It survives Google sign-in; a reload shows today again.
+- **Tags:** each person ADP employs has one Slack account, saved as `slack_id` on their staff record, and no
+  two people share one (one person working in two stores keeps the same account in both). The hourly
+  `slack_people` job links anyone with exactly one free account of the same first and last name (or ADP
+  name). Manage → People lists who is still unlinked, and who is in the store's channel but linked to
+  nobody; a manager picks the account on the person. Unlinked people are matched by name, else shown untagged.
+- **Credit** goes to the person the task is assigned to: reassigning a done task moves it (`Tasks.assign`).
+  Headlines are a fixed set picked by progress.
 
 `admin count-sections` still reads the closing form's sections from ClickUp's old closing updates.
 

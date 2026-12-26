@@ -9,6 +9,7 @@ import { AddRow, DetailPane, DoneFilter, DoneRange, FilterBar, matchesWords, Sea
 import { PersonPicker } from "./People";
 import { applyPending, flush, loadQueue, push, type Pending } from "./queue";
 import { setWhere, track } from "./steps";
+import type { Target } from "./App";
 import { TaskDetail } from "./TaskDetail";
 import { blankDraft, TaskForm, type TaskDraft } from "./TaskForm";
 import { addDays, Avatar, Button, cx, dayLabel, doneShown, type DoneWindow, firstName, Notice, shiftTone, time, Toast, updatedLabel, useWide } from "./ui";
@@ -42,6 +43,8 @@ function currentShift(day: Day): string {
 interface Props {
   boot: Bootstrap;
   session: Session;
+  /** The day and list a link asked for. */
+  target: Target;
   /** Null on a person's own Google account: there is nobody to hand the screen to. On the shop session: manager sign-in. */
   onLock: (() => void) | null;
   onManage: () => void;
@@ -63,11 +66,11 @@ interface Forming {
   once: boolean;
 }
 
-export function DayScreen({ boot, session, onLock, onManage }: Props) {
-  const [date, setDate] = useState(boot.today);
-  const [server, setServer] = useState<Day | null>(() => readCache(boot.today));
+export function DayScreen({ boot, session, target, onLock, onManage }: Props) {
+  const [date, setDate] = useState(target.date ?? boot.today);
+  const [server, setServer] = useState<Day | null>(() => readCache(date));
   const [queue, setQueue] = useState<Pending[]>(loadQueue);
-  const [shift, setShift] = useState<string | null>(null);
+  const [shift, setShift] = useState<string | null>(target.shift);
   const [filter, setFilter] = useState<Filter>("all");
   const [doneWindow, setDoneWindow] = useState<DoneWindow>("all");
   const [doneFrom, setDoneFrom] = useState("");
@@ -124,7 +127,7 @@ export function DayScreen({ boot, session, onLock, onManage }: Props) {
   }, [date, refresh]);
 
   const day = useMemo(() => (server && server.date === date ? applyPending(server, queue) : null), [server, queue, date]);
-  const activeShift = shift ?? (day ? currentShift(day) : null);
+  const activeShift = day ? (day.shifts.find((s) => s.id === shift)?.id ?? currentShift(day)) : shift;
 
   useEffect(() => {
     setPicked(new Set());

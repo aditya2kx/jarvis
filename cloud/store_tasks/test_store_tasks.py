@@ -19,7 +19,7 @@ from skills.google_signin import identity
 from agents.bhaga.scripts.ingest_inventory import rows_from_task
 from cloud.store_tasks import admin, app as app_mod
 from cloud.store_tasks import auth, clickup_import as ci, clickup_webhooks as cw, events as ev, model, service as svc
-from cloud.store_tasks import notify, shared_sync, store as st, summaries, tracker as tr, verify_backfill
+from cloud.store_tasks import notify, shared_sync, slack_people, store as st, summaries, tracker as tr, verify_backfill
 
 TZ = datetime.timezone(datetime.timedelta(hours=-6))
 INTERNAL = "internal-token-for-tests-0123456789"
@@ -880,7 +880,7 @@ def test_shift_summary_counts_top_level_tasks_and_credits_people(env):
     tasks.complete("palmetto", "palmetto_2026-11-19_t1", {"sid": env.crew["id"], "role": "crew"})
     got = summaries.shift_summary(tasks, "palmetto", day, "opening")
     assert (got["done"], got["total"], got["left"]) == (1, 2, ["Deep Clean"])  # its step is not counted on its own
-    assert got["people"] == [{"name": "Dolce Johnson", "adp_name": "", "done": 1}]
+    assert got["people"] == [{"name": "Dolce Johnson", "adp_name": "", "slack_id": None, "done": 1}]
 
 
 def test_closing_count_sections_follow_the_clickup_form(env):
@@ -1766,3 +1766,71 @@ def test_filling_defaults_touches_only_open_items_missing_them(env):
     assert (half["due"], half["priority"]) == ("2026-12-01", "normal")
     assert (done["due"], done["priority"]) == (None, None)
     assert t.fill_defaults("leads") == []
+
+
+def test_reassigning_a_done_task_moves_the_credit(env):
+    """Austin, 2026-12-26: ticked on the shop iPad for one person, switched to another two seconds later."""
+    tid, day = "palmetto_2026-11-19_t1", datetime.date(2026, 11, 19)
+    env.client.get("/v1/days/2026-11-19", headers=env.crew_h)
+    _give(env, tid)
+    env.tasks.complete("palmetto", tid, {"sid": auth.SHOP, "role": "crew"})
+    credited = lambda: [p["name"] for p in summaries.shift_summary(env.tasks, "palmetto", day, "opening")["people"]]
+    assert credited() == ["Dolce Johnson"]
+    _give(env, tid, env.boss["id"])
+    t = env.tasks.docs.get(st.TASKS, tid)
+    assert (t["assignee_id"], t["completed_by"], t["ticked_by"]) == (env.boss["id"], env.boss["id"], auth.SHOP)
+    assert credited() == ["Lee Manager"]
+    env.tasks.docs.set(st.TASKS, tid, {"completed_by": env.crew["id"]}, merge=True)  # a record from before this rule
+    _give(env, tid, env.boss["id"])
+    assert credited() == ["Lee Manager"]  # picking the same person again repairs it
+    env.tasks.assign("palmetto", [tid], None, {"sid": auth.SHOP})
+    assert credited() == ["Lee Manager"]  # nobody new to credit
+    open_task = "palmetto_2026-11-19_t2"
+    _give(env, open_task)
+    assert env.tasks.docs.get(st.TASKS, open_task)["completed_by"] is None
+
+
+def _member(uid, name, inside=True):
+    return {"id": uid, "names": [name], "in_channel": inside}
+
+
+def test_each_person_in_adp_gets_one_slack_account_and_no_two_share_one(env):
+    tasks = env.tasks
+    add = lambda store, name: tasks.save_staff(store, {"name": name}, "test")
+    ann, twin, left = add("palmetto", "Ann Reyes"), add("palmetto", "Katherine Example"), add("palmetto", "Gone Person")
+    for s in (env.crew, ann, twin):
+        tasks.docs.set(st.STAFF, s["id"], {"adp_active": True}, merge=True)
+    members = [_member("U1", "Dolce Johnson"), _member("U2", "Ann Reyes"), _member("U3", "Kat E."),
+               _member("U4", "Gone Person", False), _member("U5", "Somebody Else", False)]
+    assert slack_people.link(tasks, "palmetto", lambda s: members) == {"linked": 2, "unlinked": 1}
+    saved = lambda s: tasks.docs.get(st.STAFF, s["id"]).get("slack_id")
+    assert (saved(env.crew), saved(ann), saved(twin), saved(left)) == ("U1", "U2", None, None)  # only people ADP employs
+    seen = slack_people.overview(tasks, "palmetto", members)
+    assert seen["people"] == [twin["id"]] and seen["strangers"] == ["U3"]
+
+    with pytest.raises(svc.Invalid, match="already Ann Reyes's"):
+        tasks.save_staff("palmetto", {**twin, "slack_id": "U2"}, "test")
+    tasks.save_staff("palmetto", {**twin, "slack_id": "U3"}, "test")
+    seen = slack_people.overview(tasks, "palmetto", members)
+    assert seen["people"] == [] and seen["strangers"] == []
+    tasks.save_staff("palmetto", {"id": twin["id"], "name": "Katherine Example"}, "test")
+    assert saved(twin) == "U3"  # an edit that does not mention Slack keeps it
+    assert slack_people.overview(tasks, "palmetto", members[:2])["people"] == [twin["id"]]  # their account left Slack
+
+    # The same person in a second store keeps their one account; anyone else there is refused.
+    tasks.put_store(dataclasses.replace(tasks.store("palmetto"), id="houston", name="Houston"))
+    tasks.save_staff("houston", {"name": "Ann Reyes", "slack_id": "U2"}, "test")
+    with pytest.raises(svc.Invalid):
+        tasks.save_staff("houston", {"name": "Bo Tran", "slack_id": "U2"}, "test")
+
+
+def test_managers_see_slack_accounts_and_a_failed_read_says_so(env, monkeypatch):
+    monkeypatch.setattr(slack_people, "read_members", lambda store: [_member("U1", "Dolce Johnson")])
+    assert env.client.get("/v1/slack-people", headers=env.crew_h).status_code == 403
+    assert env.client.get("/v1/slack-people", headers=env.boss_h).get_json()["accounts"] == [{"id": "U1", "name": "Dolce Johnson"}]
+
+    def down(store):
+        raise OSError("down")
+    monkeypatch.setattr(slack_people, "read_members", down)
+    r = env.client.get("/v1/slack-people", headers=env.boss_h)
+    assert r.status_code == 400 and "Slack could not be read" in r.get_json()["error"]

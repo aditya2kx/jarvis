@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowUp, ChevronLeft, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { api, type Bootstrap, type Account, type CountItem, type HistoryDay, type Session, type Staff, type Template } from "./api";
+import { api, type Bootstrap, type Account, type CountItem, type HistoryDay, type Session, type SlackPeople, type Staff, type Template } from "./api";
 import { UNIT_PRESETS } from "./countEntry";
 import { FeedbackButton, FeedbackList } from "./Feedback";
 import { repeatLabel } from "./Repeat";
@@ -294,6 +294,8 @@ function MoveButton({ label, disabled, onClick, children }: { label: string; dis
 function People({ token }: { token: string }) {
   const load = useCallback(() => api.staff(token).then((r) => r.staff), [token]);
   const [staff, error, reload] = useLoad(load);
+  const loadSlack = useCallback(() => api.slackPeople(token), [token]);
+  const [slack, slackError, reloadSlack] = useLoad(loadSlack);
   const [editing, setEditing] = useState<Partial<Staff> | null>(null);
 
   if (error) return <Notice tone="error">{error}</Notice>;
@@ -307,13 +309,15 @@ function People({ token }: { token: string }) {
           Add person
         </Button>
       </div>
+      {slackError && <Notice tone="error">{slackError}</Notice>}
+      {slack && <SlackGaps slack={slack} staff={staff} />}
       <Card>
         {staff.map((s) => (
           <RowButton
             key={s.id}
             onClick={() => setEditing(s)}
             title={s.name}
-            meta={[s.role === "manager" ? "Manager" : "Crew", s.active ? (s.has_pin ? "" : "No PIN yet") : "Inactive"].filter(Boolean).join(" · ")}
+            meta={[s.role === "manager" ? "Manager" : "Crew", s.active ? (s.has_pin ? "" : "No PIN yet") : "Inactive", slack?.people.includes(s.id) ? "No Slack account" : ""].filter(Boolean).join(" · ")}
             dim={!s.active}
           />
         ))}
@@ -322,10 +326,13 @@ function People({ token }: { token: string }) {
         <PersonForm
           token={token}
           value={editing}
+          slack={slack}
+          staff={staff}
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
             reload();
+            reloadSlack();
           }}
         />
       )}
@@ -333,7 +340,30 @@ function People({ token }: { token: string }) {
   );
 }
 
-function PersonForm({ token, value, onClose, onSaved }: { token: string; value: Partial<Staff>; onClose: () => void; onSaved: () => void }) {
+/** Everyone in ADP should have one Slack account, and everyone in the store's channel should be in ADP. */
+function SlackGaps({ slack, staff }: { slack: SlackPeople; staff: Staff[] }) {
+  const names = new Map(staff.map((s) => [s.id, s.name]));
+  const accounts = new Map(slack.accounts.map((a) => [a.id, a.name]));
+  if (!slack.people.length && !slack.strangers.length) return null;
+  return (
+    <Notice>
+      {slack.people.length > 0 && <span className="block">No Slack account linked: {slack.people.map((id) => names.get(id) ?? id).join(", ")}. Open the person to pick theirs.</span>}
+      {slack.strangers.length > 0 && <span className="block">In the store's Slack channel but not linked to anyone here: {slack.strangers.map((id) => accounts.get(id) ?? id).join(", ")}.</span>}
+    </Notice>
+  );
+}
+
+interface PersonFormProps {
+  token: string;
+  value: Partial<Staff>;
+  slack: SlackPeople | null;
+  staff: Staff[];
+  onClose: () => void;
+  onSaved: () => void;
+}
+
+function PersonForm({ token, value, slack, staff, onClose, onSaved }: PersonFormProps) {
+  const taken = new Set(staff.filter((p) => p.id !== value.id && p.slack_id).map((p) => p.slack_id));
   const [s, setS] = useState(value);
   const [pin, setPin] = useState("");
   const [error, setError] = useState("");
@@ -361,6 +391,16 @@ function PersonForm({ token, value, onClose, onSaved }: { token: string; value: 
         <Field label="Name on the ADP schedule (if different)">
           <Input placeholder="Last, First" value={s.adp_name ?? ""} onChange={(e) => setS({ ...s, adp_name: e.target.value })} />
         </Field>
+        {slack && (
+          <Field label="Slack account">
+            <select value={s.slack_id ?? ""} onChange={(e) => setS({ ...s, slack_id: e.target.value || null })} className={inputClass}>
+              <option value="">Not linked</option>
+              {slack.accounts.filter((a) => !taken.has(a.id)).map((a) => (
+                <option key={a.id} value={a.id}>{a.name}</option>
+              ))}
+            </select>
+          </Field>
+        )}
         <Field label="Role">
           <select value={s.role} onChange={(e) => setS({ ...s, role: e.target.value as Staff["role"] })} className={inputClass}>
             <option value="crew">Crew</option>

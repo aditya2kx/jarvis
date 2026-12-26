@@ -112,7 +112,8 @@ def shift_summary(tasks: svc.Tasks, store_id: str, day: datetime.date, shift_id:
     return {
         "date": day.isoformat(), "shift": shift_id, "label": cfg.shift(shift_id).label,
         "done": len(done), "total": len(rows), "left": [t["title"] for t in left[:LEFT_LISTED]],
-        "people": [{"name": " ".join(staff[sid]["name"].split()), "adp_name": staff[sid].get("adp_name") or "", "done": n}
+        "people": [{"name": " ".join(staff[sid]["name"].split()), "adp_name": staff[sid].get("adp_name") or "",
+                    "slack_id": staff[sid].get("slack_id") or None, "done": n}
                    for sid, n in counts.most_common()],
     }
 

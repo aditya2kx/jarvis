@@ -24,7 +24,7 @@ export function takeSignIn(): string {
     // Signed in from a project's page: the sign-in hop always comes back to the front page.
     const next = localStorage.getItem(NEXT_KEY);
     localStorage.removeItem(NEXT_KEY);
-    if (next && next !== location.pathname) location.replace(next);
+    if (next && next !== location.pathname + location.search) location.replace(next);
   }
   return error ?? "";
 }
@@ -40,7 +40,35 @@ function takeStore(): void {
   history.replaceState(null, "", location.pathname + (params.size ? `?${params}` : "") + location.hash);
 }
 
-export function App({ signInError }: { signInError: string }) {
+/** Where a link asked to go (`/?date=…&shift=…`, as in the Slack duty summaries). Read once, then dropped from the
+ * address so a reload shows today again. */
+export interface Target {
+  date: string | null;
+  shift: string | null;
+}
+
+export function takeTarget(): Target {
+  const params = new URLSearchParams(location.search);
+  const date = params.get("date");
+  const shift = params.get("shift");
+  if (date === null && shift === null) return { date: null, shift: null };
+  params.delete("date");
+  params.delete("shift");
+  history.replaceState(null, "", location.pathname + (params.size ? `?${params}` : "") + location.hash);
+  return { date: date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null, shift };
+}
+
+/** The same place again, for the way back from Google sign-in. */
+const targetPath = (t: Target): string | undefined => {
+  if (!t.date && !t.shift) return undefined;
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries({ store: chosenStore.get(), date: t.date, shift: t.shift })) if (v) params.set(k, v);
+  return `/?${params}`;
+};
+
+export function App({ signInError, link }: { signInError: string; link: Target }) {
+  // Only the first list shown follows the link; after Manage or a lock it is today again.
+  const [target, setTarget] = useState(link);
   const [boot, setBoot] = useState<Bootstrap | null>(() => {
     takeStore();
     return JSON.parse(localStorage.getItem(BOOT_KEY) ?? "null");
@@ -106,6 +134,7 @@ export function App({ signInError }: { signInError: string }) {
     setSession(shop ? toSession(boot?.own ?? null) : null);
     setManaging(false);
     setSigningIn(false);
+    setTarget({ date: null, shift: null });
   }, [shop, boot]);
 
   // A shared tablet: sign the person out after a few idle minutes so the next tick is not theirs.
@@ -126,7 +155,7 @@ export function App({ signInError }: { signInError: string }) {
     };
   }, [session, shared, lock]);
 
-  if (signedOut) return <Welcome error={error} onEnrolled={loadBoot} />;
+  if (signedOut) return <Welcome error={error} next={targetPath(target)} onEnrolled={loadBoot} />;
   if (!boot) {
     return <Centered>{error ? <Notice tone="error">{error}</Notice> : <p className="text-muted-foreground">Loading…</p>}</Centered>;
   }
@@ -149,8 +178,12 @@ export function App({ signInError }: { signInError: string }) {
     <DayScreen
       boot={boot}
       session={session}
+      target={target}
       onLock={onShop ? () => setSigningIn(true) : shared || shop ? lock : null}
-      onManage={() => setManaging(true)}
+      onManage={() => {
+        setTarget({ date: null, shift: null });
+        setManaging(true);
+      }}
     />
   );
 }
@@ -169,7 +202,7 @@ export function GoogleSignIn({ next }: { next?: string }) {
   );
 }
 
-function Welcome({ error, onEnrolled }: { error: string; onEnrolled: () => void }) {
+function Welcome({ error, next, onEnrolled }: { error: string; next?: string; onEnrolled: () => void }) {
   const [shop, setShop] = useState(false);
   if (shop) {
     return (
@@ -194,7 +227,7 @@ function Welcome({ error, onEnrolled }: { error: string; onEnrolled: () => void 
         </div>
         {error && <Notice tone="error">{error}</Notice>}
         <div className="rise flex flex-col gap-3" style={{ "--i": 3 } as React.CSSProperties}>
-          <GoogleSignIn />
+          <GoogleSignIn next={next} />
           <button
             onClick={() => setShop(true)}
             className="inline-flex min-h-12 items-center justify-center gap-2 rounded-full px-4 text-[15px] font-medium text-primary-foreground/85 transition hover:bg-white/10 hover:text-primary-foreground active:scale-[0.97]"

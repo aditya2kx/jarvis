@@ -42,7 +42,7 @@ from flask import Flask, Response, g, jsonify, redirect, request
 from skills.google_signin import access, identity
 
 
-from cloud.store_tasks import auth, clickup_import, clickup_webhooks, notify, shared_sync, summaries
+from cloud.store_tasks import auth, clickup_import, clickup_webhooks, notify, shared_sync, slack_people, summaries
 from cloud.store_tasks import service as svc
 from cloud.store_tasks import tracker as tr
 from cloud.store_tasks import store as st
@@ -499,6 +499,17 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
     def save_staff():
         return jsonify(staff=svc.public_staff(tasks.save_staff(g.store, body(), g.staff["sid"])))
 
+    @app.get("/v1/slack-people")
+    @manager_required
+    def slack_accounts():
+        """Slack accounts to pick from, and who is left without a match on either side."""
+        try:
+            members = slack_people.read_members(g.store)
+        except Exception as e:
+            log.error("store-tasks fail reason=slack_people store=%s err=%r", g.store, e)
+            raise svc.Invalid("Slack could not be read. Try again in a minute.")
+        return jsonify(slack_people.overview(tasks, g.store, members))
+
     @app.post("/v1/staff/<staff_id>/pin")
     @manager_required
     def set_pin(staff_id: str):
@@ -647,9 +658,12 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
             sid = store_doc["id"]
             out[sid] = {}
             for job, every, run in (("sync_shifts", SYNC_EVERY, shared_sync.sync),
+                                    ("slack_people", SYNC_EVERY, slack_people.link),
                                     ("webhooks", WEBHOOKS_EVERY, lambda t, s: clickup_webhooks.ensure(t, s, root)),
                                     ("mirror", MIRROR_EVERY, clickup_import.mirror)):
-                if job != "sync_shifts" and not (store_doc.get("clickup") and chat):
+                if job == "slack_people" and not os.environ.get("STORE_TASKS_SLACK_URL"):
+                    continue
+                if job in ("webhooks", "mirror") and not (store_doc.get("clickup") and chat):
                     continue
                 if not tasks.job_due(sid, job, every):
                     continue

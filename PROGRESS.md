@@ -1,3 +1,7 @@
+## 2026-12-26 — Store Tasks: duty summaries link to the list, tag everyone, and credit the right person (Issue #648)
+
+First day live showed three gaps. A finished list had no link, and the link only opened the front page: every post now opens its store, day and list. Six of the people ADP employs were not tagged because Slack knows them by another name: each person now has one saved Slack account, never shared, linked hourly by name or picked in Manage → People, which lists anyone unmatched on either side. Austin's opening credited one person with a task that had been switched to a colleague two seconds after the tick: reassigning a done task now moves the credit.
+
 ## 2026-12-23 — Nightly: the ADP Timecard step retries when ADP fails to serve the report
 
 The step gave up after one failed load, which failed most nightly runs from 2026-12-12 to 12-22. It now starts over from the dashboard, up to 3 tries in the same login. RUNBOOK § Timecard report fails to load in ADP.
@@ -124,7 +128,7 @@ Leadership tasks can have a priority (Urgent / High / Normal / Low), and the lis
 
 ## 2026-11-22 — Houston connectors: Slack automations, Order Quality, Amex, Store Tasks
 
-**Store Tasks Houston:** store `houston` (`cloud/store_tasks/stores/houston.json`, no ClickUp, cutover 2026-11-22) with Austin's 119 active tasks and 39 closing-count fields (`admin copy-templates`), ADP crew from `bhaga_houston`, and managers Elizabeth Orourke, Dolce Johnson and Aditya Parikh on Google sign-in. One Google account can now open several stores (`also` on the account, `X-Store` header, store entries in the switcher).
+**Store Tasks Houston:** store `houston` (`cloud/store_tasks/stores/houston.json`, no ClickUp, cutover 2026-11-22) with Austin's 119 active tasks and 39 closing-count fields (`admin copy-templates`), ADP crew from `bhaga_houston`, and managers Katherine Example, Dolce Johnson and Aditya Parikh on Google sign-in. One Google account can now open several stores (`also` on the account, `X-Store` header, store entries in the switcher).
 
 Houston's crew chat is Slack (palmettosuperfoods.slack.com), posted by the new **Palmetto Texas Operator** bot (`skills/slack_chat`, app `A0CKMG7KKHD`, manifest `cloud/store_tasks_slack/slack-app-manifest.yaml`). The unavailability reminder drafts into `#palmetto-app-drafts` by default (console picker: drafts / DM / straight to `#shifts-coverage-trade-houston-heights`) on its own `bhaga-unavailability-reminder-houston` scheduler; team pulse waits for Houston Google reviews; monthly recognition stays Austin-only until Houston has a Slack recognition source. Order Quality serves Houston. **Fix:** Plaid sync/categorize now honour `BHAGA_BQ_DATASET` — Houston's Amex had been routed to Austin's `bhaga`.
 

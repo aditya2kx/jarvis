@@ -672,10 +672,12 @@ Operator Console `/automations/monthly-recognition`, per store (the header's sto
   with `#texas-palmetto-staff-monthly-recognition`). The bot must be in the channel. While it is unset
   nothing is read, drafted or posted, and the page says so. To change channel, change
   `RECOGNITION_CHANNEL` in `cloud/store_tasks_slack/app.py`, redeploy Store Tasks, then pick it on the page.
-- **One thread per store per month** in that channel. **Start <Month> thread** posts
+- **One thread per store per month** in that channel, opened automatically: the daily 08:00 CT
+  team-pulse kick runs `agents/bhaga/scripts/recognition_threads.py`, which opens any missing thread for
+  the current month (grep `recognition_threads`). **Start <Month> thread** does the same by hand. Each posts
   `🧵 <Store> · <Month> <Year> Recognition` unless that thread already exists (a hand-started
   `🧵 … <Store> … <Month> Nominations` also counts, and one that names no store is Austin's).
-  Nominations and results are replies, e.g. `MVP → @Name` / `High Five → @Name + @Name`.
+  Each nomination is its own reply, and so are results, e.g. `MVP → @Name` / `High Five → @Name + @Name`.
 - **Relayed replies:** a trailing `*Sent using* …` is ignored, `From <name>:` makes that person the
   nominator, and a reply opening `Alex for …` / `Alex: …` is about Alex only.
 - **Gift-card line:** the post says cards were emailed only when every winner's ledger cards are

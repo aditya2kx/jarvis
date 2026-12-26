@@ -72,6 +72,19 @@ def open_dm(user_id: str, *, token: str | None = None) -> str:
     return _call("conversations.open", token=token, payload={"users": user_id})["channel"]["id"]
 
 
+def list_messages(channel_id: str, *, oldest: str = "", token: str | None = None) -> list[dict]:
+    """A channel's top-level messages since ``oldest`` (a Slack ts), as Slack returns them."""
+    out: list[dict] = []
+    cursor = ""
+    while True:
+        page = _call("conversations.history", token=token, query={
+            "channel": channel_id, "oldest": oldest, "limit": 200, "cursor": cursor})
+        out.extend(page.get("messages", []))
+        cursor = (page.get("response_metadata") or {}).get("next_cursor") or ""
+        if not cursor:
+            return out
+
+
 def list_members(*, token: str | None = None) -> list[dict]:
     """Active humans as ``{"id", "username", "email"}`` — ``username`` is the full name."""
     out: list[dict] = []

@@ -1953,6 +1953,17 @@ def _run_team_pulse_job() -> None:
         log.error("team_pulse failed: %s", exc)
 
 
+def _run_recognition_threads_job() -> None:
+    """Background: open this month's recognition threads if they are missing (Issue #650)."""
+    try:
+        os.environ.setdefault("BHAGA_DATASTORE", "bigquery")
+        from agents.bhaga.scripts.recognition_threads import ensure_month_threads
+
+        ensure_month_threads()
+    except Exception as exc:  # noqa: BLE001
+        log.error("BREADCRUMB recognition_threads failed: %s", exc)
+
+
 # Days the model may lag before the morning alarm fires. One day is normal
 # (the nightly runs at 21:30 CT for that same day); two is a missed night.
 _STALENESS_ALARM_AFTER_DAYS = 2
@@ -2040,6 +2051,7 @@ def team_pulse_kick():
     # scheduler: this is already a daily beat that does not depend on the
     # nightly having succeeded, which is the only property the alarm needs.
     _dispatch_async(_run_staleness_alarm)
+    _dispatch_async(_run_recognition_threads_job)
     return jsonify({"status": "accepted"})
 
 

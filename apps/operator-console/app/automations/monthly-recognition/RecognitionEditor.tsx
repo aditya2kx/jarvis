@@ -405,7 +405,7 @@ export function RecognitionEditor({
               Save channel
             </Button>
           </div>
-          <p className="text-xs text-muted-foreground">Shared by both stores: one thread per store per month.</p>
+          <p className="text-xs text-muted-foreground">Shared by both stores: one thread per store per month, opened automatically on the 1st.</p>
           {slackError ? <p className="text-xs text-destructive">Couldn’t list Slack channels: {slackError}</p> : null}
         </CardContent>
       </Card>

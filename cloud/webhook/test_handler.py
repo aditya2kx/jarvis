@@ -2080,6 +2080,7 @@ class TestTeamPulseKick:
         assert [f.__name__ for f in called] == [
             "_run_team_pulse_job",
             "_run_staleness_alarm",
+            "_run_recognition_threads_job",
         ]
 
 

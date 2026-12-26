@@ -1,3 +1,7 @@
+## 2026-12-26 — Store Tasks: duty summaries link to the list, tag everyone, and credit the right person (Issue #648)
+
+First day live showed three gaps. A finished list had no link, and the link only opened the front page: every post now opens its store, day and list. Six of the people ADP employs were not tagged because Slack knows them by another name: each person now has one saved Slack account, never shared, linked hourly by name or picked in Manage → People, which lists anyone unmatched on either side. Austin's opening credited one person with a task that had been switched to a colleague two seconds after the tick: reassigning a done task now moves the credit.
+
 ## 2026-12-23 — Nightly: the ADP Timecard step retries when ADP fails to serve the report
 
 The step gave up after one failed load, which failed most nightly runs from 2026-12-12 to 12-22. It now starts over from the dashboard, up to 3 tries in the same login. RUNBOOK § Timecard report fails to load in ADP.

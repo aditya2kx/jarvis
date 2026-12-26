@@ -12,6 +12,7 @@ import urllib.parse
 
 import pytest
 
+from cloud.store_tasks.slack_names import match
 from cloud.store_tasks_slack import app as bridge
 
 PUSH = "push-token-for-tests-0123456789"
@@ -22,6 +23,7 @@ def client(monkeypatch):
     monkeypatch.setenv("SLACK_SIGNING_SECRET", "shh")
     monkeypatch.setenv("STORE_TASKS_PUSH_TOKEN", PUSH)
     monkeypatch.setenv("STORE_TASKS_SLACK_CHANNELS", json.dumps({"palmetto": "C1"}))
+    monkeypatch.setenv("STORE_TASKS_APP_URL", "https://app/")
     calls = {"posts": [], "tasks": []}
     monkeypatch.setattr(bridge, "slack_post", lambda ch, text, thread_ts=None: calls["posts"].append((ch, text, thread_ts)))
     monkeypatch.setattr(bridge, "create_task", lambda store, title, shift, source, key: (
@@ -63,7 +65,7 @@ def test_only_summaries_post(client):
     assert ch == "C1"
     lines = summary.splitlines()
     assert lines[0].startswith("🌙 *Closing Duties: ") and lines[1] == "✅ Checklist: 40/40 done today, 0 left."
-    assert lines[2].startswith("👏 Shoutouts: <@U1> 24, <@U2> 16. ") and len(lines) == 3  # tagged by name or ADP name
+    assert lines[2].startswith("👏 Shoutouts: <@U1> 24, <@U2> 16. ") and len(lines) == 4  # tagged by name or ADP name
     assert push(client, SUMMARY, token="wrong").status_code == 401
 
 
@@ -74,16 +76,16 @@ def test_summary_says_what_is_left_at_every_stage():
         "all": (9, 9, []), "most": (8, 9, ["Mop"]), "some": (3, 9, ["Mop"]), "none": (0, 9, ["Mop"])}.items()}
     assert all(line in bridge.HEADLINES[k] for k, line in stages.items())
     none = text(0, 9, ["A", "B", "C", "D", "Wipe <door> & sink"])
-    assert "No check-offs yet" in none and "…and 4 more" in none and "Wipe &lt;door&gt; &amp; sink" in none and "<https://app|Open tasks>" in none
+    assert "No check-offs yet" in none and "…and 4 more" in none and "Wipe &lt;door&gt; &amp; sink" in none and "<https://app/?store=palmetto&amp;date=2026-11-19&amp;shift=closing|Open the Closing list>" in none
     assert "Shoutouts: Robin Vale 3." in text(3, 9, ["Mop"], [{"name": "Robin Vale", "adp_name": "", "done": 3}])  # no match: plain name
 
 
 def test_a_person_is_tagged_only_when_there_is_one_match():
     members = [{"id": "U1", "names": ["Robin Vale"]}, {"id": "U2", "names": ["Robin Vale"]}, {"id": "U3", "names": ["Casey"]}]
-    assert bridge.slack_id({"name": "Robin Vale"}, members) is None  # two of them
-    assert bridge.slack_id({"name": "Casey Marlow"}, members) is None  # a first name alone is a guess
-    assert bridge.slack_id({"name": "Robin Vale"}, members[:1]) == "U1"
-    assert bridge.slack_id({"name": "Marisol Cadiz"}, [{"id": "U4", "names": ["marisol cádiz"]}]) == "U4"
+    assert match({"name": "Robin Vale"}, members) is None  # two of them
+    assert match({"name": "Casey Marlow"}, members) is None  # a first name alone is a guess
+    assert match({"name": "Robin Vale"}, members[:1]) == "U1"
+    assert match({"name": "Marisol Cadiz"}, [{"id": "U4", "names": ["marisol cádiz"]}]) == "U4"
 
 
 def test_old_events_and_permanent_slack_errors_are_not_retried(client, monkeypatch):
@@ -133,3 +135,23 @@ def test_a_summary_goes_to_the_channel_picked_for_it(client):
     push(client, {**SUMMARY, "channel": "C7"})
     push(client, {**SUMMARY, "store": "houston", "channel": None})
     assert [c for c, _, _ in client.calls["posts"]] == ["C7"]
+
+
+def test_a_finished_list_still_links_to_its_store_day_and_list(client):
+    push(client, SUMMARY)
+    assert client.calls["posts"][0][1].splitlines()[-1] == \
+        "🔗 <https://app/?store=palmetto&amp;date=2026-11-19&amp;shift=closing|Open the Closing list>"
+
+
+def test_the_saved_slack_account_wins_over_the_name():
+    people = [{"name": "Katherine Example", "slack_id": "U9", "done": 16}, {"name": "Robin Vale", "slack_id": None, "done": 1}]
+    text = bridge.format_summary({**SUMMARY, "people": people}, [{"id": "U1", "names": ["Robin Vale"]}])
+    assert "<@U9> 16, <@U1> 1." in text
+
+
+def test_members_say_who_is_in_the_stores_channel(client, monkeypatch):
+    monkeypatch.setenv("STORE_TASKS_INTERNAL_TOKEN", "internal-token-for-tests-012345")
+    monkeypatch.setattr(bridge, "channel_members", lambda channel: {"U2"} if channel == "C1" else set())
+    assert client.get("/internal/members?store=palmetto").status_code == 401
+    got = client.get("/internal/members?store=palmetto", headers={"Authorization": "Bearer internal-token-for-tests-012345"}).get_json()
+    assert [(m["id"], m["in_channel"]) for m in got["members"]] == [("U1", False), ("U2", True)]

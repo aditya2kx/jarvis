@@ -37,7 +37,8 @@ function apply(t: Task, p: Pending): Task {
     case "reopen":
       return { ...t, status: "open", completed_by: null, ticked_by: null, completed_at: null, pending: true };
     case "assign":
-      return { ...t, assignee_id: p.assignee_id ?? null };
+      // As the API: reassigning a done task moves the credit.
+      return { ...t, assignee_id: p.assignee_id ?? null, ...(p.assignee_id && t.status === "done" ? { completed_by: p.assignee_id } : {}) };
     default: {
       const never: never = p.kind;
       throw new Error(`unknown change ${never}`);

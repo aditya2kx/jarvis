@@ -9,6 +9,8 @@ export interface Staff {
   active: boolean;
   has_pin: boolean;
   adp_name: string;
+  /** Their Slack account; no two people share one. */
+  slack_id: string | null;
   /** Active in ADP: the only people a task can be given to. */
   assignable: boolean;
 }
@@ -281,6 +283,13 @@ export interface Project {
   device: string | null;
 }
 
+/** Slack accounts to link people to, and who has no match: staff ids, and accounts in the store's channel. */
+export interface SlackPeople {
+  accounts: { id: string; name: string }[];
+  people: string[];
+  strangers: string[];
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -443,6 +452,7 @@ export const api = {
     call<{ template: Template }>("POST", "/v1/templates", { token, body }),
   staff: (token: string) => call<{ staff: Staff[] }>("GET", "/v1/staff", { token }),
   saveStaff: (token: string, body: Partial<Staff>) => call<{ staff: Staff }>("POST", "/v1/staff", { token, body }),
+  slackPeople: (token: string) => call<SlackPeople>("GET", "/v1/slack-people", { token }),
   setPin: (token: string, id: string, pin: string) => call<{ ok: true }>("POST", `/v1/staff/${id}/pin`, { token, body: { pin } }),
   accounts: (token: string) => call<{ accounts: Account[] }>("GET", "/v1/accounts", { token }),
   saveAccount: (token: string, body: { email: string; label?: string; staff_id?: string | null }) =>

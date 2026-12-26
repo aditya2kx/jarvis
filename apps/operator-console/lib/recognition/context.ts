@@ -3,7 +3,7 @@
 // Inputs are the BQ copy of Slack chat (chat_messages) + adp_shifts
 // aggregates; no IO here.
 
-import { mentionIds, stripMentions, type Award, type MemberMatch } from "./parse";
+import { leadName, mentionIds, stripMentions, unrelay, type Award, type MemberMatch } from "./parse";
 
 export const SLACK_WORKSPACE_URL = "https://palmettosuperfoods.slack.com";
 
@@ -48,6 +48,8 @@ export type Winner = {
   match: MemberMatch;
   rosterName: string | null;
   rosterHow: "exact" | "last-name" | "none";
+  /** Other names the person goes by (their Store Tasks and payroll first names). */
+  aliases?: string[];
 };
 
 export function messageUrl(row: Pick<ChatRow, "channel_id" | "message_id" | "parent_message_id">): string {
@@ -65,10 +67,43 @@ function escapeRe(s: string): string {
 /** Names that identify the winner in free text (first name + the name used in the results line). */
 function nameTokens(w: Winner): string[] {
   const tokens = new Set<string>();
-  for (const t of [w.match.first, w.resultName.split(/\s+/)[0]]) {
+  for (const t of [w.match.first, w.resultName.split(/\s+/)[0], ...(w.aliases ?? [])]) {
     if (t && t.length >= 3) tokens.add(t);
   }
   return [...tokens];
+}
+
+/** The same first name, allowing a shortened one ("Alex" for "Alexandra"). */
+function sameFirstName(a: string, b: string): boolean {
+  const [x, y] = [a.toLowerCase(), b.toLowerCase()];
+  return x.length >= 3 && y.length >= 3 && (x.startsWith(y) || y.startsWith(x));
+}
+
+/**
+ * A nomination that opens with who it is about ("Alex for …") is about that person only, so
+ * other names in the reason don't count. Anything else counts when it names the winner.
+ */
+function nominates(content: string, w: Winner, tokens: string[], names: Record<string, string>): boolean {
+  const lead = leadName(content)?.split(" ")[0];
+  const known = lead && [...Object.values(names), ...tokens].some((n) => sameFirstName(n.split(" ")[0], lead));
+  return known ? tokens.some((t) => sameFirstName(t, lead)) : mentionsWinner(content, w, tokens, names);
+}
+
+/** The member a relayed "From <name>:" refers to, when exactly one goes by it. */
+function memberNamed(name: string, names: Record<string, string>): string | null {
+  const needle = name.toLowerCase();
+  for (const fits of [(f: string) => f === needle, (f: string) => sameFirstName(f, needle)]) {
+    const hits = Object.keys(names).filter((id) => fits(names[id].toLowerCase().split(" ")[0]));
+    if (hits.length) return hits.length === 1 ? hits[0] : null;
+  }
+  return null;
+}
+
+/** Who said it and what: a relayed message belongs to the person it was relayed for. */
+function spoken(r: ChatRow, names: Record<string, string>) {
+  const { from, text } = unrelay(r.content ?? "");
+  const userId = from ? memberNamed(from, names) : r.user_id;
+  return { userId, text, author: (userId && names[userId]) || from || "Automation" };
 }
 
 function mentionsWinner(content: string, w: Winner, tokens: string[], names: Record<string, string>): boolean {
@@ -99,18 +134,17 @@ export function buildWhyPanel(input: {
   const w = input.winner;
   const tokens = nameTokens(w);
   const names = input.memberNames;
-  const author = (id: string | null) => (id && names[id]) || "Automation";
   const items: WhyItem[] = [];
 
   for (const r of input.nominationReplies) {
     if (input.resultsMessageIds.includes(r.message_id)) continue;
-    const content = r.content ?? "";
+    const { text: content, author } = spoken(r, names);
     // Bot posts carry no user; only people's words are evidence.
-    if (!r.user_id || !mentionsWinner(content, w, tokens, names)) continue;
+    if (!r.user_id || !nominates(content, w, tokens, names)) continue;
     items.push({
       source: "nomination",
       at: r.posted_at,
-      author: author(r.user_id),
+      author,
       text: cleanText(content, names),
       url: messageUrl(r),
     });
@@ -120,14 +154,14 @@ export function buildWhyPanel(input: {
   for (const r of input.auxMessages) {
     if (r.posted_at < input.windowStartIso || r.posted_at > input.windowEndIso) continue;
     if (!r.user_id) continue;
-    const content = r.content ?? "";
-    const byWinner = Boolean(w.match.userId) && r.user_id === w.match.userId;
+    const { text: content, author, userId } = spoken(r, names);
+    const byWinner = Boolean(w.match.userId) && userId === w.match.userId;
     const mentioned = mentionsWinner(content, w, tokens, names);
     if (!mentioned && !(byWinner && cleanText(content, names).length >= MIN_AUTHORED_CHARS)) continue;
     aux.push({
       source: r.role === "coverage" ? "coverage" : "running",
       at: r.posted_at,
-      author: author(r.user_id),
+      author,
       text: cleanText(content, names),
       url: messageUrl(r),
     });

@@ -134,6 +134,13 @@ class Tasks:
             rows = [r for r in rows if r.get("active", True)]
         return sorted(rows, key=lambda r: r["name"].lower())
 
+    def slack_accounts(self, store_id: str) -> list[dict]:
+        """Everyone with a saved Slack account, this store's people first (some work in both)."""
+        self.store(store_id)
+        rows = sorted(self.docs.query(st.STAFF), key=lambda s: (s["store"] != store_id, not s.get("active", True)))
+        return [{"name": s["name"], "adp_name": s.get("adp_name") or "", "slack_id": s["slack_id"]}
+                for s in rows if s.get("slack_id")]
+
     def slack_owner(self, slack_id: str, person: dict) -> dict | None:
         """Someone else who already has this Slack account. The same person in another store is not someone else."""
         return next((s for s in self.docs.query(st.STAFF, slack_id=slack_id) if not same_person(s, person)), None)

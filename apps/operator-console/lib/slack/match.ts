@@ -43,8 +43,37 @@ export function matchMember<M extends SlackUser>(canonical: string, members: M[]
   return hits.length === 1 ? hits[0].m : null;
 }
 
-/** `<@id>`, or plain `@First Last` when no single member matches. */
-export function mentionFor(canonical: string, members: SlackUser[]): string {
-  const m = matchMember(canonical, members);
+/** A person's saved Slack account in Store Tasks (the 1:1 link of Issue #648). */
+export type SavedAccount = { name: string; adp_name: string; slack_id: string };
+
+const tokens = (name: string) => [...new Set(name.toLowerCase().split(/[^a-z]+/).filter((w) => w.length > 1))].sort().join(" ");
+
+/** The saved Slack id for a payroll name: by ADP name, else by the person's own name. */
+export function savedAccount(canonical: string, accounts: SavedAccount[]): string | null {
+  const want = tokens(canonical);
+  const [first, last] = nameParts(canonical);
+  const hit =
+    accounts.find((a) => want && tokens(a.adp_name) === want) ??
+    accounts.find((a) => {
+      const [f, l] = nameParts(a.name);
+      return Boolean(last) && f === first && l === last;
+    });
+  return hit?.slack_id ?? null;
+}
+
+/**
+ * The saved account first; a name match only for people without one, and never onto an
+ * account saved for somebody else.
+ */
+export function resolveMember(canonical: string, members: SlackUser[], accounts: SavedAccount[] = []): SlackUser | null {
+  const id = savedAccount(canonical, accounts);
+  if (id) return members.find((m) => m.id === id) ?? { id, username: displayName(canonical) };
+  const taken = new Set(accounts.map((a) => a.slack_id));
+  return matchMember(canonical, members.filter((m) => !taken.has(m.id)));
+}
+
+/** `<@id>`, or plain `@First Last` when there is no saved account and no single name match. */
+export function mentionFor(canonical: string, members: SlackUser[], accounts: SavedAccount[] = []): string {
+  const m = resolveMember(canonical, members, accounts);
   return m ? `<@${m.id}>` : `@${displayName(canonical)}`;
 }

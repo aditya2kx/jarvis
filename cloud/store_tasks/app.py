@@ -592,6 +592,12 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
 
     # ── internal (Cloud Scheduler, nightly pipeline) ────────────────────────
 
+    @app.get("/internal/stores/<store_id>/slack-accounts")
+    @internal_required
+    def saved_slack_accounts(store_id: str):
+        """Who is who on Slack, for the automations that tag people."""
+        return jsonify(accounts=tasks.slack_accounts(store_id))
+
     @app.get("/internal/stores/<store_id>/duty-summaries")
     @internal_required
     def duty_summaries(store_id: str):

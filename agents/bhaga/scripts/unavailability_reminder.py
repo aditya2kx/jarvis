@@ -32,6 +32,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from agents.bhaga.scripts import team_pulse as tp
+from skills.slack_chat.accounts import saved_accounts
 from skills.slack_chat.match import mention_for
 
 logger = logging.getLogger(__name__)
@@ -225,7 +226,8 @@ def unmarked_mentions(store: str, weeks: list[dt.date]) -> list[tuple[str, list[
     logger.info("unavailability_reminder: flagged %d of the roster for weeks %s",
                 len(names), [w.isoformat() for w in weeks])
     members = list_members()
-    return [(mention_for(n, members), empty) for n, empty in names.items()]
+    accounts = saved_accounts(store)
+    return [(mention_for(n, members, accounts), empty) for n, empty in names.items()]
 
 
 def flagged_mentions(store: str, today: dt.date, lead_weeks: int) -> list[str]:

@@ -2,6 +2,9 @@
 // thread titles, results lines, and winner → Slack member / payroll roster
 // matching on Slack message text. No IO.
 
+import { DEFAULT_STORE_ID, STORE_DISPLAY } from "@/lib/config/stores";
+import { nameParts, type SavedAccount } from "@/lib/slack/match";
+
 export type Award = "MVP" | "High Five";
 
 /** `mentionIds[i]` belongs to `names[i]`; a tagged person has an empty name. */
@@ -9,7 +12,7 @@ export type ResultLine = { award: Award; names: string[]; mentionIds: (string | 
 
 export type Member = { userId: string; username: string; email: string | null };
 
-export type MatchHow = "mention" | "exact" | "prefix" | "ambiguous" | "none";
+export type MatchHow = "saved" | "mention" | "exact" | "prefix" | "ambiguous" | "none";
 
 export type MemberMatch = {
   name: string;
@@ -44,10 +47,30 @@ export function threadTitle(storeName: string, awardMonth: string): string {
   return `🧵 ${storeName} · ${name[0].toUpperCase()}${name.slice(1)} ${year} Recognition`;
 }
 
-/** True when `content` opens `storeName`'s thread for `awardMonth` (console-started or by hand). */
+/**
+ * A message relayed into Slack by someone else ends with "*Sent using* <app>" and may open with
+ * "From <name>:". `from` is that name (the nominator), `text` what they said.
+ */
+export function unrelay(content: string): { from: string | null; text: string } {
+  const body = content.replace(/\s*\*Sent using\*[\s\S]*$/i, "").trim();
+  const m = body.match(/^From\s+([^:\n]{2,40}):\s*/i);
+  return m ? { from: m[1].trim(), text: body.slice(m[0].length).trim() } : { from: null, text: body };
+}
+
+/** "Alex for …" / "Alex: …" → "Alex", the person a nomination is about. Null for free-form text. */
+export function leadName(text: string): string | null {
+  return text.match(/^@?(\p{Lu}[\p{L}'’-]+(?: \p{Lu}[\p{L}'’-]+)?)(?=\s*:|\s+for\b)/u)?.[1] ?? null;
+}
+
+/**
+ * True when `content` opens `storeName`'s thread for `awardMonth` (console-started or by hand).
+ * A nomination thread that names no store is the default store's.
+ */
 export function isStoreThread(content: string, postedAtIso: string, storeName: string, awardMonth: string): boolean {
-  const head = content.split("\n")[0];
-  return head.toLowerCase().includes(storeName.toLowerCase()) && monthOfThread(head, postedAtIso) === awardMonth;
+  const head = unrelay(content).text.split("\n")[0];
+  const named = Object.values(STORE_DISPLAY).filter((s) => head.toLowerCase().includes(s.toLowerCase()));
+  const mine = named.length ? named.includes(storeName) : storeName === STORE_DISPLAY[DEFAULT_STORE_ID];
+  return mine && monthOfThread(head, postedAtIso) === awardMonth;
 }
 
 /**
@@ -92,7 +115,7 @@ function splitNames(raw: string): string[] {
  */
 export function parseResults(content: string): ResultLine[] {
   const out = new Map<Award, ResultLine>();
-  for (const rawLine of content.split(/\n/)) {
+  for (const rawLine of unrelay(content).text.split(/\n/)) {
     // Each mention becomes its own placeholder name, so "<@A> <@B>" is two people.
     const marked = rawLine.replace(MENTION_RE, (_, id: string) => `,\u0001${id},`);
     const line = marked.replace(/^\s*(?:\d+[.)]|[-*•])\s*/, "").trim();
@@ -159,6 +182,40 @@ export function matchMember(
     return { name, userId: null, first: name, last: "", email: null, how: "ambiguous" };
   }
   return { name, userId: null, first: name, last: "", email: null, how: "none" };
+}
+
+/**
+ * Like `matchMember`, but a person's saved Slack account (Store Tasks) wins over name matching.
+ * A typed name counts when exactly one saved person goes by it.
+ */
+export function matchPerson(
+  name: string,
+  mentionId: string | null,
+  members: Member[],
+  accounts: SavedAccount[],
+): MemberMatch {
+  const needle = name.trim().toLowerCase();
+  if (!mentionId && needle) {
+    const calledBy = (a: SavedAccount) =>
+      [a.name, a.adp_name].filter(Boolean).map((n) => nameParts(n));
+    for (const fits of [
+      (first: string, last: string) => first === needle || `${first} ${last}` === needle,
+      (first: string) => needle.length >= 3 && first.startsWith(needle),
+    ]) {
+      const ids = new Set(accounts.filter((a) => calledBy(a).some(([f, l]) => fits(f, l))).map((a) => a.slack_id));
+      if (ids.size > 1) break;
+      const m = members.find((x) => ids.has(x.userId));
+      if (m) return { name, userId: m.userId, ...splitUsername(m.username), email: m.email, how: "saved" };
+    }
+  }
+  return matchMember(name, mentionId, members);
+}
+
+/** The payroll name Store Tasks links to a Slack account, when it is on the roster. */
+export function savedRosterName(userId: string | null, accounts: SavedAccount[], roster: string[]): string | null {
+  const key = (n: string) => n.toLowerCase().split(/[^a-z]+/).filter((w) => w.length > 1).sort().join(" ");
+  const adp = accounts.find((a) => a.slack_id === userId && a.adp_name)?.adp_name;
+  return (userId && adp && roster.find((r) => key(r) === key(adp))) || null;
 }
 
 /**

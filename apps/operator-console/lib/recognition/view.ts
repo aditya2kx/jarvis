@@ -4,7 +4,7 @@ import { SLACK_CHAT, storeDisplayName, type StoreId } from "@/lib/config/stores"
 import { buildWhyPanel, messageUrl, type ChatRow, type WhyPanel } from "@/lib/recognition/context";
 import { DEFAULT_PRIZES, fallbackBlurb, type Prize } from "@/lib/recognition/draft";
 import { monthBounds, monthLabel } from "@/lib/recognition/month";
-import { matchMember, matchRoster, type Award, type MemberMatch } from "@/lib/recognition/parse";
+import { matchPerson, matchRoster, savedRosterName, type Award, type MemberMatch } from "@/lib/recognition/parse";
 import { resolveMonth } from "@/lib/recognition/resolve";
 import {
   chatRows,
@@ -16,9 +16,11 @@ import {
   type GiftCardRow,
   type SyncRun,
 } from "@/lib/recognition/store";
+import { savedAccounts } from "@/lib/slack/accounts";
+import { nameParts } from "@/lib/slack/match";
 
 // Assembles everything the Monthly recognition page needs for one award month
-// from BQ only (no live Slack calls on page load).
+// from BQ (no live Slack calls on page load) plus the Slack accounts saved in Store Tasks.
 
 export type WinnerView = {
   key: string;
@@ -75,7 +77,7 @@ export async function loadRecognitionView(
   const monthEndMs = Date.parse(`${end}T05:00:00Z`) + DAY_MS;
   const nowIso = new Date().toISOString();
 
-  const [recRows, auxRows, memberList, roster, lastSync, giftCards] = await Promise.all([
+  const [recRows, auxRows, memberList, roster, lastSync, giftCards, accounts] = await Promise.all([
     chatRows([recognitionChannelId], new Date(monthStartMs - 75 * DAY_MS).toISOString(), nowIso),
     chatRows(
       [chat.runningChannel.id, chat.coverageChannel.id],
@@ -86,6 +88,7 @@ export async function loadRecognitionView(
     rosterNames(),
     latestSyncRun(store),
     giftCardsForMonth(store, awardMonth),
+    savedAccounts(store),
   ]);
 
   const resolved = resolveMonth({ awardMonth, storeName: storeDisplayName(store), recognitionRows: recRows });
@@ -108,10 +111,14 @@ export async function loadRecognitionView(
   const winners: WinnerView[] = [];
   for (const line of resolved.results) {
     line.names.forEach((typed, i) => {
-      const match = matchMember(typed, line.mentionIds[i] ?? null, memberList);
+      const match = matchPerson(typed, line.mentionIds[i] ?? null, memberList, accounts);
       const name = typed || match.name || "Unknown";
-      const roster_ = matchRoster(match.first, match.last, roster);
-      const winner = { award: line.award, resultName: name, match: { ...match, name, first: match.first || name }, rosterName: roster_.canonical, rosterHow: roster_.how };
+      const linked = savedRosterName(match.userId, accounts, roster);
+      const roster_ = linked ? { canonical: linked, how: "exact" as const } : matchRoster(match.first, match.last, roster);
+      const aliases = [...accounts.filter((a) => a.slack_id === match.userId).map((a) => a.name), roster_.canonical ?? ""]
+        .filter(Boolean)
+        .map((n) => nameParts(n)[0]);
+      const winner = { award: line.award, resultName: name, match: { ...match, name, first: match.first || name }, rosterName: roster_.canonical, rosterHow: roster_.how, aliases };
       const why = buildWhyPanel({
         winner,
         nominationReplies: resolved.replies,

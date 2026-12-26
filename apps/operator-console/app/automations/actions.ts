@@ -18,7 +18,8 @@ import { parseSlackDestination, type SlackDestination } from "@/lib/automations/
 import { SLACK_CHAT } from "@/lib/config/stores";
 import { postSlack, slackUsers } from "@/lib/slack/api";
 import { toMrkdwn } from "@/lib/slack/format";
-import { matchMember, mentionFor, type SlackUser } from "@/lib/slack/match";
+import { savedAccounts } from "@/lib/slack/accounts";
+import { mentionFor, resolveMember, type SlackUser } from "@/lib/slack/match";
 import {
   AUTOMATION_ID,
   chicagoTodayIso,
@@ -125,9 +126,9 @@ export async function previewTeamPulseAction(
     const cfg = await getAutomation(DEFAULT_STORE, AUTOMATION_ID);
     const template = cfg?.template || DEFAULT_TEMPLATE;
     const rows = await reviewBonusLeaderboardForPeriod(periodStart);
-    const members = await membersOrNone();
+    const [members, accounts] = await Promise.all([membersOrNone(), savedAccounts(DEFAULT_STORE)]);
     const leaderboard = formatLeaderboard(rows, (employee) => {
-      const m = matchMember(employee, members);
+      const m = resolveMember(employee, members, accounts);
       return `@${m ? m.username : displayName(employee)}`;
     });
     const cycle = await payCycleForPeriod(periodStart, rows);
@@ -159,8 +160,17 @@ export async function postTeamPulseOnceAction(
     const postDate = chicagoTodayIso();
 
     const rows = await reviewBonusLeaderboardForPeriod(periodStart);
-    const members = await membersOrNone();
-    const leaderboard = formatLeaderboard(rows, members.length ? (e) => mentionFor(e, members) : undefined);
+    if (!rows.some((r) => Number(r.total_bonus) > 0)) {
+      console.warn(`[team-pulse] BREADCRUMB skip=empty_leaderboard period=${periodStart}`);
+      throw new Error(
+        "Nothing posted: there are no review bonuses for this period, so the leaderboard would be empty. New Google reviews are not being collected yet.",
+      );
+    }
+    const [members, accounts] = await Promise.all([membersOrNone(), savedAccounts(DEFAULT_STORE)]);
+    const leaderboard = formatLeaderboard(
+      rows,
+      members.length || accounts.length ? (e) => mentionFor(e, members, accounts) : undefined,
+    );
     const cycle = await payCycleForPeriod(periodStart, rows);
     const base = composeMessage(
       cfg.template || DEFAULT_TEMPLATE,

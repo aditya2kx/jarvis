@@ -236,7 +236,10 @@ shoutouts (ticks per person), and the first five tasks still to do.
   (minutes after the last task is due, or a set time), the Slack channel, and each task's due time;
   also preview, a test to `#palmetto-app-drafts`, and what was sent. Saved here in `summary_settings`
   (last 20 versions kept) through `GET|PUT /internal/stores/<s>/duty-summaries`; the console gets
-  channels and wording from the bridge (`GET /internal/channels`, `POST /internal/summary`).
+  channels and wording from the bridge (`GET /internal/channels`, `POST /internal/summary`, which
+  only sends its test to the drafts channel). Automations that tag people read the saved Slack accounts
+  from `GET /internal/stores/<s>/slack-accounts`. The bridge's read and post routes accept only the
+  channels `internal_access` lists (recognition plus the store profiles' own).
 - **When:** unless changed there, 30 minutes after the last task on that shift's list is due, checked
   by the 10-minute tick. A task added with a later due time moves the post.
 - **Due times:** a repeating or one-day task can have its own ("Due by" in the task form); without

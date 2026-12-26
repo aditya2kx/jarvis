@@ -7,7 +7,7 @@ import { FEATURES } from "@/lib/config/features";
 import { currentStore } from "@/lib/config/current-store";
 import { RECOGNITION_GIFT_CARD_STORES, SLACK_CHAT, storeDisplayName } from "@/lib/config/stores";
 import { recognitionChannel, type RecognitionChannel } from "@/lib/recognition/channel";
-import { slackChannels } from "@/lib/slack/api";
+import { recognitionChannelChoices } from "@/lib/slack/api";
 import { senderEmail } from "@/lib/recognition/gmail";
 import { awardMonthForPeriod, isAwardMonth, monthLabel, recentAwardMonths } from "@/lib/recognition/month";
 import { giftCardScopeProblem } from "@/lib/recognition/square";
@@ -74,7 +74,7 @@ export default async function MonthlyRecognitionPage({
   }
 
   try {
-    channels = await slackChannels();
+    channels = await recognitionChannelChoices();
   } catch (e) {
     slackError = e instanceof Error ? e.message : String(e);
   }

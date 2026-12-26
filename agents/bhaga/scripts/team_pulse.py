@@ -462,17 +462,22 @@ def send(channel_id: str, content: str) -> str:
     return str(post_message(channel_id, content).get("id") or "")
 
 
-def _slack_labeller() -> Callable[[str], str] | None:
-    """Payroll name → Slack @mention; None (bold names) when the member list can't be read."""
+def _slack_labeller(store: str) -> Callable[[str], str] | None:
+    """Payroll name → Slack @mention: the account saved in Store Tasks, else a name match.
+    None (bold names) when neither list can be read."""
     from skills.slack_chat import list_members
+    from skills.slack_chat.accounts import saved_accounts
     from skills.slack_chat.match import mention_for
 
+    accounts = saved_accounts(store)
     try:
         members = list_members()
-    except Exception as exc:  # noqa: BLE001 — the post still goes out, untagged
-        logger.warning("team_pulse: Slack members unavailable, names untagged: %s", exc)
+    except Exception as exc:  # noqa: BLE001 — the post still goes out
+        logger.warning("team_pulse: Slack members unavailable: %s", exc)
+        members = []
+    if not members and not accounts:
         return None
-    return lambda employee: mention_for(employee, members)
+    return lambda employee: mention_for(employee, members, accounts)
 
 
 def run_team_pulse(
@@ -512,12 +517,14 @@ def run_team_pulse(
         return {"status": "skipped", "reason": msg, "post_date_ct": post_date.isoformat()}
 
     rows = fetch_open_leaderboard(store)
-    crew = str(cfg.get("destination") or "").strip().lower() == "slack_channel"
-    if crew and not dry_run and not any(float(r.get("total_bonus") or 0) > 0 for r in rows):
-        msg = "skip: no review bonuses this pay period; nothing to post to the crew channel"
+    if not dry_run and not any(float(r.get("total_bonus") or 0) > 0 for r in rows):
+        from agents.bhaga.scripts.review_source import CONNECTED
+
+        why = "" if CONNECTED else " (no review source connected: docs/google-reviews-source.md)"
+        msg = f"skip: no review bonuses this pay period{why}; an empty leaderboard is not posted"
         logger.info("team_pulse: %s", msg)
         return {"status": "skipped", "reason": msg, "post_date_ct": post_date.isoformat()}
-    leaderboard = format_leaderboard(rows, _slack_labeller())
+    leaderboard = format_leaderboard(rows, _slack_labeller(store))
     base = compose_message(str(cfg.get("template") or DEFAULT_TEMPLATE), leaderboard)
     content, varied = vary_motivational_copy(base, leaderboard)
 

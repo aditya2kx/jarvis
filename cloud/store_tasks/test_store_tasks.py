@@ -1364,3 +1364,13 @@ def test_managers_see_slack_accounts_and_a_failed_read_says_so(env, monkeypatch)
     monkeypatch.setattr(slack_people, "read_members", down)
     r = env.client.get("/v1/slack-people", headers=env.boss_h)
     assert r.status_code == 400 and "Slack could not be read" in r.get_json()["error"]
+
+
+def test_slack_accounts_lists_this_stores_people_first_with_the_internal_token(env):
+    client, tasks = env.client, env.tasks
+    tasks.save_staff("houston", {"name": "Ann Reyes", "slack_id": "U2"}, "test")
+    tasks.save_staff("palmetto", {"name": "Kit Vale", "slack_id": "U3"}, "test")
+    url = "/internal/stores/palmetto/slack-accounts"
+    assert client.get(url).status_code == 401
+    got = client.get(url, headers={"Authorization": f"Bearer {INTERNAL}"}).get_json()["accounts"]
+    assert [a["slack_id"] for a in got if a["slack_id"] in ("U2", "U3")] == ["U3", "U2"]

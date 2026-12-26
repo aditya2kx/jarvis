@@ -26,6 +26,23 @@ export function mention(w: Pick<DraftWinner, "userId" | "displayName">): string 
   return w.userId ? `<@${w.userId}>` : `@${w.displayName}`;
 }
 
+/**
+ * True only when the ledger shows a card emailed to every winner and none still unsent or issued
+ * by hand — the one case where the team post may say cards were emailed.
+ */
+export function giftCardsAllEmailed(cards: { recipient_id: string; status: string }[], winners: number): boolean {
+  return (
+    winners > 0 &&
+    cards.every((c) => c.status === "emailed") &&
+    new Set(cards.map((c) => c.recipient_id)).size >= winners
+  );
+}
+
+/** Whether a post's wording says gift cards went out by email. */
+export function claimsCardsEmailed(post: string): boolean {
+  return /gift ?cards?[^.!?\n]*\b(e-?mailed|in your (e-?mail|inbox))|\b(e-?mailed)\b[^.!?\n]*gift ?cards?/i.test(post);
+}
+
 /** Fixed template; Gemini may only rewrite the per-winner blurbs. */
 export function channelPost(input: {
   awardMonth: string;

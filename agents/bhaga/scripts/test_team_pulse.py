@@ -183,6 +183,20 @@ class CrewChannelGuardTests(unittest.TestCase):
         self.assertEqual(result["status"], "skipped")
         slack.assert_not_called()
 
+    def test_empty_leaderboard_is_not_drafted_either(self):
+        from unittest import mock
+
+        cfg = {"enabled": True, "days_of_week": "[0]", "destination": "slack_drafts"}
+        with mock.patch.object(tp, "ensure_default_config", return_value=cfg), \
+             mock.patch.object(tp, "already_posted", return_value=False), \
+             mock.patch.object(tp, "fetch_open_leaderboard", return_value=[{"employee": "Lee, Dana", "total_bonus": 0}]), \
+             mock.patch("skills.slack_chat.post_message") as slack, \
+             self.assertLogs(tp.logger, "INFO") as logs:
+            result = tp.run_team_pulse(force=True)
+        self.assertEqual(result["status"], "skipped")
+        self.assertIn("empty leaderboard", "\n".join(logs.output))
+        slack.assert_not_called()
+
     def test_leaderboard_tags_people(self):
         md = tp.format_leaderboard([{"employee": "Lee, Dana", "total_bonus": 20}], lambda _n: "<@U1>")
         self.assertIn("<@U1> leading with $20", md)

@@ -1,0 +1,19 @@
+{
+  "branch": "fix/c",
+  "issue": 42,
+  "source": "github",
+  "requirement_id": null,
+  "pr": 388,
+  "done": [
+    "specify",
+    "setup",
+    "jam"
+  ],
+  "failures": [],
+  "updated_at": null,
+  "worktree_path": "/var/folders/st/pnt_pyfx5b9bsszpg80s99f80000gn/T/tmp8qpz6sun/jarvis",
+  "last_signal_cursor": null,
+  "delivered_signals": [],
+  "pending_event_count": 0,
+  "handed_off_to": null
+}

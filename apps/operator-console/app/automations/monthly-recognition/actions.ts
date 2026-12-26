@@ -16,7 +16,7 @@ import {
 } from "@/lib/config/stores";
 import { CHANNEL_UNSET, recognitionChannel, saveRecognitionChannel, type RecognitionChannel } from "@/lib/recognition/channel";
 import { reshapePost, writeBlurb } from "@/lib/recognition/blurbs";
-import { draftDm, recapDm, type RecapLine } from "@/lib/recognition/draft";
+import { draftDm, recapDm, type RecapLine, claimsCardsEmailed, giftCardsAllEmailed } from "@/lib/recognition/draft";
 import { sendEmail } from "@/lib/recognition/gmail";
 import {
   cardKey,
@@ -40,7 +40,7 @@ import {
 import { syncRecognitionSources, type SyncResult } from "@/lib/recognition/sync";
 import { loadRecognitionView, spokenName } from "@/lib/recognition/view";
 import { actionDenied } from "@/lib/access/server";
-import { postSlack, slackChannels, slackMessages } from "@/lib/slack/api";
+import { postSlack, recognitionChannelChoices, slackMessages } from "@/lib/slack/api";
 import { toMrkdwn } from "@/lib/slack/format";
 
 const PAGE = "/automations/monthly-recognition";
@@ -64,6 +64,13 @@ function toDrafts(store: StoreId, content: string): Promise<string> {
   return postSlack(SLACK_CHAT[store].draftsChannel.id, toMrkdwn(content));
 }
 
+/** Refuse wording that says cards were emailed when the ledger does not show it. */
+async function assertGiftCardWording(store: StoreId, awardMonth: string, post: string, winners: number): Promise<void> {
+  if (!claimsCardsEmailed(post)) return;
+  if (giftCardsAllEmailed(await giftCardsForMonth(store, awardMonth), winners)) return;
+  throw new Error("The message says gift cards were emailed, but they have not all been issued. Change that line first.");
+}
+
 function assertGiftCardStore(store: StoreId): void {
   if (!RECOGNITION_GIFT_CARD_STORES.includes(store)) {
     throw new Error(`Gift cards are not set up for ${storeDisplayName(store)} — nothing was done.`);
@@ -81,8 +88,8 @@ export async function saveRecognitionChannelAction(channelId: string): Promise<A
   const denied = await actionDenied("saveRecognitionChannelAction");
   if (denied) return denied;
   return asAck(async () => {
-    const channel = (await slackChannels()).find((c) => c.id === channelId);
-    if (!channel) throw new Error("Pick a channel the Slack bot has been invited to.");
+    const channel = (await recognitionChannelChoices()).find((c) => c.id === channelId);
+    if (!channel) throw new Error("Pick the recognition channel the Slack bridge allows, with the bot invited.");
     await saveRecognitionChannel(channel, await operatorEmail());
     revalidatePath(PAGE);
     return channel;
@@ -165,8 +172,10 @@ export async function sendRecognitionDraftAction(input: {
   return asAck(async () => {
     assertMonth(input.awardMonth);
     if (!input.post.trim()) throw new Error("Draft is empty.");
-    await requireChannel();
+    const channel = await requireChannel();
     const store = await currentStore();
+    const { winners } = await loadRecognitionView(store, input.awardMonth, channel.id);
+    await assertGiftCardWording(store, input.awardMonth, input.post, winners.length);
     const by = await operatorEmail();
     await toDrafts(store, draftDm({ ...input, storeName: storeDisplayName(store) }));
     const id = await toDrafts(store, input.post);
@@ -205,6 +214,7 @@ export async function postRecognitionInThreadAction(input: {
     }
     const view = await loadRecognitionView(store, input.awardMonth, channel.id);
     if (!view.thread) throw new Error("Start this month's thread first.");
+    await assertGiftCardWording(store, input.awardMonth, input.post, view.winners.length);
     const id = await postSlack(channel.id, toMrkdwn(input.post), view.thread.ts);
     await insertAutomationPost({
       store,

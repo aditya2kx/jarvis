@@ -7,6 +7,7 @@ import datetime
 import hashlib
 import hmac
 import json
+import pathlib
 import time
 import urllib.parse
 
@@ -124,11 +125,12 @@ def test_console_previews_and_tests_a_summary(client, monkeypatch):
     monkeypatch.setattr(bridge, "bot_channels", lambda: [{"id": "C5", "name": "drafts"}])
     h = {"Authorization": "Bearer internal-token-for-tests-012345"}
     assert client.get("/internal/channels").status_code == 401 and client.post("/internal/summary", json={}).status_code == 401
-    assert client.get("/internal/channels", headers=h).get_json() == {"channels": [{"id": "C5", "name": "drafts"}], "defaults": {"palmetto": "C1"}}
+    assert client.get("/internal/channels", headers=h).get_json() == {"channels": [{"id": "C5", "name": "drafts"}], "defaults": {"palmetto": "C1"},
+                                                                      "recognition": ["C0CMW6XM79P"]}
     text = client.post("/internal/summary", json={"event": SUMMARY}, headers=h).get_json()["text"]
     assert "@Robin Vale 24" in text and client.calls["posts"] == []
-    client.post("/internal/summary", json={"event": SUMMARY, "channel": "C5"}, headers=h)
-    assert client.calls["posts"][0][0] == "C5" and "<@U1> 24" in client.calls["posts"][0][1]
+    client.post("/internal/summary", json={"event": SUMMARY, "channel": "C0CLX9XK396"}, headers=h)
+    assert client.calls["posts"][0][0] == "C0CLX9XK396" and "<@U1> 24" in client.calls["posts"][0][1]
 
 
 def test_a_summary_goes_to_the_channel_picked_for_it(client):
@@ -162,6 +164,7 @@ INTERNAL = "internal-token-for-tests-0123456789"
 
 def test_console_posts_and_reads_only_with_the_internal_token(client, monkeypatch):
     monkeypatch.setenv("STORE_TASKS_INTERNAL_TOKEN", INTERNAL)
+    monkeypatch.setattr(bridge, "internal_access", lambda kind: {"here": "C1"})
     auth = {"Authorization": f"Bearer {INTERNAL}"}
     pages = {"conversations.history": {"messages": [{"ts": "1.0", "user": "U1", "text": "hello", "reply_count": 2},
                                                     {"ts": "2.0", "user": "U9", "bot_id": "B1", "text": "bot"}]},
@@ -178,3 +181,29 @@ def test_console_posts_and_reads_only_with_the_internal_token(client, monkeypatc
     assert [(m["user"], m["reply_count"]) for m in top] == [("U1", 2), ("", 0)]
     thread = client.get("/internal/messages?channel=C1&thread_ts=1.0", headers=auth).get_json()["messages"]
     assert thread[0]["text"] == "reply"
+
+
+def test_internal_token_reaches_only_the_configured_channels(client, monkeypatch):
+    monkeypatch.setenv("STORE_TASKS_INTERNAL_TOKEN", INTERNAL)
+    auth = {"Authorization": f"Bearer {INTERNAL}"}
+    monkeypatch.setattr(bridge, "_slack_get", lambda method, query: {"messages": []})
+    assert client.get("/internal/messages?channel=COTHER", headers=auth).status_code == 403
+    assert client.get("/internal/messages?channel=C0CLX9XK396", headers=auth).status_code == 403  # post only
+    assert client.post("/internal/message", json={"channel": "COTHER", "text": "x"}, headers=auth).status_code == 403
+    res = client.post("/internal/summary", json={"event": SUMMARY, "channel": "COTHER"}, headers=auth)
+    assert res.status_code == 403 and not client.calls["posts"]
+    for channel in bridge.internal_access("history").values():
+        assert client.get(f"/internal/messages?channel={channel}", headers=auth).status_code == 200
+    for channel in bridge.internal_access("post").values():
+        assert client.post("/internal/message", json={"channel": channel, "text": "x"}, headers=auth).status_code == 200
+
+
+def test_allowed_channels_cover_the_seeded_setting_and_ship_in_the_image():
+    root = pathlib.Path(__file__).resolve().parents[2]
+    history, post = bridge.internal_access("history"), bridge.internal_access("post")
+    seed = (root / "core/migrations/111_recognition_channel.sql").read_text()
+    assert f"'{history['recognition']}'" in seed and history["recognition"] == post["recognition"]
+    assert set(history) < set(post) and len(history) == 5
+    dockerfile = (root / "cloud/store_tasks/Dockerfile").read_text()
+    for store in ("palmetto", "houston"):
+        assert f"store-profiles/{store}.json" in dockerfile

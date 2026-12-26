@@ -251,8 +251,8 @@ export function ReminderEditor({ initial, posts, todayIso, slack }: Props) {
             </div>
             <p className="text-xs text-muted-foreground">
               Drafts keep a copy-ready header for you to forward; posting to the channel sends the
-              message straight to the crew. Slack members are @-tagged when a single member matches
-              the ADP name.
+              message straight to the crew. People are @-tagged with the Slack account saved for them in
+              Store Tasks.
             </p>
           </CardContent>
         </Card>
@@ -357,7 +357,7 @@ export function ReminderEditor({ initial, posts, todayIso, slack }: Props) {
             {preview.flagged.length > 0 && (
               <p className="text-xs text-muted-foreground">
                 {preview.flagged.length} tagged for a blank week in the horizon. In Slack each
-                becomes a real mention when a single member matches the name.
+                becomes a real mention of their saved Slack account.
               </p>
             )}
           </CardContent>

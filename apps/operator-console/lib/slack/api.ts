@@ -18,6 +18,15 @@ export async function slackChannels(): Promise<{ id: string; name: string }[]> {
   return (await storeTasks<{ channels: { id: string; name: string }[] }>("slack", "/internal/channels")).channels;
 }
 
+/** The channels the bot is in that the bridge will read and post recognition in. */
+export async function recognitionChannelChoices(): Promise<{ id: string; name: string }[]> {
+  const res = await storeTasks<{ channels: { id: string; name: string }[]; recognition: string[] }>(
+    "slack",
+    "/internal/channels",
+  );
+  return res.channels.filter((c) => res.recognition.includes(c.id));
+}
+
 export async function slackMessages(
   channel: string,
   opts: { threadTs?: string; oldest?: string; cursor?: string } = {},

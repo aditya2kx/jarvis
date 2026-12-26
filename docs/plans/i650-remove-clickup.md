@@ -49,7 +49,8 @@ secrets / jobs / schedulers / webhooks / buckets / tables, Houston gift cards.
    issued again.
 7. **Console to Slack** goes through the Store Tasks bridge (`cloud/store_tasks_slack/app.py:315-336`):
    `GET /internal/users`, `GET /internal/messages`, `POST /internal/message`, internal-token auth
-   (`STORE_TASKS_SLACK_URL`, `STORE_TASKS_INTERNAL_TOKEN`). No new IAM grant.
+   (`STORE_TASKS_SLACK_URL`, `STORE_TASKS_INTERNAL_TOKEN`). No new IAM grant. The token reaches only
+   the channels `internal_access` lists (recognition plus the store profiles' own).
 8. **Migration** `core/migrations/110_recognition_slack.sql` (additive): `CREATE TABLE IF NOT EXISTS`
    `chat_messages`, `chat_members`, `chat_sync_runs`;
    `ALTER TABLE recognition_gift_cards ADD COLUMN IF NOT EXISTS recipient_id STRING`;
@@ -59,6 +60,11 @@ secrets / jobs / schedulers / webhooks / buckets / tables, Houston gift cards.
    (`--remove-secrets`) and mounts `PALMETTO_SLACK_BOT_TOKEN` on the webhook; console and Store Tasks
    workflows drop the old token; `cloud/webhook/Dockerfile` copies `skills/slack_chat` and the store
    profiles.
+10. **Follow-ups**: migration 111 seeds the recognition channel when none is set; hand-started and
+    relayed nomination messages are read (`lib/recognition/parse.ts`); people are tagged with the Slack
+    account saved in Store Tasks (`skills/slack_chat/accounts.py`, `lib/slack/accounts.ts`), so the
+    webhook now gets the Tasks API URL and internal token; an empty leaderboard is never posted; the
+    post claims emailed gift cards only when the ledger shows it.
 
 ## Invariants
 
@@ -127,7 +133,7 @@ screenshots. Before that, the nightly runs locally against the sandbox dataset.
 |---|---|---|
 | Happy path: reminder, team pulse, recognition | drafts in `#palmetto-app-drafts`, people tagged | Slack drafts |
 | Legacy saved `dm` / `drafts` | resolves to drafts | unit tests |
-| Crew post with no bonuses | skipped | unit tests |
+| Leaderboard with no bonuses | skipped, reason logged | unit tests |
 | Recognition channel unset | nothing read or posted, page says so | unit test, screenshot |
 | No review source | exit 0, nothing written | unit test, sandbox nightly |
 | Month issued before Slack | refused | unit tests |

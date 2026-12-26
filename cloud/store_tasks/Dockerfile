@@ -11,6 +11,8 @@ COPY cloud/store_tasks ./cloud/store_tasks
 COPY cloud/store_tasks_slack ./cloud/store_tasks_slack
 COPY skills/__init__.py ./skills/__init__.py
 COPY skills/google_signin ./skills/google_signin
+# The bridge allows the console's token only these stores' own channels.
+COPY agents/bhaga/knowledge-base/store-profiles/palmetto.json agents/bhaga/knowledge-base/store-profiles/houston.json ./agents/bhaga/knowledge-base/store-profiles/
 
 ENV PORT=8080
 ENV PYTHONPATH=/app

@@ -13,6 +13,8 @@ on:
       - "cloud/store_tasks_slack/**"
       - "apps/store-tasks/**"
       - "skills/google_signin/**"
+      - "agents/bhaga/knowledge-base/store-profiles/palmetto.json"
+      - "agents/bhaga/knowledge-base/store-profiles/houston.json"
       - ".github/workflows/store-tasks-deploy.yml"
   pull_request:
     paths:
@@ -20,6 +22,8 @@ on:
       - "cloud/store_tasks_slack/**"
       - "apps/store-tasks/**"
       - "skills/google_signin/**"
+      - "agents/bhaga/knowledge-base/store-profiles/palmetto.json"
+      - "agents/bhaga/knowledge-base/store-profiles/houston.json"
       - ".github/workflows/store-tasks-deploy.yml"
   workflow_dispatch:
 

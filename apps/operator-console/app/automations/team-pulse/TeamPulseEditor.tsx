@@ -191,7 +191,7 @@ export function TeamPulseEditor({
           <Badge variant="outline" className="font-normal">
             {periodLabel}
           </Badge>{" "}
-          yet — Preview/Post will show an empty leaderboard until{" "}
+          yet — nothing is posted until{" "}
           <code className="rounded bg-muted px-1">process_reviews</code> writes
           one. Morning schedule still uses the open period only.
         </p>
@@ -294,7 +294,7 @@ export function TeamPulseEditor({
           </div>
           <p className="text-xs text-muted-foreground">
             Keep it on drafts until the message looks right; only “Post to #{slack.runningChannel.name}”
-            reaches the crew. Slack members are @-tagged when a single member matches. Save before
+            reaches the crew. People are @-tagged with the Slack account saved for them in Store Tasks. Save before
             “Post once now” — it uses the saved destination.
           </p>
         </CardContent>

@@ -45,7 +45,38 @@ def match_member(canonical: str, members: list[dict]) -> dict | None:
     return hits[0] if len(hits) == 1 else None
 
 
-def mention_for(canonical: str, members: list[dict]) -> str:
-    """``<@id>``, or plain ``@First Last`` when no single member matches."""
-    m = match_member(canonical, members)
+def _tokens(name: str) -> frozenset[str]:
+    return frozenset(w for w in re.split(r"[^a-z]+", (name or "").lower()) if len(w) > 1)
+
+
+def saved_account(canonical: str, accounts: list[dict]) -> str | None:
+    """The Slack id Store Tasks has saved for a payroll name (``accounts``: ``{"name",
+    "adp_name", "slack_id"}``, this store's people first): by ADP name, else by their own name."""
+    want = _tokens(canonical)
+    first, last = name_parts(canonical)
+    for hit in (
+        lambda a: bool(want) and _tokens(a.get("adp_name") or "") == want,
+        lambda a: bool(last) and name_parts(a.get("name") or "") == (first, last),
+    ):
+        ids = [a["slack_id"] for a in accounts if a.get("slack_id") and hit(a)]
+        if ids:
+            return ids[0]
+    return None
+
+
+def resolve_member(canonical: str, members: list[dict], accounts: list[dict] | None = None) -> dict | None:
+    """The saved account first; a name match only for people without one, and never onto an
+    account saved for somebody else."""
+    accounts = accounts or []
+    uid = saved_account(canonical, accounts)
+    if uid:
+        known = next((m for m in members if m.get("id") == uid), None)
+        return known or {"id": uid, "username": display_name(canonical)}
+    taken = {a.get("slack_id") for a in accounts}
+    return match_member(canonical, [m for m in members if m.get("id") not in taken])
+
+
+def mention_for(canonical: str, members: list[dict], accounts: list[dict] | None = None) -> str:
+    """``<@id>``, or plain ``@First Last`` when there is no saved account and no single name match."""
+    m = resolve_member(canonical, members, accounts)
     return f"<@{m['id']}>" if m else f"@{display_name(canonical)}"

@@ -19,6 +19,7 @@ import hmac
 import json
 import logging
 import os
+import pathlib
 import re
 import time
 import zlib
@@ -31,6 +32,10 @@ from cloud.store_tasks.slack_names import match
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("store_tasks_slack")
+
+# The Texas monthly-recognition channel (the value migration 111 seeds).
+RECOGNITION_CHANNEL = "C0CMW6XM79P"
+PROFILES = pathlib.Path(__file__).resolve().parents[2] / "agents/bhaga/knowledge-base/store-profiles"
 
 MAX_SKEW_SECONDS = 300
 SHORTCUT = "make_task"
@@ -58,6 +63,20 @@ class SlackError(RuntimeError):
     def __init__(self, method: str, code: str) -> None:
         super().__init__(f"slack {method}: {code}")
         self.code = code
+
+
+def internal_access(kind: str) -> dict[str, str]:
+    """The only places the internal token can read ("history") or post to ("post") through this
+    bridge: the recognition channel and each store's crew channels; posting also reaches the
+    drafts channel and the operator's DM. Crew ids come from the store profiles' ``slack`` block."""
+    out, extra = {"recognition": RECOGNITION_CHANNEL}, {}
+    for store in ("palmetto", "houston"):
+        slack = json.loads((PROFILES / f"{store}.json").read_text())["slack"]
+        out[f"{store}_running"] = slack["running_channel"]["id"]
+        out[f"{store}_coverage"] = slack["shift_coverage_channel"]["id"]
+        extra[f"{store}_drafts"] = slack["drafts_channel"]["id"]
+        extra[f"{store}_operator_dm"] = slack["operator_user_id"]
+    return {**out, **extra} if kind == "post" else out
 
 
 def channels() -> dict[str, str]:
@@ -301,7 +320,8 @@ def create_app() -> Flask:
     def list_channels():
         if not internal():
             return jsonify(error="unauthorized"), 401
-        return jsonify(channels=bot_channels(), defaults=channels())
+        return jsonify(channels=bot_channels(), defaults=channels(),
+                       recognition=[internal_access("history")["recognition"]])
 
     @app.get("/internal/members")
     def list_members():
@@ -328,6 +348,8 @@ def create_app() -> Flask:
         a = request.args
         if not a.get("channel"):
             return jsonify(error="channel is required"), 400
+        if a["channel"] not in internal_access("history").values():
+            return jsonify(error="That channel's history is not available here."), 403
         try:
             return jsonify(channel_messages(a["channel"], a.get("thread_ts", ""), a.get("oldest", ""), a.get("cursor", "")))
         except SlackError as e:
@@ -341,6 +363,8 @@ def create_app() -> Flask:
         b = request.get_json(silent=True) or {}
         if not b.get("channel") or not str(b.get("text") or "").strip():
             return jsonify(error="channel and text are required"), 400
+        if b["channel"] not in internal_access("post").values():
+            return jsonify(error="Posting to that channel is not allowed here."), 403
         try:
             return jsonify(ts=slack_post(b["channel"], b["text"], b.get("thread_ts") or None))
         except SlackError as e:
@@ -354,6 +378,8 @@ def create_app() -> Flask:
         b = request.get_json(silent=True) or {}
         event = {**(b.get("event") or {}), "type": "shift.summary"}
         text = format_event(event)
+        if b.get("channel") and b["channel"] != internal_access("post")["palmetto_drafts"]:
+            return jsonify(error="Test sends go to the drafts channel only."), 403
         if b.get("channel"):
             try:
                 slack_post(b["channel"], f"_Test of the {event['label']} summary_\n{text}")

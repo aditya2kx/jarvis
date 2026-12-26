@@ -668,12 +668,19 @@ gcloud run jobs execute bhaga-daily-refresh --project jarvis-bhaga-prod --region
 Operator Console `/automations/monthly-recognition`, per store (the header's store switcher).
 
 - **One required setting:** the common Texas monthly-recognition Slack channel (**Recognition channel**
-  card; saved as `automations` row `texas` / `monthly-recognition` in `bhaga`). Invite the Palmetto bot
-  to the channel first. While it is unset nothing is read, drafted or posted, and the page says so.
+  card; saved as `automations` row `texas` / `monthly-recognition` in `bhaga`, seeded by migration 111
+  with `#texas-palmetto-staff-monthly-recognition`). The bot must be in the channel. While it is unset
+  nothing is read, drafted or posted, and the page says so. To change channel, change
+  `RECOGNITION_CHANNEL` in `cloud/store_tasks_slack/app.py`, redeploy Store Tasks, then pick it on the page.
 - **One thread per store per month** in that channel. **Start <Month> thread** posts
   `🧵 <Store> · <Month> <Year> Recognition` unless that thread already exists (a hand-started
-  `🧵 … <Store> … <Month> Nominations` also counts). Nominations and results are replies, e.g.
-  `MVP → @Name` / `High Five → @Name + @Name`.
+  `🧵 … <Store> … <Month> Nominations` also counts, and one that names no store is Austin's).
+  Nominations and results are replies, e.g. `MVP → @Name` / `High Five → @Name + @Name`.
+- **Relayed replies:** a trailing `*Sent using* …` is ignored, `From <name>:` makes that person the
+  nominator, and a reply opening `Alex for …` / `Alex: …` is about Alex only.
+- **Gift-card line:** the post says cards were emailed only when every winner's ledger cards are
+  `emailed`; otherwise it asks them to collect from their shift lead. Drafting or posting text that
+  claims otherwise is refused.
 - The page shows the winners, each with first/last/email, card count and a "why" drafted by Gemini from
   the thread and the store's running and Shift Coverage channels (bot posts are excluded).
   **Reshape with a prompt** rewrites the whole post; a rewrite that drops an @mention is rejected.
@@ -682,7 +689,10 @@ Operator Console `/automations/monthly-recognition`, per store (the header's sto
 - **Data:** Slack is copied into BQ `chat_messages` / `chat_members` / `chat_sync_runs` (migration 110)
   by **Sync now** or automatically when the page loads > 1 h after the last sync. Page renders from BQ.
   The console reaches Slack through the `store-tasks-slack` bridge (`/internal/users`, `/internal/messages`,
-  `/internal/message`), so it needs `STORE_TASKS_SLACK_URL` and `STORE_TASKS_INTERNAL_TOKEN`.
+  `/internal/message`), so it needs `STORE_TASKS_SLACK_URL` and `STORE_TASKS_INTERNAL_TOKEN`. The
+  bridge allows that token only listed channels (`internal_access`, from the store profiles): history from the recognition,
+  running and Shift Coverage channels; posts to those, drafts and the operator's DM; test summaries
+  to drafts.
 - **Months handled before Slack** keep their ledger rows; the console shows them and refuses to issue
   or re-record that month (the recorded recipient ids are not Slack ids).
 - **Gift cards** (Austin only; flag `CONSOLE_RECOGNITION_GIFT_CARDS`, `docs/FEATURE_FLAGS.md`): Square digital
@@ -701,7 +711,18 @@ Operator Console `/automations/monthly-recognition`, per store (the header's sto
   python3 apps/operator-console/scripts/gmail_sender_grant.py
   ```
 
+### Tagging people (team pulse, reminder, schedule note, recognition)
+
+Each person is tagged with the Slack account saved for them in Store Tasks (**Manage → Staff**), read
+through `GET /internal/stores/<store>/slack-accounts`. Name matching is only the fallback, and never
+takes an account saved for someone else. The Python automations need `STORE_TASKS_API_URL` and
+`STORE_TASKS_INTERNAL_TOKEN`; if Store Tasks does not answer they log
+`BREADCRUMB slack_accounts unavailable` and fall back to names.
+
 ### Team pulse (Issue #216)
+
+A leaderboard with no bonuses is never posted or drafted (scheduled runs log `skip:`; **Post once**
+says why). Until Google reviews are reconnected, new pay periods therefore post nothing.
 
 Webhook image must include `agents/bhaga/scripts` + `skills/slack_chat` + the store profiles + `core`
 (`cloud/webhook/Dockerfile`); Cloud Run mounts `PALMETTO_SLACK_BOT_TOKEN` + `BHAGA_DATASTORE=bigquery`
@@ -713,7 +734,7 @@ Slack review-bonus leaderboard, posted by the Palmetto Texas Operator bot. Confi
 the job no-ops unless enabled and today ∈ configured days. Destination: `slack_drafts` (default,
 `#palmetto-app-drafts`), `slack_dm` (the operator) or `slack_channel`
 (`#running-austin-mueller-palmetto`). Only `slack_channel` reaches the crew; saved values from before
-Slack (`dm`, `drafts`, `channel`) resolve to drafts, and a channel post with no bonuses is skipped.
+Slack (`dm`, `drafts`, `channel`) resolve to drafts.
 
 Leaderboard source for the **scheduled** morning job is the **open**
 `model_review_bonus_period` rollup (written by nightly `process_reviews`).
@@ -768,8 +789,8 @@ First configured day (default **Wed**): the full reminder (`{through_date}` → 
 later configured days (default **Thu**): a one-line follow-up for the same thread whose `{flagged}`
 tags every active hourly person (latest ADP People Directory, salaried / labor-excluded dropped) with
 a week from the week after next through the lead week that has **no** ADP unavailability (pending or
-approved) — the soft "hasn't updated" signal. Each becomes a Slack @mention when exactly one member
-matches the name (`skills/slack_chat/match.py`), else plain `@First Last`.
+approved) — the soft "hasn't updated" signal. Each is tagged as in **Tagging people** above, else
+plain `@First Last`.
 
 **Delivery** (`automations.destination`): `slack_drafts` (copy-ready draft in `#palmetto-app-drafts`,
 the default, and what saved values from before Slack resolve to), `slack_dm` (draft to the operator) or

@@ -23,6 +23,9 @@ import {
   REMINDER_MIN_LEAD_WEEKS,
   unmarkedPeople,
 } from "@/lib/automations/unavailabilityReminder";
+import { savedAccounts } from "@/lib/slack/accounts";
+import { slackUsers } from "@/lib/slack/api";
+import { resolveMember } from "@/lib/slack/match";
 import { actionDenied } from "@/lib/access/server";
 
 const PATH = "/automations/unavailability-reminder";
@@ -94,7 +97,10 @@ export async function saveReminderConfigAction(input: ReminderConfigInput): Prom
 async function flaggedNames(store: string, todayIso: string, leadWeeks: number): Promise<string[]> {
   const [roster, rows] = await Promise.all([adpDirectoryRoster(store), adpUnavailability(store)]);
   const active = roster.filter((r) => r.employment_status === "Active").map((r) => r.employee);
-  return unmarkedPeople(active, rows, checkWeeks(todayIso, leadWeeks)).map((n) => `@${displayName(n)}`);
+  const [members, accounts] = await Promise.all([slackUsers().catch(() => []), savedAccounts(store)]);
+  return unmarkedPeople(active, rows, checkWeeks(todayIso, leadWeeks)).map(
+    (n) => `@${resolveMember(n, members, accounts)?.username ?? displayName(n)}`,
+  );
 }
 
 /** Compose for a CT date (default today) from the saved config, or `draft` when given. */

@@ -18,7 +18,7 @@ import {
 import { useConsoleAction } from "@/lib/actions/useConsoleAction";
 import type { WhyItem } from "@/lib/recognition/context";
 import type { RecognitionChannel } from "@/lib/recognition/channel";
-import { channelPost, dollars } from "@/lib/recognition/draft";
+import { channelPost, dollars, giftCardsAllEmailed } from "@/lib/recognition/draft";
 import type { Member } from "@/lib/recognition/parse";
 import { previewSegments } from "@/lib/recognition/reshape";
 import type { GiftCardRow } from "@/lib/recognition/store";
@@ -140,7 +140,6 @@ export function RecognitionEditor({
   const router = useRouter();
   const { run, isPending, stage, error } = useConsoleAction();
   const [rows, setRows] = useState<Row[]>(() => initialRows(view, members));
-  const [emailedLine, setEmailedLine] = useState(true);
   const [postOverride, setPostOverride] = useState<string | null>(null);
   const [editingPost, setEditingPost] = useState(false);
   const [instruction, setInstruction] = useState("");
@@ -160,6 +159,7 @@ export function RecognitionEditor({
     return map;
   }, [view.giftCards]);
 
+  const cardsEmailed = giftCardsAllEmailed(view.giftCards, rows.length);
   const generatedPost = useMemo(
     () =>
       channelPost({
@@ -171,10 +171,10 @@ export function RecognitionEditor({
           first: r.spoken,
           blurb: r.blurb,
         })),
-        giftCardsEmailed: giftCardStore ? emailedLine : null,
+        giftCardsEmailed: giftCardStore ? cardsEmailed : null,
         leadMention: null,
       }),
-    [rows, emailedLine, giftCardStore, view.awardMonth],
+    [rows, cardsEmailed, giftCardStore, view.awardMonth],
   );
   const post = postOverride ?? generatedPost;
 
@@ -339,7 +339,6 @@ export function RecognitionEditor({
         }),
       { saving: "Creating gift cards in Square…" },
     );
-    if (ack.ok) setEmailedLine(true);
     router.refresh();
   }
 
@@ -624,10 +623,13 @@ export function RecognitionEditor({
               </Button>
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
-              <label className={giftCardStore ? "flex min-h-11 items-center gap-2 text-sm" : "hidden"}>
-                <input type="checkbox" className="size-4 accent-primary" checked={emailedLine} onChange={(e) => { setEmailedLine(e.target.checked); setPostOverride(null); }} />
-                <span>Say gift cards were emailed (otherwise “reach out to your shift lead to collect”)</span>
-              </label>
+              {giftCardStore && (
+                <p className="text-sm text-muted-foreground">
+                  {cardsEmailed
+                    ? "Every winner’s gift cards were emailed, so the message says so."
+                    : "The message says gift cards were emailed only once every winner’s cards have been emailed here. Until then it asks them to collect from their shift lead."}
+                </p>
+              )}
               {editingPost ? (
                 <>
                   <textarea

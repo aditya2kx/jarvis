@@ -2162,19 +2162,77 @@ export interface PayrollSoloPremiumRow {
  * day to the latest `pay_period_start` at or before it and deliberately ignores
  * `pay_period_end`, which on an open period is truncated to the model's data
  * window and would drop the most recently worked solo hours.
+ *
+ * Solo minutes are the premium-bearing ones (migration 109): a day a premium
+ * pay rule supersedes still worked alone, but is paid on the rule's line.
  */
 export function payrollSoloPremium(
   periodStart: string,
 ): Promise<PayrollSoloPremiumRow[]> {
   return q<PayrollSoloPremiumRow>(
     `SELECT
-       employee, solo_minutes, solo_hours, team_hours, total_hours,
+       employee,
+       premium_solo_minutes AS solo_minutes,
+       premium_solo_hours AS solo_hours,
+       team_hours, total_hours,
        remote_hours, on_floor_hours,
        base_rate_dollars, eligible, premium_cents
      FROM ${fq("vw_solo_hours_period")}
      WHERE period_start = @periodStart
      ORDER BY solo_hours DESC, employee`,
     { periodStart: dateParam(periodStart) },
+  );
+}
+
+/** One premium pay rate line for one employee and pay period (migration 109, #642). */
+export interface PayrollPremiumPayRow {
+  employee: string;
+  rate_cents: number;
+  labels: string;
+  base_rate_cents: number | null;
+  minutes: number;
+  hours: number;
+  premium_cents: number;
+  [key: string]: unknown;
+}
+
+/** Premium pay lines for a pay period; same period assignment as the solo view. */
+export function payrollPremiumPay(periodStart: string): Promise<PayrollPremiumPayRow[]> {
+  return q<PayrollPremiumPayRow>(
+    `SELECT employee, rate_cents, labels, base_rate_cents, minutes, hours, premium_cents
+     FROM ${fq("vw_premium_pay_period")}
+     WHERE period_start = @periodStart
+     ORDER BY employee, rate_cents DESC`,
+    { periodStart: dateParam(periodStart) },
+  );
+}
+
+/** Every version of every premium pay rule for a store (insert-only, migration 109). */
+export interface PremiumPayRuleVersionRow {
+  rule_id: string;
+  label: string;
+  start_date: string;
+  end_date: string;
+  rate_cents: number;
+  note: string | null;
+  created_by: string | null;
+  created_at: string;
+  deleted: boolean;
+  [key: string]: unknown;
+}
+
+export function premiumPayRuleVersions(store: string): Promise<PremiumPayRuleVersionRow[]> {
+  return q<PremiumPayRuleVersionRow>(
+    `SELECT rule_id, label,
+       FORMAT_DATE('%Y-%m-%d', start_date) AS start_date,
+       FORMAT_DATE('%Y-%m-%d', end_date) AS end_date,
+       rate_cents, note, created_by,
+       FORMAT_TIMESTAMP('%Y-%m-%dT%H:%M:%E6SZ', created_at) AS created_at,
+       IFNULL(deleted, FALSE) AS deleted
+     FROM ${fq("premium_pay_rules")}
+     WHERE store = @store
+     ORDER BY created_at DESC`,
+    { store },
   );
 }
 

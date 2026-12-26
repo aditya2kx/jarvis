@@ -1088,7 +1088,7 @@ class TestApplySoloRate2(unittest.TestCase):
                 ("menu", row_index)
             ) is None,
             "_click_menu_item": _item,
-            "_rate2_row_indices": lambda p, *, employee, base_reg: ("4", "5"),
+            "_rate2_row_indices": lambda p, *, employee, base_reg, **_kw: ("4", "5"),
             "_employee_rows": lambda p, employee: list(after_rows),
             "_employee_rows_all_pages": lambda p, employee: list(after_rows),
             "_employee_line_count": lambda p, employee: line_count_after_add,
@@ -1181,7 +1181,7 @@ class TestApplySoloRate2(unittest.TestCase):
         """
         out, calls = self._run(
             [self._one_row_grid()], grew=1, line_count_after_add=1,
-            _rate2_row_indices=lambda p, *, employee, base_reg: (None, None),
+            _rate2_row_indices=lambda p, *, employee, base_reg, **_kw: (None, None),
         )
         self.assertEqual(out["applied"], [])
         self.assertIn("add_row_landed_elsewhere", out["failed"][0])
@@ -1190,7 +1190,7 @@ class TestApplySoloRate2(unittest.TestCase):
     def test_no_row_anywhere_is_still_reported_as_no_new_row(self):
         out, calls = self._run(
             [self._one_row_grid()], grew=0, line_count_after_add=1,
-            _rate2_row_indices=lambda p, *, employee, base_reg: (None, None),
+            _rate2_row_indices=lambda p, *, employee, base_reg, **_kw: (None, None),
         )
         self.assertIn("no_new_row", out["failed"][0])
         self.assertEqual([c for c in calls if c[0] == "fill"], [])
@@ -1290,7 +1290,7 @@ class TestApplySoloRate2(unittest.TestCase):
         """
         out, calls = self._run(
             [self._one_row_grid()],
-            _rate2_row_indices=lambda p, *, employee, base_reg: ("7", "8"),
+            _rate2_row_indices=lambda p, *, employee, base_reg, **_kw: ("7", "8"),
             after_rows=[
                 {"employee": self.NAME, "row_index": "7", "reg": 30.0, "ot": 0.0,
                  "rate": 15.25},

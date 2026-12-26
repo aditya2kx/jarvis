@@ -36,6 +36,7 @@ APPEND_ONLY = (
     "employee_advances",
     "employee_advance_files",
     "employee_advance_adp_sync",
+    "premium_pay_rules",
 )
 _ROOTS = ("core", "cloud", "agents", "skills", "scripts", "apps/operator-console")
 _SUFFIXES = {".sql", ".py", ".ts", ".tsx"}

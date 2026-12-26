@@ -2,6 +2,10 @@
 
 First day live showed three gaps. A finished list had no link, and the link only opened the front page: every post now opens its store, day and list. Six of the people ADP employs were not tagged because Slack knows them by another name: each person now has one saved Slack account, never shared, linked hourly by name or picked in Manage → People, which lists anyone unmatched on either side. Austin's opening credited one person with a task that had been switched to a colleague two seconds after the tick: reassigning a done task now moves the credit.
 
+## 2026-12-25 — Payroll: premium pay rules — a higher rate for everyone on chosen dates (Issue #642)
+
+`/payroll` → **Premium pay** sets a rate everyone earns at least on given dates (Dec 24–25: Austin $18.25, Houston $17.25), with history. The nightly pays max(base, rate) and the solo premium does not stack; the ADP draft keys each rate as its own line. RUNBOOK § Premium pay rules.
+
 ## 2026-12-23 — Nightly: the ADP Timecard step retries when ADP fails to serve the report
 
 The step gave up after one failed load, which failed most nightly runs from 2026-12-12 to 12-22. It now starts over from the dashboard, up to 3 tries in the same login. RUNBOOK § Timecard report fails to load in ADP.

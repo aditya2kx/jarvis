@@ -57,8 +57,14 @@ from agents.bhaga.scripts.update_model_sheet import (
     _read_training_shifts_from_sheet,
 )
 from skills.adp_run_automation.shift_backend import normalize_employee_name
+from skills.bhaga_labor.premium_pay import (
+    PremiumRule,
+    attribute_premium,
+    supersede_solo,
+)
 from skills.bhaga_labor.solo_shift import (
     SoloConfig,
+    SoloDay,
     attribute_day,
     intervals_from_punches,
     remote_day_key,
@@ -80,6 +86,8 @@ _BOOL_COLS: dict[str, set[str]] = {
     "model_review_bonus_period": {"is_open"},
     # Added by migration 071 (solo-shift premium, Issue #309)
     "model_solo_hours_daily": {"eligible"},
+    # Added by migration 109 (premium pay windows, Issue #642)
+    "model_premium_pay_daily": set(),
 }
 
 _DATE_COLS: dict[str, set[str]] = {
@@ -90,6 +98,7 @@ _DATE_COLS: dict[str, set[str]] = {
     "model_tip_alloc_period": {"period_start", "period_end"},
     "model_tip_alloc_daily": {"date", "period_start", "period_end"},
     "model_solo_hours_daily": {"date"},
+    "model_premium_pay_daily": {"date"},
     "model_period_summary": {"period_start", "period_end"},
     # Added by migration 004 (dashboard refactor)
     "model_review_bonus_period": {"period_start", "period_end"},
@@ -108,6 +117,8 @@ _MERGE_KEYS: dict[str, list[str]] = {
     "model_review_bonus_period": ["period_start", "employee"],
     # Added by migration 071 (solo-shift premium, Issue #309)
     "model_solo_hours_daily": ["date", "employee"],
+    # Added by migration 109 (premium pay windows, Issue #642)
+    "model_premium_pay_daily": ["date", "employee"],
 }
 
 # Per-employee model tables: any table whose merge key contains "employee".
@@ -386,17 +397,127 @@ def load_solo_config(store: str) -> SoloConfig:
     )
 
 
+def _base_rates(
+    wage_rates: list[dict], aliases: dict[str, str]
+) -> tuple[dict[str, int], dict[str, float], frozenset[str]]:
+    """(rate cents, rate dollars, salaried names), keyed by canonical name.
+
+    Wage rates convert to integer cents before comparison so eligibility tests
+    are exact — a float ``== 15.25`` is a coin flip (invariant 4).
+    """
+    cents: dict[str, int] = {}
+    dollars: dict[str, float] = {}
+    salaried: set[str] = set()
+    for r in wage_rates:
+        rate = r.get("wage_rate_dollars")
+        name = r.get("employee_name") or ""
+        if not name:
+            continue
+        canonical = normalize_employee_name(str(name), aliases)
+        if r.get("is_salaried"):
+            salaried.add(canonical)
+        if rate in (None, ""):
+            continue
+        cents[canonical] = round(float(rate) * 100)
+        dollars[canonical] = float(rate)
+    return cents, dollars, frozenset(salaried)
+
+
+def _solo_days(
+    punches: list[dict], base_rate_cents: dict[str, int],
+    aliases: dict[str, str], config: SoloConfig,
+) -> list[SoloDay]:
+    grouped = intervals_from_punches(punches, aliases=aliases)
+    return [
+        r
+        for date in sorted(grouped)
+        for r in attribute_day(date, grouped[date], base_rate_cents, config)
+    ]
+
+
+def load_premium_rules(store: str) -> list[PremiumRule]:
+    """Active premium pay rules for ``store`` (Issue #642), edited on /payroll.
+
+    An unreadable table yields no rules: a missing migration must not take the
+    nightly down, and with no rule nobody is paid a premium — the same as
+    before the feature existed. It is breadcrumbed because it under-pays.
+    """
+    from core.datastore import fq, read_query  # noqa: PLC0415
+
+    try:
+        rows = read_query(
+            "SELECT rule_id, label, CAST(start_date AS STRING) AS start_date, "
+            "CAST(end_date AS STRING) AS end_date, rate_cents "
+            f"FROM {fq('vw_premium_pay_rules_current')} WHERE store = '{store}' "
+            "ORDER BY start_date, rule_id"
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(f"[materialize] BREADCRUMB premium_rules_unavailable store={store} {exc!r}")
+        return []
+    rules = [
+        PremiumRule(
+            rule_id=str(r["rule_id"]), label=str(r["label"]),
+            start_date=str(r["start_date"]), end_date=str(r["end_date"]),
+            rate_cents=int(r["rate_cents"]),
+        )
+        for r in rows or []
+    ]
+    for r in rules:
+        print(f"[materialize] premium rule {r.label!r} {r.start_date}..{r.end_date} "
+              f"rate_cents={r.rate_cents}")
+    return rules
+
+
+def build_premium_pay_rows(
+    *,
+    punches: list[dict],
+    wage_rates: list[dict],
+    aliases: dict[str, str],
+    config: SoloConfig,
+    rules: list[PremiumRule],
+) -> tuple[list[list], frozenset[tuple[str, str]]]:
+    """Header + one row per (date, employee) paid at a rule rate, and the
+    (date, employee) solo days those rows supersede (highest rate wins)."""
+    header = [
+        "date", "employee", "rule_id", "label",
+        "base_rate_cents", "rate_cents", "minutes", "hours", "premium_cents",
+    ]
+    if not rules:
+        return [header], frozenset()
+    cents, _dollars, salaried = _base_rates(wage_rates, aliases)
+    solo_days = _solo_days(punches, cents, aliases, config)
+    days, superseded = attribute_premium(
+        solo_days, cents, rules,
+        solo_rate_cents=config.premium_rate_cents, salaried=salaried,
+    )
+    for d in solo_days:
+        if d.employee not in cents and any(
+            r.start_date <= d.date <= r.end_date for r in rules
+        ):
+            print(f"[materialize] BREADCRUMB premium_pay_no_base_rate "
+                  f"employee={d.employee!r} date={d.date} — not paid the rule rate")
+    rows: list[list] = [header]
+    for p in days:
+        rows.append([
+            p.date, p.employee, p.rule_id, p.label,
+            p.base_rate_cents, p.rate_cents, p.minutes,
+            round(p.minutes / 60.0, 4), p.premium_cents,
+        ])
+    return rows, superseded
+
+
 def build_solo_hours_rows(
     *,
     punches: list[dict],
     wage_rates: list[dict],
     aliases: dict[str, str],
     config: SoloConfig,
+    superseded: frozenset[tuple[str, str]] = frozenset(),
 ) -> list[list]:
     """Header + one row per (date, employee) with the solo/team hour split.
 
-    Wage rates convert to integer cents before comparison so the eligibility
-    test is exact — a float ``== 15.25`` is a coin flip (invariant 4).
+    ``superseded`` days (a premium pay rule at or above the solo rate) keep
+    their minutes but earn no solo premium.
     """
     header = [
         "date", "employee",
@@ -406,32 +527,23 @@ def build_solo_hours_rows(
         "remote_minutes", "remote_hours",
     ]
 
-    base_rate_cents: dict[str, int] = {}
-    base_rate_dollars: dict[str, float] = {}
-    for r in wage_rates:
-        rate = r.get("wage_rate_dollars")
-        name = r.get("employee_name") or ""
-        if not name or rate in (None, ""):
-            continue
-        canonical = normalize_employee_name(str(name), aliases)
-        base_rate_cents[canonical] = round(float(rate) * 100)
-        base_rate_dollars[canonical] = float(rate)
-
+    base_rate_cents, base_rate_dollars, _salaried = _base_rates(wage_rates, aliases)
     rows: list[list] = [header]
-    grouped = intervals_from_punches(punches, aliases=aliases)
-    for date in sorted(grouped):
-        for r in attribute_day(date, grouped[date], base_rate_cents, config):
-            rows.append([
-                r.date, r.employee,
-                r.solo_minutes, r.team_minutes, r.total_minutes,
-                round(r.solo_minutes / 60.0, 4),
-                round(r.team_minutes / 60.0, 4),
-                round(r.total_minutes / 60.0, 4),
-                base_rate_dollars.get(r.employee, ""),
-                r.eligible, r.premium_cents,
-                r.remote_minutes,
-                round(r.remote_minutes / 60.0, 4),
-            ])
+    solo_days = supersede_solo(
+        _solo_days(punches, base_rate_cents, aliases, config), superseded
+    )
+    for r in solo_days:
+        rows.append([
+            r.date, r.employee,
+            r.solo_minutes, r.team_minutes, r.total_minutes,
+            round(r.solo_minutes / 60.0, 4),
+            round(r.team_minutes / 60.0, 4),
+            round(r.total_minutes / 60.0, 4),
+            base_rate_dollars.get(r.employee, ""),
+            r.eligible, r.premium_cents,
+            r.remote_minutes,
+            round(r.remote_minutes / 60.0, 4),
+        ])
     return rows
 
 
@@ -504,6 +616,44 @@ def load_model_rows(
         print(f"  {table}: {n} rows merged (atomic scoped)")
         return n
     return _load(table, dicts, materialized_at, dry_run)
+
+
+def premium_pay_eviction_sql(
+    table_fq: str, kept_dates: set[str], scope: set[str] | None
+) -> str | None:
+    """DELETE for premium rows on dates that no longer carry any premium.
+
+    ``replace_scope`` only clears dates present in the incoming batch, so a rule
+    that is deleted or narrowed would otherwise leave its old dates paying a
+    premium nobody is owed. ``scope`` None means a full rebuild. Dates are
+    validated as ISO so nothing but a date reaches the SQL.
+    """
+    def lit(dates: set[str]) -> str:
+        return ", ".join(
+            f"DATE '{datetime.date.fromisoformat(d).isoformat()}'" for d in sorted(dates)
+        )
+
+    where = []
+    if scope is not None:
+        if not scope:
+            return None
+        where.append(f"date IN ({lit(scope)})")
+    if kept_dates:
+        where.append(f"date NOT IN ({lit(kept_dates)})")
+    return f"DELETE FROM {table_fq} WHERE {' AND '.join(where) or 'TRUE'}"
+
+
+def _evict_stale_premium_pay(
+    premium_rows: list[list], scope: set[str] | None, *, dry_run: bool
+) -> None:
+    from core.datastore import fq, read_query, _assert_sandbox_write_isolation  # noqa: PLC0415
+
+    kept = {str(r[0]) for r in premium_rows[1:]}
+    sql = premium_pay_eviction_sql(fq("model_premium_pay_daily"), kept, scope)
+    if sql is None or dry_run:
+        return
+    _assert_sandbox_write_isolation()
+    read_query(sql)
 
 
 def _evict_whole_day_exempt_tip_alloc(
@@ -807,11 +957,20 @@ def materialize(
     period_rows = build_tip_alloc_period_rows(period_results)
     day_alloc_rows = build_tip_alloc_daily_rows(period_results, daily_summary)
     summary_rows = build_period_summary_rows(period_results)
+    solo_config = load_solo_config(store)
+    premium_rows, superseded = build_premium_pay_rows(
+        punches=punches,
+        wage_rates=wage_rates,
+        aliases=aliases,
+        config=solo_config,
+        rules=load_premium_rules(store),
+    )
     solo_rows = build_solo_hours_rows(
         punches=punches,
         wage_rates=wage_rates,
         aliases=aliases,
-        config=load_solo_config(store),
+        config=solo_config,
+        superseded=superseded,
     )
 
     # ── Resolve the write scope ──────────────────────────────────────────────
@@ -851,6 +1010,16 @@ def materialize(
         "model_solo_hours_daily", solo_rows,
         dry_run=dry_run, materialized_at=materialized_at,
         replace_scope=True, scope=scopes.get("model_solo_hours_daily"),
+    )
+    # Premium pay windows (Issue #642). replace_scope for the same reason: a rule
+    # that is ended or narrowed must leave no stale premium row behind.
+    load_model_rows(
+        "model_premium_pay_daily", premium_rows,
+        dry_run=dry_run, materialized_at=materialized_at,
+        replace_scope=True, scope=scopes.get("model_premium_pay_daily"),
+    )
+    _evict_stale_premium_pay(
+        premium_rows, scopes.get("model_premium_pay_daily"), dry_run=dry_run
     )
 
     # ── Load forecast (future window + gap-fill backfill; non-fatal) ─────────

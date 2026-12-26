@@ -306,6 +306,28 @@ class TestItemSalesVerification:
         assert slr._bq_item_line_count("2026-06-08") is None
 
 
+class TestDeployMirrorsProdSizing:
+    def _run(self, monkeypatch, exists):
+        calls = []
+        monkeypatch.setattr(slr, "job_exists", lambda _name: exists)
+        monkeypatch.setattr(slr, "_gcloud", lambda args, **_k: calls.append(args))
+        slr.deploy_sandbox_job(image="img", env={"A": "1"}, prod_json=_PROD_JOB_KRM)
+        assert len(calls) == 1
+        return calls[0]
+
+    def test_update_re_mirrors_prod_resources(self, monkeypatch):
+        args = self._run(monkeypatch, exists=True)
+        assert args[:3] == ["run", "jobs", "update"]
+        assert args[args.index("--memory") + 1] == "2Gi"
+        assert args[args.index("--task-timeout") + 1] == "3600s"
+        assert not any(a.startswith("--set-secrets") for a in args)
+
+    def test_create_still_inherits_everything(self, monkeypatch):
+        args = self._run(monkeypatch, exists=False)
+        assert args[:3] == ["run", "jobs", "create"]
+        assert "--memory" in args and "--set-secrets" in args
+
+
 class TestParsersHandleEmpty:
     def test_no_secrets_yields_empty(self):
         assert slr.parse_secret_flags({"template": {"template": {"containers": [{"env": []}]}}}) == []

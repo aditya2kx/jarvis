@@ -31,6 +31,11 @@ export const FEATURES = {
    * (kill switch for that ADP write: BHAGA_ADP_ADVANCE_WRITE=0 on the job).
    */
   writeAdvances: true,
+  /**
+   * Issue #642 — premium pay rules ("anyone working 12-24 earns $18.25") on
+   * /payroll. The model and the ADP draft follow them; off = read-only panel.
+   */
+  writePremiumPay: process.env.CONSOLE_PREMIUM_PAY_WRITE !== "0",
   writeRestock: true,
   /**
    * Issue #194 — per-day force include/exclude on Base usage audit table.

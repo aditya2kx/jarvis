@@ -427,12 +427,16 @@ def deploy_sandbox_job(*, image: str, env: dict[str, str], base_job: str = PROD_
     wiring. We never point a scheduler at it — execute-on-demand only.
     """
     flags = [f"--region={REGION}", f"--image={image}", *env_flag_args(env)]
+    prod = prod_json if prod_json is not None else _describe_prod_job()
+    resource_flags = parse_resource_flags(prod)
     if job_exists(SANDBOX_JOB_NAME):
-        print(f"  updating existing sandbox job {SANDBOX_JOB_NAME}")
-        _gcloud(["run", "jobs", "update", SANDBOX_JOB_NAME, *flags])
+        # Re-mirror sizing on every update, not only on create: prod's limits grow
+        # with its data, and a sandbox left at its creation-time size OOMs.
+        print(f"  updating existing sandbox job {SANDBOX_JOB_NAME}"
+              + (f" (resources/timeout: {' '.join(resource_flags)})" if resource_flags else ""))
+        _gcloud(["run", "jobs", "update", SANDBOX_JOB_NAME, *flags, *resource_flags])
         return
 
-    prod = prod_json if prod_json is not None else _describe_prod_job()
     secret_flags = parse_secret_flags(prod)
     if secret_flags:
         n = secret_flags[1].count(",") + 1
@@ -441,7 +445,6 @@ def deploy_sandbox_job(*, image: str, env: dict[str, str], base_job: str = PROD_
     sa_flags = [f"--service-account={sa}"] if sa else []
     if sa:
         print(f"  inheriting service account {sa}")
-    resource_flags = parse_resource_flags(prod)
     if resource_flags:
         print(f"  inheriting resources/timeout: {' '.join(resource_flags)}")
     print(f"  creating sandbox job {SANDBOX_JOB_NAME} (mirrors {base_job} secrets/SA/resources)")

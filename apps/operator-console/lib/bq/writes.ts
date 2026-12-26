@@ -785,6 +785,38 @@ export async function addEmployeeAdvance(row: {
   );
 }
 
+/** A new version of a premium pay rule (edit, or delete = TRUE); latest created_at wins. */
+export async function addPremiumPayRule(row: {
+  store: string;
+  ruleId: string;
+  label: string;
+  startDate: string;
+  endDate: string;
+  rateCents: number;
+  note: string;
+  by: string;
+  deleted?: boolean;
+}): Promise<void> {
+  await mutate(
+    `INSERT INTO ${fq("premium_pay_rules")}
+       (store, rule_id, label, start_date, end_date, rate_cents, note, created_by, created_at,
+        deleted)
+     VALUES (@store, @rule_id, @label, @start_date, @end_date, @cents, @note, @by,
+       CURRENT_TIMESTAMP(), @deleted)`,
+    {
+      store: row.store,
+      rule_id: row.ruleId,
+      label: row.label,
+      start_date: dateParam(row.startDate),
+      end_date: dateParam(row.endDate),
+      cents: intParam(row.rateCents),
+      note: row.note,
+      by: row.by,
+      deleted: row.deleted ?? false,
+    },
+  );
+}
+
 /** Hide proof files from an advance: a new row per uri with removed = TRUE (the object stays). */
 export async function removeEmployeeAdvanceFiles(
   store: string,

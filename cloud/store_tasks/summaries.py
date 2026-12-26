@@ -1,176 +1,143 @@
-"""Shift and closing-count summaries, posted to the store's ClickUp chat channel.
+"""Duty summaries (opening, shift change, closing), published as ``shift.summary`` events.
 
-One post per shift (``SUMMARY_DELAY`` after its crew window ends) and one per closing count.
-Each post is recorded in ``posts`` before it is sent, so a retry or a second instance
-never posts twice; a send that fails is logged and left recorded (never re-sent blindly).
+One per shift and day, by default 30 minutes after the last task on that shift's list is due, so a task
+added with a later due time moves it. When, where and whether each posts is set per store in the
+Operator Console (Automations → Duty summaries) and kept in ``summary_settings``. The Slack bridge turns the event into a post in the store's
+channel. Each is recorded in ``posts`` before it is published, so two instances never both send it;
+the record is removed when publishing fails, so the next tick tries again.
 """
 
 from __future__ import annotations
 
 import collections
 import datetime
-import logging
 import re
 import unicodedata
-from zoneinfo import ZoneInfo
 
-from cloud.store_tasks import model, service as svc, store as st
-from cloud.store_tasks.clickup_import import named_weekday, template_id
+from cloud.store_tasks import events as ev, model, service as svc, store as st
 
-log = logging.getLogger("store_tasks")
-
-OPEN_LISTED = 8
-SHOUTOUTS = 5
-OTHER = "Other"
-TITLE_CHARS = 60
-SUMMARY_DELAY = datetime.timedelta(minutes=30)  # ClickUp ticks for a shift mostly land before its crew leaves
-MIRROR_WAIT = datetime.timedelta(hours=1)  # then post from what is stored rather than not at all
+DEFAULT_MINUTES = 30
+MAX_MINUTES = 240
+AFTER_DUE, FIXED = "after_due", "fixed"
+TOO_LATE = datetime.timedelta(hours=2)  # after an outage: old news is not posted
+LEFT_LISTED = 5
 
 
-def channel(cfg: model.StoreConfig) -> str:
-    return (cfg.clickup or {}).get("summary_channel", "")
-
-
-def _day_label(day: datetime.date) -> str:
-    return f"{day:%a %b} {day.day}"
-
-
-def _names(tasks: svc.Tasks, store_id: str) -> dict[str, str]:
-    return {s["id"]: " ".join(s["name"].split()) for s in tasks.staff(store_id, include_inactive=True)}
-
-
-def _titles(rows: list[dict]) -> str:
-    short = [t["title"] if len(t["title"]) <= TITLE_CHARS else t["title"][:TITLE_CHARS - 1].rstrip() + "…" for t in rows]
-    more = len(short) - OPEN_LISTED
-    return " · ".join(short[:OPEN_LISTED]) + (f" … and {more} more" if more > 0 else "")
-
-
-def _missing_photo(tasks: svc.Tasks, store_id: str, done: list[dict], titles: dict[str, str]) -> list[dict]:
-    """Done tasks whose definition needs a photo but that have none (ClickUp never enforced it)."""
-    rules = {t.id for t in tasks.templates(store_id) if t.needs_photo}
-    out = []
-    for t in done:
-        tid = t.get("template_id") or template_id(t["shift"], titles.get(t.get("parent_id") or ""), t["title"])
-        if (t.get("needs_photo") or tid in rules) and not t.get("photos"):
-            out.append(t)
+def shift_tasks(tasks: svc.Tasks, cfg: model.StoreConfig, day: datetime.date) -> dict[str, list[dict]]:
+    """Each shift's top-level tasks as stored. Never builds the list: a day nobody opened (closed) has none."""
+    out: dict[str, list[dict]] = {s.id: [] for s in cfg.shifts}
+    for t in svc.clickup_only(cfg, day, tasks._stored(cfg, day)):
+        if not t.get("parent_id") and t["shift"] in out:
+            out[t["shift"]].append(t)
     return out
 
 
-def shift_summary(tasks: svc.Tasks, store_id: str, day: datetime.date, shift_id: str) -> str:
+def settings(tasks: svc.Tasks, cfg: model.StoreConfig) -> dict[str, dict]:
+    """Each shift's post: on or off, its timing, and its channel (none = the bridge's channel for the store)."""
+    saved = (tasks.docs.get(st.SUMMARY_SETTINGS, cfg.id) or {}).get("shifts") or {}
+    base = {"enabled": True, "mode": AFTER_DUE, "minutes": DEFAULT_MINUTES, "at": None, "channel_id": None, "channel_name": None}
+    return {s.id: {**base, **(saved.get(s.id) or {})} for s in cfg.shifts}
+
+
+def save_settings(tasks: svc.Tasks, store_id: str, shifts: dict, by: str) -> dict[str, dict]:
+    """Replace the settings of the shifts given. The version before is kept on the document."""
     cfg = tasks.store(store_id)
-    every = svc.clickup_only(cfg, day, tasks.ensure_day(cfg, day))
-    titles = {t["id"]: t["title"] for t in every}
-    mine = [t for t in every if t["shift"] == shift_id]
-    top = [t for t in mine if not t.get("parent_id")]
-    done = [t for t in top if t["status"] == model.DONE]
-    left = sorted((t for t in top if t["status"] != model.DONE), key=model.sort_key)
-    names = _names(tasks, store_id)
-    lines = [f"**{cfg.shift(shift_id).label} duties · {_day_label(day)}**"]
-    lines.append(f"{len(done)} of {len(top)} done" + (" 🎉" if top and not left else f" · {len(left)} still open"))
-    people = collections.Counter(t["completed_by"] for t in done if t.get("completed_by"))
-    if people:
-        lines.append("Shoutouts: " + " · ".join(
-            f"{names.get(sid, 'Shop' if sid == 'shop' else 'Someone')} {n}" for sid, n in people.most_common(SHOUTOUTS)))
-    if left:
-        lines.append("Still open: " + _titles(left))
-    # ClickUp lets a task be ticked with its steps undone; ClickUp days also list every weekday's steps.
-    steps = sorted((t for t in mine if t.get("parent_id") and t["status"] != model.DONE
-                    and day.weekday() in (named_weekday(t["title"]) or (day.weekday(),))), key=model.sort_key)
-    if steps:
-        lines.append("Steps not ticked: " + _titles(steps))
-    no_photo = _missing_photo(tasks, store_id, [t for t in mine if t["status"] == model.DONE], titles)
-    if no_photo:
-        lines.append("Done without the photo it needs: " + _titles(no_photo))
-    return "\n".join(lines)
+    now = settings(tasks, cfg)
+    for sid, raw in (shifts or {}).items():
+        if sid not in now:
+            raise svc.Invalid(f"no {sid} shift in this store")
+        mode = raw.get("mode")
+        if mode not in (AFTER_DUE, FIXED):
+            raise svc.Invalid("the time is after the last task is due, or fixed")
+        minutes = raw.get("minutes", DEFAULT_MINUTES)
+        if not isinstance(minutes, int) or isinstance(minutes, bool) or not 0 <= minutes <= MAX_MINUTES:
+            raise svc.Invalid(f"minutes after the last task is due: 0 to {MAX_MINUTES}")
+        at = None
+        if mode == FIXED:
+            try:
+                m = model.minutes(raw.get("at") or "")
+            except ValueError:
+                m = -1
+            if not 0 <= m < 24 * 60:
+                raise svc.Invalid("pick a time for the fixed post")
+            at = f"{m // 60:02d}:{m % 60:02d}"
+        now[sid] = {"enabled": bool(raw.get("enabled", True)), "mode": mode, "minutes": minutes, "at": at,
+                    "channel_id": raw.get("channel_id") or None, "channel_name": raw.get("channel_name") or None}
+    cur = tasks.docs.get(st.SUMMARY_SETTINGS, store_id) or {}
+    history = (cur.get("history") or []) + ([{k: cur.get(k) for k in ("shifts", "updated_at", "updated_by")}] if cur else [])
+    tasks.docs.set(st.SUMMARY_SETTINGS, store_id, {"id": store_id, "shifts": now, "history": history[-20:],
+                                                   "updated_at": tasks.now().isoformat(), "updated_by": by})
+    return now
 
 
-def _sections(cfg: model.StoreConfig) -> list[tuple[str, list[dict]]]:
-    groups: dict[str, list[dict]] = {}
-    for item in cfg.count_items:
-        groups.setdefault(item.get("section") or OTHER, []).append(item)
-    return list(groups.items())
+def due(cfg: model.StoreConfig, day: datetime.date, shift_id: str, rows: list[dict], how: dict) -> datetime.datetime:
+    if how["mode"] == FIXED:
+        return datetime.datetime.fromisoformat(model.due_at(cfg, shift_id, day, how["at"]))
+    last = max(datetime.datetime.fromisoformat(t.get("due_at") or model.due_at(cfg, shift_id, day)) for t in rows)
+    return last + datetime.timedelta(minutes=how["minutes"])
 
 
-def closing_update(tasks: svc.Tasks, store_id: str, day: datetime.date) -> str | None:
+def overview(tasks: svc.Tasks, store_id: str, day: datetime.date) -> dict:
+    """What the console page shows: settings, that day's posts as they stand, due times and what was sent."""
     cfg = tasks.store(store_id)
-    c = tasks.count(store_id, day)
-    if not c or not c.get("submitted_at"):
+    how = settings(tasks, cfg)
+    stored = shift_tasks(tasks, cfg, day)
+    templates = [t for t in tasks.templates(store_id) if t.active and not t.parent_id]
+    planned = [t for t in model.build_day(cfg, templates, day) if not t["parent_id"]]
+    shifts = []
+    for s in cfg.shifts:
+        rows = stored[s.id] or [t for t in planned if t["shift"] == s.id]
+        shifts.append({"id": s.id, "label": s.label, "due": s.due, **how[s.id],
+                       "post_at": due(cfg, day, s.id, rows, how[s.id]).isoformat() if rows else None,
+                       "summary": shift_summary(tasks, store_id, day, s.id, stored[s.id])})
+    sent = [p for p in tasks.docs.query(st.POSTS) if p["id"].startswith(f"{store_id}_") and p["id"].endswith("_duties")]
+    return {"store": store_id, "name": cfg.name, "date": day.isoformat(), "shifts": shifts,
+            "tasks": [{"id": t.id, "shift": t.shift, "title": t.title, "due": t.due,
+                       "today": model.due_on(t, day)} for t in templates],
+            "sent": sorted(({"shift": p["kind"], "at": p["at"]} for p in sent), key=lambda p: p["at"], reverse=True)[:30]}
+
+
+def shift_summary(tasks: svc.Tasks, store_id: str, day: datetime.date, shift_id: str,
+                  rows: list[dict] | None = None) -> dict | None:
+    """What the post says, as data. None when there is no list that day."""
+    cfg = tasks.store(store_id)
+    if rows is None:
+        rows = shift_tasks(tasks, cfg, day)[shift_id]
+    if not rows:
         return None
-    tz = ZoneInfo(cfg.tz)
-    at = datetime.datetime.fromisoformat(c["submitted_at"]).astimezone(tz)
-    who = _names(tasks, store_id).get(c.get("submitted_by") or "", "")
-    notes = c.get("notes") or {}
-    lines = [f"**Daily closing update · {_day_label(day)}**",
-             f"Sent{f' by {who}' if who else ''} at {at:%-I:%M %p}"]
-    if notes.get("shift"):
-        lines.append(f"Shift notes: {notes['shift']}")
-    lines.append(f"Running low: {notes.get('low') or 'None'} · Out of: {notes.get('out') or 'None'}")
-    if c.get("tips"):
-        lines.append(f"Tips: {c['tips']}")
-    items = c.get("items") or {}
-    for section, rows in _sections(cfg):
-        filled = [f"*   {i['name']}: {items[i['id']]}" for i in rows if items.get(i["id"])]
-        if filled:
-            lines += ["", f"**{section.upper()}**", *filled]
-    if c.get("photos"):
-        lines += ["", f"{len(c['photos'])} photo(s) in Store Tasks"]
-    return "\n".join(lines)
+    done = [t for t in rows if t["status"] == model.DONE]
+    left = sorted((t for t in rows if t["status"] != model.DONE), key=model.sort_key)
+    staff = {s["id"]: s for s in tasks.staff(store_id, include_inactive=True)}
+    counts = collections.Counter(t["completed_by"] for t in done if t.get("completed_by") in staff)
+    return {
+        "date": day.isoformat(), "shift": shift_id, "label": cfg.shift(shift_id).label,
+        "done": len(done), "total": len(rows), "left": [t["title"] for t in left[:LEFT_LISTED]],
+        "people": [{"name": " ".join(staff[sid]["name"].split()), "adp_name": staff[sid].get("adp_name") or "", "done": n}
+                   for sid, n in counts.most_common()],
+    }
 
 
-def _due(cfg: model.StoreConfig, shift_id: str, day: datetime.date) -> datetime.datetime:
-    end = datetime.time.fromisoformat(cfg.shift(shift_id).team_to)
-    return datetime.datetime.combine(day, end, ZoneInfo(cfg.tz)) + SUMMARY_DELAY
-
-
-def _mirrored_at(tasks: svc.Tasks, store_id: str) -> datetime.datetime | None:
-    last = (tasks.docs.get(st.JOBS, store_id) or {}).get("mirror")
-    return datetime.datetime.fromisoformat(last) if last else None
-
-
-def pending(tasks: svc.Tasks, store_id: str) -> list[tuple[str, str]]:
-    """``(post id, kind)`` due now and not yet posted. Reads no tasks."""
-    cfg = tasks.store(store_id)
-    if not channel(cfg):
-        return []
-    now = tasks.now()
-    day = cfg.today(now)
-    out = [(f"{store_id}_{day.isoformat()}_{s.id}", s.id) for s in cfg.shifts if now >= _due(cfg, s.id, day)]
-    c = tasks.count(store_id, day)
-    if c and c.get("submitted_at"):
-        out.append((f"{store_id}_{day.isoformat()}_count_{c['submitted_at']}", "count"))
-    return [(pid, kind) for pid, kind in out if tasks.docs.get(st.POSTS, pid) is None]
-
-
-def wants_mirror(tasks: svc.Tasks, store_id: str) -> bool:
-    """A ClickUp-owned day's shift summary waits (up to ``MIRROR_WAIT``) for a mirror run after the shift was due."""
+def publish_due(tasks: svc.Tasks, store_id: str) -> list[str]:
+    """Publish every summary due now and not sent yet; returns their ids."""
     cfg = tasks.store(store_id)
     now = tasks.now()
     day = cfg.today(now)
-    if cfg.generated(day):
-        return False
-    last = _mirrored_at(tasks, store_id)
-    return any(kind != "count" and (last is None or last < _due(cfg, kind, day)) and now < _due(cfg, kind, day) + MIRROR_WAIT
-               for _, kind in pending(tasks, store_id))
-
-
-def post_due(tasks: svc.Tasks, store_id: str, send) -> list[str]:
-    """Post every summary that is due. ``send(channel_id, markdown)`` posts one message."""
-    cfg = tasks.store(store_id)
-    if not channel(cfg):
-        return []  # a store without a ClickUp chat (Houston) has nowhere to post these
-    day = cfg.today(tasks.now())
+    how = settings(tasks, cfg)
     sent = []
-    for pid, kind in pending(tasks, store_id):
-        if kind != "count" and wants_mirror(tasks, store_id):
+    for shift_id, rows in shift_tasks(tasks, cfg, day).items():
+        if not rows or not how[shift_id]["enabled"]:
             continue
-        text = closing_update(tasks, store_id, day) if kind == "count" else shift_summary(tasks, store_id, day, kind)
-        if not text or not tasks.docs.create(st.POSTS, pid, {"id": pid, "kind": kind, "at": tasks.now().isoformat()}):
+        at = due(cfg, day, shift_id, rows, how[shift_id])
+        if not at <= now < at + TOO_LATE:
             continue
-        try:
-            send(channel(cfg), text)
+        pid = f"{store_id}_{day.isoformat()}_{shift_id}_duties"
+        if not tasks.docs.create(st.POSTS, pid, {"id": pid, "kind": shift_id, "at": now.isoformat()}):
+            continue
+        payload = {**shift_summary(tasks, store_id, day, shift_id, rows), "channel": how[shift_id]["channel_id"]}
+        if tasks.events.publish(ev.SHIFT_SUMMARY, store_id, payload):
             sent.append(pid)
-        except Exception as e:
-            log.error("store-tasks fail reason=summary_post store=%s post=%s err=%r", store_id, pid, e)
+        else:
+            tasks.docs.delete(st.POSTS, pid)
     return sent
 
 

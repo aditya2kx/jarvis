@@ -116,6 +116,23 @@ export default async function AutomationsPage() {
         </Link>
       )}
 
+      {can("duty-summaries") && (
+        <Link
+          href="/automations/duty-summaries"
+          className="block rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Card className="transition-colors hover:bg-muted/40">
+            <CardHeader>
+              <CardTitle className="text-base">Duty summaries (Slack)</CardTitle>
+              <p className="text-sm text-muted-foreground">
+                Opening, Shift Change and Closing progress with shoutouts → the store&apos;s Slack channel
+              </p>
+            </CardHeader>
+            <CardContent className="text-sm text-muted-foreground">Set each post&apos;s time and channel, and when tasks are due.</CardContent>
+          </Card>
+        </Link>
+      )}
+
       {!error && can("unavailability-reminder") && (
         <Link
           href="/automations/unavailability-reminder"

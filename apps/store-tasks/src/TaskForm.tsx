@@ -57,6 +57,7 @@ export function TaskForm({ boot, session, date, title, initial, once, onClose, o
   const [busy, setBusy] = useState(false);
   const set = (patch: TaskDraft) => setT((cur) => ({ ...cur, ...patch }));
   const shift = t.shift ?? boot.store.shifts[0].id;
+  const shiftDue = boot.store.shifts.find((s) => s.id === shift)?.due ?? "";
 
   useEffect(() => {
     if (!isManager) return;
@@ -83,6 +84,7 @@ export function TaskForm({ boot, session, date, title, initial, once, onClose, o
           order,
           title: t.title?.trim(),
           instructions: t.instructions?.trim(),
+          due: t.due || null,
           id: editingTemplate ? t.id : undefined,
         };
         const { template } = await api.saveTemplate(session.token, body);
@@ -100,6 +102,7 @@ export function TaskForm({ boot, session, date, title, initial, once, onClose, o
           instructions: t.instructions?.trim(),
           needs_photo: Boolean(t.needs_photo),
           shift,
+          due: t.due || null,
           assignee_id: t.assignee_id || null,
         });
         onSaved({ taskId: task.id, shift: task.shift, message: "Saved" });
@@ -108,6 +111,7 @@ export function TaskForm({ boot, session, date, title, initial, once, onClose, o
           title: (t.title ?? "").trim(),
           shift,
           date,
+          due: t.due || null,
           instructions: t.instructions?.trim(),
           assignee_id: t.assignee_id || null,
           needs_photo: Boolean(t.needs_photo),
@@ -131,7 +135,7 @@ export function TaskForm({ boot, session, date, title, initial, once, onClose, o
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Shift">
-            <select value={shift} onChange={(e) => set({ shift: e.target.value, parent_id: null })} className={inputClass}>
+            <select value={shift} onChange={(e) => set({ shift: e.target.value, parent_id: null, due: null })} className={inputClass}>
               {boot.store.shifts.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.label}
@@ -163,6 +167,10 @@ export function TaskForm({ boot, session, date, title, initial, once, onClose, o
             </Field>
           )}
         </div>
+
+        <Field label="Due by">
+          <Input type="time" value={t.due || shiftDue} onChange={(e) => set({ due: e.target.value || null })} className="max-w-40" />
+        </Field>
 
         {isManager ? (
           <RepeatFields value={repeat} onChange={setRepeat} date={date} allowOnce={!editingTemplate} />

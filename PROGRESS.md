@@ -2,6 +2,12 @@
 
 The step gave up after one failed load, which failed most nightly runs from 2026-12-12 to 12-22. It now starts over from the dashboard, up to 3 tries in the same login. RUNBOOK § Timecard report fails to load in ADP.
 
+## 2026-12-25 — Store Tasks: duty summaries in Slack for Austin and Houston (Issue #645)
+
+ClickUp's AI agent used to post opening, shift change and closing progress with shoutouts. Store Tasks now does it in each store's Slack running channel, 30 minutes after the shift's last task is due. That needed a due time per task, which the 2026-12-07 cutover had dropped: "Due by" in the task form, and `admin due-times` restores ClickUp's (Houston copies Austin's, moved to its hours). The "past due" alert, the "closing count sent" and "new task" posts, and the ClickUp draft posts are gone, so the bot posts only summaries on its own. Times, channels and due times are set in Operator Console → Automations → Duty summaries.
+
+Found on the way: the bot was never in Houston's running channel, so every Houston post had failed since at least Dec 1 and Pub/Sub retried each for a week. The bridge now drops events over an hour old and does not retry errors that need a person.
+
 ## 2026-12-23 — Labor: every unavailability change now applies to ADP (Issue #431)
 
 **Changes to ADP** used to apply only *approve*; deny, add, edit and delete failed with "do it in ADP". The apply job now does all five and confirms each by re-reading ADP. ADP has no Edit for unavailability, so an edit adds the new entry and then deletes the old one; when one ADP entry covers more than the change (a date range, "Daily"), the days to keep are added back first. In the console, one day's entry now changes only that date, and editing an ongoing weekly entry no longer sets its end date to the last week ADP was read. `CONSOLE_ADP_UNAVAIL_WRITE` is on.

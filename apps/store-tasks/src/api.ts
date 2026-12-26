@@ -172,6 +172,8 @@ export interface Feedback extends FeedbackNew {
 
 export interface Template extends Repeat {
   id: string;
+  /** Its own due time (HH:MM). Null or absent = when its shift is due. */
+  due?: string | null;
   shift: string;
   title: string;
   instructions: string;
@@ -381,7 +383,7 @@ export const api = {
   updateTask: (
     token: string,
     id: string,
-    body: { title?: string; instructions?: string; needs_photo?: boolean; shift?: string; assignee_id?: string | null },
+    body: { title?: string; instructions?: string; needs_photo?: boolean; shift?: string; due?: string | null; assignee_id?: string | null },
   ) => call<Task>("PATCH", `/v1/tasks/${id}`, { token, body }),
   setPhotoRule: (token: string, task_ids: string[], needs_photo: boolean) =>
     call<{ tasks: Task[] }>("POST", "/v1/tasks/photo-rule", { token, body: { task_ids, needs_photo } }),
@@ -415,7 +417,7 @@ export const api = {
     }
     return url;
   },
-  addTask: (token: string, body: { title: string; shift: string; date: string; instructions?: string; assignee_id?: string | null; needs_photo?: boolean }) =>
+  addTask: (token: string, body: { title: string; shift: string; date: string; due?: string | null; instructions?: string; assignee_id?: string | null; needs_photo?: boolean }) =>
     call<Task>("POST", "/v1/tasks", { token, body }),
   count: (token: string, date: string) =>
     call<{ count: Count | null; yesterday: Record<string, string>; yesterday_date: string }>("GET", `/v1/counts/${date}`, { token }),

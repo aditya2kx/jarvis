@@ -90,6 +90,7 @@ export const ACCESS_PAGES = [
     href: "/automations",
     sections: [
       { id: "team-pulse", label: "Team pulse" },
+      { id: "duty-summaries", label: "Duty summaries" },
       { id: "unavailability-reminder", label: "Unavailability reminder" },
       { id: "monthly-recognition", label: "Monthly recognition" },
     ],

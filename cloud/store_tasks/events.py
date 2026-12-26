@@ -18,7 +18,7 @@ log = logging.getLogger("store_tasks")
 TASK_COMPLETED = "task.completed"
 TASK_REOPENED = "task.reopened"
 TASK_CREATED = "task.created"
-SHIFT_INCOMPLETE = "shift.incomplete"
+SHIFT_SUMMARY = "shift.summary"
 COUNT_SUBMITTED = "count.submitted"
 
 
@@ -29,11 +29,12 @@ class Events:
         self.sent: list[dict] = []
         self._session: AuthorizedSession | None = None
 
-    def publish(self, kind: str, store: str, payload: dict) -> None:
+    def publish(self, kind: str, store: str, payload: dict) -> bool:
+        """True once the event is handed over. A failure is logged, never raised."""
         event = {"type": kind, "store": store, **payload}
         if not self.topic:
             self.sent.append(event)
-            return
+            return True
         try:
             if self._session is None:
                 creds, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/pubsub"])
@@ -47,6 +48,8 @@ class Events:
                 timeout=10,
             )
             r.raise_for_status()
+            return True
         except Exception as e:
             # A lost notification must not fail the tick that caused it.
             log.error("store-tasks fail reason=event_publish type=%s store=%s err=%r", kind, store, e)
+            return False

@@ -22,7 +22,6 @@ MAX_HISTORY_DAYS = 62
 MAX_PHOTO_BYTES = 8 * 1024 * 1024
 MAX_VIDEO_BYTES = 30 * 1024 * 1024  # under Cloud Run's 32 MiB request limit
 VIDEO_TYPES = ("video/mp4", "video/quicktime", "video/webm")
-ALERT_GRACE_MINUTES = 30
 PHOTO_TYPES = ("image/jpeg", "image/png", "image/webp", "image/heic")
 RECENT_PHOTOS = 8  # per task definition: what the last few days' photos looked like
 MAX_COMMENT = 2000
@@ -485,6 +484,19 @@ class Tasks:
         return {"weekdays": weekdays, "month_days": month_days, "every_weeks": every,
                 "start_date": start, "end_date": end}
 
+    @staticmethod
+    def _due(cfg: model.StoreConfig, shift_id: str, value: str | None) -> str | None:
+        """A task's own due time as HH:MM. None when blank or the same as its shift's, so it follows the shift."""
+        if not value:
+            return None
+        try:
+            m = model.minutes(value)
+        except ValueError:
+            m = -1
+        if not 0 <= m < 24 * 60:
+            raise Invalid("the due time is HH:MM")
+        return None if m == model.minutes(cfg.shift(shift_id).due) else f"{m // 60:02d}:{m % 60:02d}"
+
     def save_template(self, store_id: str, data: dict, by: str) -> model.Template:
         cfg = self.store(store_id)
         today = cfg.today(self.now())
@@ -506,6 +518,8 @@ class Tasks:
             instructions=(data.get("instructions") or "").strip(), order=float(data.get("order") or 0),
             parent_id=parent_id, needs_photo=bool(data.get("needs_photo")),
             active=bool(data.get("active", True)), **self._schedule(data, today),
+            # A form that does not know about due times must not wipe one.
+            due=self._due(cfg, data["shift"], data["due"] if "due" in data else (cur or {}).get("due")),
         )
         stamp = self.now().isoformat()
         if cur:
@@ -522,6 +536,13 @@ class Tasks:
         if cur:
             self._follow_edit(cfg, t, today, stamp)
         return t
+
+    def set_due(self, store_id: str, template_id: str, due: str | None, by: str) -> model.Template:
+        """Change only when a recurring task is due (the console's Duty summaries page)."""
+        cur = self.docs.get(st.TEMPLATES, template_id)
+        if cur is None or cur.get("store") != store_id:
+            raise NotFound("template")
+        return self.save_template(store_id, {**cur, "due": due}, by)
 
     def delete_template(self, store_id: str, template_id: str, by: str) -> None:
         """Stop a recurring task from today on. History and finished days are kept."""
@@ -584,7 +605,7 @@ class Tasks:
                 elif tpl is t:
                     self.docs.set(st.TASKS, task["id"], {
                         "title": t.title, "instructions": t.instructions, "needs_photo": t.needs_photo,
-                        "order": t.order, "shift": t.shift, "due_at": model.due_at(cfg, t.shift, day),
+                        "order": t.order, "shift": t.shift, "due_at": model.due_at(cfg, t.shift, day, t.due),
                         "updated_at": stamp}, merge=True)
 
     # ── days ────────────────────────────────────────────────────────────────
@@ -658,7 +679,7 @@ class Tasks:
                 continue
             t["title"] = tpl.title
             if t["shift"] != tpl.shift:
-                t["shift"], t["due_at"] = tpl.shift, model.due_at(cfg, tpl.shift, day)
+                t["shift"], t["due_at"] = tpl.shift, model.due_at(cfg, tpl.shift, day, tpl.due)
         kept = [t for t in tasks if t["id"] not in stopped and t.get("parent_id") not in stopped]
         return sorted(kept, key=lambda t: (t["shift"], *model.sort_key(t)))
 
@@ -731,7 +752,7 @@ class Tasks:
                 t["title"] = tpl.get("title") or t["title"]
                 if tpl.get("shift") and t["shift"] != tpl["shift"]:
                     t["shift"] = tpl["shift"]
-                    t["due_at"] = model.due_at(cfg, tpl["shift"], datetime.date.fromisoformat(t["date"]))
+                    t["due_at"] = model.due_at(cfg, tpl["shift"], datetime.date.fromisoformat(t["date"]), tpl.get("due"))
         return t
 
     def _trial(self, t: dict) -> dict:
@@ -950,7 +971,7 @@ class Tasks:
         t = {"id": tid, "store": store_id, "date": day.isoformat(), "shift": shift.id, "title": title,
              "instructions": (data.get("instructions") or "").strip(), "order": 1000.0,
              "template_id": None, "parent_id": None, "needs_photo": bool(data.get("needs_photo")),
-             "due_at": model.due_at(cfg, shift.id, day), "status": model.OPEN,
+             "due_at": model.due_at(cfg, shift.id, day, self._due(cfg, shift.id, data.get("due"))), "status": model.OPEN,
              "assignee_id": data.get("assignee_id") or None, "completed_by": None, "completed_at": None,
              "note": "", "photos": [], "comments": [], "source": data.get("source") or "oneoff",
              "created_by": by,
@@ -998,7 +1019,10 @@ class Tasks:
         if data.get("shift"):
             shift = cfg.shift(data["shift"])
             patch["shift"] = shift.id
-            patch["due_at"] = model.due_at(cfg, shift.id, datetime.date.fromisoformat(t["date"]))
+        if data.get("shift") or "due" in data:
+            sid = patch.get("shift", t["shift"])
+            patch["due_at"] = model.due_at(cfg, sid, datetime.date.fromisoformat(t["date"]),
+                                           self._due(cfg, sid, data.get("due")))
         if "assignee_id" in data:
             aid = data.get("assignee_id") or None
             if aid:
@@ -1286,7 +1310,7 @@ class Tasks:
         self.docs.set(st.FEEDBACK, fid, patch, merge=True)
         return {**f, **patch}
 
-    # ── history and alerts ──────────────────────────────────────────────────
+    # ── history ──────────────────────────────────────────────────
 
     def history(self, store_id: str, start: datetime.date, end: datetime.date) -> list[dict]:
         cfg = self.store(store_id)
@@ -1312,31 +1336,6 @@ class Tasks:
             out.append({"date": day.isoformat(), "shifts": shifts, "people": people})
             day += datetime.timedelta(days=1)
         return out
-
-    def check_shifts(self, store_id: str) -> list[dict]:
-        """Publish one ``shift.incomplete`` per shift that is past due + grace with open tasks."""
-        cfg = self.store(store_id)
-        now = self.now()
-        day = cfg.today(now)
-        tasks = clickup_only(cfg, day, self._stored(cfg, day))
-        sent = []
-        for s in cfg.shifts:
-            due = datetime.datetime.fromisoformat(model.due_at(cfg, s.id, day))
-            if now < due + datetime.timedelta(minutes=ALERT_GRACE_MINUTES):
-                continue
-            open_tasks = [t for t in tasks if t["shift"] == s.id and t["status"] != model.DONE]
-            if not open_tasks:
-                continue
-            alert_id = f"{store_id}_{day.isoformat()}_{s.id}"
-            if not self.docs.create(st.ALERTS, alert_id, {"id": alert_id, "at": now.isoformat()}):
-                continue
-            total = sum(1 for t in tasks if t["shift"] == s.id)
-            payload = {"date": day.isoformat(), "shift": s.id, "label": s.label, "open": len(open_tasks),
-                       "total": total,
-                       "titles": [t["title"] for t in sorted(open_tasks, key=model.sort_key)][:10]}
-            self.events.publish(ev.SHIFT_INCOMPLETE, store_id, payload)
-            sent.append(payload)
-        return sent
 
     # ── scheduled jobs ──────────────────────────────────────────────────────
 

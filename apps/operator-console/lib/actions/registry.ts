@@ -85,6 +85,9 @@ export const MUTATING_ACTIONS = [
   { name: "previewTeamPulseAction", page: "automations", heavy: null, access: ["automations:team-pulse"] },
   { name: "postTeamPulseOnceAction", page: "automations", heavy: null, access: ["automations:team-pulse"] },
   // Unavailability reminder (Issue #381)
+  { name: "saveDutySummariesAction", page: "automations", heavy: null, access: ["automations:duty-summaries"] },
+  { name: "previewDutySummaryAction", page: "automations", heavy: null, access: ["automations:duty-summaries"] },
+  { name: "testDutySummaryAction", page: "automations", heavy: null, access: ["automations:duty-summaries"] },
   { name: "saveReminderConfigAction", page: "automations", heavy: null, access: ["automations:unavailability-reminder"] },
   { name: "previewReminderAction", page: "automations", heavy: null, access: ["automations:unavailability-reminder"] },
   { name: "sendReminderOnceAction", page: "automations", heavy: null, access: ["automations:unavailability-reminder"] },

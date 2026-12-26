@@ -158,7 +158,7 @@ nightly inventory (BHAGA) ──GET /internal/stores/<s>/closing-counts──▶
   duplicates no row (Austin's 2026-12-07 count came in through ClickUp). Each field carries its
   form `section`; the ingest keeps only `Bases` (the Fruit section's "Mango" is boxes, not tubs).
   Bases are entered as `tubs + %` (e.g. `38+20%` → 38.2 tubs: whole tubs plus the open tub's fill).
-- **Events.** `task.completed`, `task.reopened`, `task.created`, `shift.incomplete`,
+- **Events.** `task.completed`, `task.reopened`, `task.created`, `shift.summary`,
   `count.submitted` on Pub/Sub. A failed publish is logged and never fails the tick.
 
 ## Access
@@ -202,7 +202,7 @@ marks the task (`trial`); every mirror keeps ClickUp's own state on it (`clickup
 merges rather than overwrites (`svc.merge_clickup`): ClickUp's tick or assignee wins when ClickUp
 has one, and an open or unassigned ClickUp task never undoes what was done in the app. Nothing is
 put back afterwards. Managers and named staff can add one-day tasks on ClickUp days; they stay here
-and never go to ClickUp. Shift summaries and missed-task alerts read ClickUp's tasks only, as
+and never go to ClickUp. Duty summaries read ClickUp's tasks only, as
 ClickUp has them (`svc.clickup_only`), and the closing count to inventory stays ClickUp's.
 Earlier days stay read-only.
 
@@ -226,8 +226,7 @@ python3 -m cloud.store_tasks.admin photo-sizes --store palmetto      # thumbnail
 ```
 
 A store with no ClickUp (Houston) skips the mirror: seed it with its `cutover_date` already set,
-copy another store's task list and closing-count fields, then add people. Its shift summaries are
-not posted anywhere (they go to a ClickUp chat).
+copy another store's task list and closing-count fields, then add people.
 
 ```bash
 python3 -m cloud.store_tasks.admin seed --store houston
@@ -276,7 +275,7 @@ A new store: add `stores/<id>.json`, run `seed`, add people, add its iPad's Goog
 - **One-time setup:** `bash cloud/store_tasks/provision.sh` (service account, database,
   bucket, topic, secrets). Run `python3 scripts/gcp_access_probe.py` first.
 - **Schedule:** one Cloud Scheduler job, `store-tasks-tick`, every 10 minutes →
-  `POST /internal/tick` (late-shift alerts every call, schedule copy hourly, ClickUp mirror
+  `POST /internal/tick` (duty summaries every call, schedule copy hourly, ClickUp mirror
   two-hourly until cutover).
 - **Failures** log one line starting `store-tasks fail reason=…` with the store and cause.
 - **Local run:** `STORE_TASKS_BACKEND=memory` uses in-memory storage; tests use the same.
@@ -286,23 +285,30 @@ python3 -m pytest cloud/store_tasks cloud/store_tasks_slack -q
 cd apps/store-tasks && npm test && npm run build
 ```
 
-## ClickUp chat summaries
+## Duty summaries
 
-With `clickup.summary_channel` in `stores/<id>.json` (today the operator's private
-`#jarvis-drafts`) and `CLICKUP_PAT` set, the tick posts (`summaries.py`):
+Three posts a day in each store's Slack running channel, as ClickUp's AI agent used to send
+(`summaries.py` decides when and what, the Slack bridge words and posts it): tasks done and left,
+shoutouts (ticks per person), and the first five tasks still to do.
 
-| When | Post |
-|---|---|
-| 30 min after the shift's crew window ends (`team_to`: opening 08:30, shift change 15:30, closing 22:00) | Done of total, shoutouts (ticks per person), what is still open, steps left unticked under a ticked task, done without the photo it needs |
-| A closing count is sent (or sent again) | Who and when, notes, then every field under the closing form's sections |
+- **Settings:** Operator Console → Automations → Duty summaries, per store and shift: on or off, when
+  (minutes after the last task is due, or a set time), the Slack channel, and each task's due time;
+  also preview, a test to `#palmetto-app-drafts`, and what was sent. Saved here in `summary_settings`
+  (last 20 versions kept) through `GET|PUT /internal/stores/<s>/duty-summaries`; the console gets
+  channels and wording from the bridge (`GET /internal/channels`, `POST /internal/summary`).
+- **When:** unless changed there, 30 minutes after the last task on that shift's list is due, checked
+  by the 10-minute tick. A task added with a later due time moves the post.
+- **Due times:** a repeating or one-day task can have its own ("Due by" in the task form); without
+  one it is due when its shift is. `admin due-times --store palmetto` lists the times ClickUp had
+  (lost at the 2026-12-07 cutover); `--store houston --from palmetto` copies them by title, moved by
+  the gap between the stores' shift times. `--apply` saves.
+- **No post** when nobody opened the day's list (closed), or when it would be over 2 hours late.
+- **Once:** recorded in `posts` (`<store>_<date>_<shift>_duties`) before publishing; the record is
+  removed if publishing fails, so the next tick tries again.
+- **Tags:** a person is @tagged when exactly one Slack account has their first and last name (or
+  their ADP name); otherwise their plain name shows. Headlines are a fixed set picked by progress.
 
-Before cutover a shift summary waits for a ClickUp mirror run after the shift was due (the
-tick starts one), at most an hour. Each post is recorded in `posts` before sending, so it is
-sent once; a failed send logs `store-tasks fail reason=summary_post`.
-
-The closing count follows the ClickUp form: its sections and order come from ClickUp's own
-"Daily Closing Update" post (`admin count-sections`); fields are matched by name and that
-day's values, so the two "Mango" fields (a base, a fruit) land in the right section.
+`admin count-sections` still reads the closing form's sections from ClickUp's old closing updates.
 
 ## Slack
 
@@ -313,7 +319,7 @@ Change the app by editing the manifest and pushing it with `apps.manifest.update
 configuration token from api.slack.com/apps); the icon is `apps/store-tasks/public/icon-512.png`,
 uploaded on the app's Basic Information page. Secrets: `store-tasks-slack-bot-token`,
 `store-tasks-slack-signing-secret` and `store-tasks-slack-channels` (JSON
-`{"houston": "C0CLVRS97NC"}`); the deploy workflow deploys the bridge once they exist. Then add
+`{"houston": "C0CLVRS97NC", "palmetto": "C0CMU7EC3JQ"}`); the deploy workflow deploys the bridge once they exist. Then add
 a Pub/Sub push subscription on `store-tasks-events` to
 `<bridge url>/events?token=<store-tasks-push-token>`. The Houston channels are private, so the
 bot is invited (`/invite @Palmetto Texas Operator`) rather than joining. The same bot token posts
@@ -321,10 +327,13 @@ Houston's BHAGA automations (`skills/slack_chat`).
 
 | In Slack | Result |
 |---|---|
-| A shift is 30 minutes past due with open tasks | One post in the store channel listing them |
-| The closing count is sent | One post with the notes (out of, running low, shift notes) |
+| 30 minutes after a shift's last task is due | The duty summary (above) |
 | `/task closing: wipe the front door` | A one-off task on today's closing list |
 | Message → ⋯ → "Make this a task" | The message becomes a task; a reply in the thread confirms |
+
+Nothing else posts on its own: closing counts and new tasks are still published as events, but the
+bridge ignores them (`format_event`). An event older than an hour is dropped rather than posted late. An error a retry cannot fix (the bot
+is not in the channel) is logged once as `store-tasks-slack fail reason=post` and not retried.
 
 ## Cost
 

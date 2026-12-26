@@ -3448,9 +3448,17 @@ gcloud logging read 'resource.labels.service_name="store-tasks-api" AND textPayl
   `admin manager --store <id> --name "<name>"`), then add their own Google account on each store's
   Sign-in page (or `admin account --store <id> --email … --staff "<name>"`). The second store is
   added to the same account; removing it there leaves their other stores and their Google sign-in.
-- **No shift alerts before a store opens:** each "past due" alert is sent once per store, day and
-  shift (`shift_alerts/<store>_<date>_<shift>`). Creating those docs ahead of time for the days
-  before opening holds them back (done for Houston through 2026-11-29; soft opening 2026-11-30).
+- **Duty summary settings:** Operator Console `/automations/duty-summaries` (on/off, time, channel and
+  task due times per store; preview; test to drafts). The page needs `STORE_TASKS_API_URL`,
+  `STORE_TASKS_SLACK_URL` and `STORE_TASKS_INTERNAL_TOKEN` on `operator-console`; its service account
+  (`887772634501-compute@`) must be able to read `store-tasks-internal-token`. "Data unavailable" on the
+  page means one of those is missing. A channel is offered only once the bot has been invited to it.
+- **Duty summaries (Slack):** opening, shift change and closing, 30 minutes after the shift's last
+  task is due. Missing one? Check that the store is in `store-tasks-slack-channels`, that the bot is in
+  the channel (`store-tasks-slack fail reason=post … channel_not_found` means invite it), and that
+  someone opened that day's list. To move a post, change a task's "Due by". To stop a store's posts,
+  take it out of the secret and redeploy the bridge. Clear stuck events with
+  `gcloud pubsub subscriptions seek store-tasks-slack-push --time=$(date -u +%Y-%m-%dT%H:%M:%SZ)`.
 - **Closing counts missing from inventory:** the nightly reads them when the store profile has
   `"closing_source": "store_tasks"` and the job has `STORE_TASKS_API_URL` and
   `STORE_TASKS_INTERNAL_TOKEN`; otherwise it still reads the ClickUp form. Houston reads Store Tasks
@@ -3476,9 +3484,8 @@ gcloud logging read 'resource.labels.service_name="store-tasks-api" AND textPayl
   Austin profile has `"closing_source": "store_tasks"` and the `bhaga-daily-refresh` job carries
   `STORE_TASKS_API_URL` + `STORE_TASKS_INTERNAL_TOKEN` (set in `deploy.yml`). The feed also returns
   counts mirrored from ClickUp (under their ClickUp task id) — without that, Austin's 2026-12-07
-  count (sent in ClickUp) was fetched as 0 tasks and had to be backfilled (#599). Austin shift/count
-  Slack posts need its channel added to `store-tasks-slack-channels`
-  (`{"houston": "...", "palmetto": "..."}`); until then Austin alerts are silent.
+  count (sent in ClickUp) was fetched as 0 tasks and had to be backfilled (#599). Austin's
+  Slack posts need its channel in `store-tasks-slack-channels` (`{"houston": "...", "palmetto": "..."}`).
   Earlier ClickUp days stay read-only history.
 - **Rotating the internal token:** add a secret version, redeploy (the workflow re-reads it and
   updates the scheduler job header).

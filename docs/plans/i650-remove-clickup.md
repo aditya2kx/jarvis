@@ -47,6 +47,8 @@ secrets / jobs / schedulers / webhooks / buckets / tables, Houston gift cards.
    says so. Thread per store per month; results read only from people's replies. A month whose ledger
    rows carry pre-Slack recipient ids (`lib/recognition/issue.ts:61` `issuedBeforeSlack`) is never
    issued again.
+   Operator follow-up: each month's missing threads open automatically on the daily 08:00 CT
+   team-pulse kick (`agents/bhaga/scripts/recognition_threads.py`); a failed channel read posts nothing.
 7. **Console to Slack** goes through the Store Tasks bridge (`cloud/store_tasks_slack/app.py:315-336`):
    `GET /internal/users`, `GET /internal/messages`, `POST /internal/message`, internal-token auth
    (`STORE_TASKS_SLACK_URL`, `STORE_TASKS_INTERNAL_TOKEN`). No new IAM grant. The token reaches only

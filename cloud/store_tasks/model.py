@@ -103,6 +103,7 @@ class Template:
     month_days: tuple[int, ...] = ()  # days of the month (LAST_DAY allowed); replaces ``weekdays``
     start_date: str | None = None  # first and last day it can appear, inclusive
     end_date: str | None = None
+    due: str | None = None  # HH:MM local; None = when its shift is due
 
     @staticmethod
     def from_dict(d: dict) -> "Template":
@@ -113,6 +114,7 @@ class Template:
             needs_photo=bool(d.get("needs_photo")), active=d.get("active", True),
             every_weeks=int(d.get("every_weeks") or 1), month_days=tuple(sorted(d.get("month_days") or ())),
             start_date=d.get("start_date") or None, end_date=d.get("end_date") or None,
+            due=d.get("due") or None,
         )
 
     def to_dict(self) -> dict:
@@ -121,7 +123,7 @@ class Template:
                 "weekdays": list(self.weekdays), "parent_id": self.parent_id,
                 "needs_photo": self.needs_photo, "active": self.active,
                 "every_weeks": self.every_weeks, "month_days": list(self.month_days),
-                "start_date": self.start_date, "end_date": self.end_date}
+                "start_date": self.start_date, "end_date": self.end_date, "due": self.due}
 
 
 def _monday(day: datetime.date) -> datetime.date:
@@ -147,8 +149,9 @@ def task_id(store: str, day: datetime.date, template_id: str) -> str:
     return f"{store}_{day.isoformat()}_{template_id}"
 
 
-def due_at(store: StoreConfig, shift_id: str, day: datetime.date) -> str:
-    m = minutes(store.shift(shift_id).due)
+def due_at(store: StoreConfig, shift_id: str, day: datetime.date, due: str | None = None) -> str:
+    """When a task is due: its own time when it has one, else its shift's."""
+    m = minutes(due or store.shift(shift_id).due)
     local = datetime.datetime.combine(day, datetime.time(m // 60, m % 60), ZoneInfo(store.tz))
     return local.isoformat()
 
@@ -168,7 +171,7 @@ def build_day(store: StoreConfig, templates: list[Template], day: datetime.date)
             "shift": t.shift, "title": t.title, "instructions": t.instructions, "order": t.order,
             "template_id": t.id,
             "parent_id": task_id(store.id, day, t.parent_id) if t.parent_id else None,
-            "needs_photo": t.needs_photo, "due_at": due_at(store, t.shift, day),
+            "needs_photo": t.needs_photo, "due_at": due_at(store, t.shift, day, t.due),
             "status": OPEN, "assignee_id": None, "completed_by": None, "completed_at": None,
             "note": "", "photos": [], "source": "generated",
         })

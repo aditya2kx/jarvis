@@ -1,3 +1,7 @@
+## 2026-12-26 — Store Tasks: duty summaries link to the list, tag everyone, and credit the right person (Issue #648)
+
+First day live showed three gaps. A finished list had no link, and the link only opened the front page: every post now opens its store, day and list. Six of the people ADP employs were not tagged because Slack knows them by another name: each person now has one saved Slack account, never shared, linked hourly by name or picked in Manage → People, which lists anyone unmatched on either side. Austin's opening credited one person with a task that had been switched to a colleague two seconds after the tick: reassigning a done task now moves the credit.
+
 ## 2026-12-25 — Payroll: premium pay rules — a higher rate for everyone on chosen dates (Issue #642)
 
 `/payroll` → **Premium pay** sets a rate everyone earns at least on given dates (Dec 24–25: Austin $18.25, Houston $17.25), with history. The nightly pays max(base, rate) and the solo premium does not stack; the ADP draft keys each rate as its own line. RUNBOOK § Premium pay rules.
@@ -5,6 +9,12 @@
 ## 2026-12-23 — Nightly: the ADP Timecard step retries when ADP fails to serve the report
 
 The step gave up after one failed load, which failed most nightly runs from 2026-12-12 to 12-22. It now starts over from the dashboard, up to 3 tries in the same login. RUNBOOK § Timecard report fails to load in ADP.
+
+## 2026-12-25 — Store Tasks: duty summaries in Slack for Austin and Houston (Issue #645)
+
+ClickUp's AI agent used to post opening, shift change and closing progress with shoutouts. Store Tasks now does it in each store's Slack running channel, 30 minutes after the shift's last task is due. That needed a due time per task, which the 2026-12-07 cutover had dropped: "Due by" in the task form, and `admin due-times` restores ClickUp's (Houston copies Austin's, moved to its hours). The "past due" alert, the "closing count sent" and "new task" posts, and the ClickUp draft posts are gone, so the bot posts only summaries on its own. Times, channels and due times are set in Operator Console → Automations → Duty summaries.
+
+Found on the way: the bot was never in Houston's running channel, so every Houston post had failed since at least Dec 1 and Pub/Sub retried each for a week. The bridge now drops events over an hour old and does not retry errors that need a person.
 
 ## 2026-12-23 — Labor: every unavailability change now applies to ADP (Issue #431)
 

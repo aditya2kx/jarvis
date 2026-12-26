@@ -23,8 +23,8 @@ consume its events. See cloud/store_tasks/README.md.
     GET /v1/shop-codes, PUT /v1/shop-code and /v1/shop-codes/<store>  manager shop codes (plaintext; omit code to issue)
     /v1/projects[/<id> (+ /parse, /items, /items/<id>/notes, /members)]   private projects, by Google account (members)
     POST /webhooks/clickup/<s>/<list> ClickUp change (signed with that webhook's secret)
-    POST /internal/tick              scheduled: alerts, shared-shift sync, ClickUp webhooks + mirror, chat summaries
-    POST /internal/stores/<s>/check-shifts | mirror | sync-shifts | tasks, GET …/closing-counts
+    POST /internal/tick              scheduled: shared-shift sync, ClickUp webhooks + mirror, duty summaries
+    POST /internal/stores/<s>/mirror | sync-shifts | tasks, GET|PUT …/duty-summaries, GET …/closing-counts
 """
 
 from __future__ import annotations
@@ -41,9 +41,8 @@ from flask import Flask, Response, g, jsonify, redirect, request
 
 from skills.google_signin import access, identity
 
-from skills.clickup_chat import runner as clickup_chat
 
-from cloud.store_tasks import auth, clickup_import, clickup_webhooks, notify, shared_sync, summaries
+from cloud.store_tasks import auth, clickup_import, clickup_webhooks, notify, shared_sync, slack_people, summaries
 from cloud.store_tasks import service as svc
 from cloud.store_tasks import tracker as tr
 from cloud.store_tasks import store as st
@@ -500,6 +499,17 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
     def save_staff():
         return jsonify(staff=svc.public_staff(tasks.save_staff(g.store, body(), g.staff["sid"])))
 
+    @app.get("/v1/slack-people")
+    @manager_required
+    def slack_accounts():
+        """Slack accounts to pick from, and who is left without a match on either side."""
+        try:
+            members = slack_people.read_members(g.store)
+        except Exception as e:
+            log.error("store-tasks fail reason=slack_people store=%s err=%r", g.store, e)
+            raise svc.Invalid("Slack could not be read. Try again in a minute.")
+        return jsonify(slack_people.overview(tasks, g.store, members))
+
     @app.post("/v1/staff/<staff_id>/pin")
     @manager_required
     def set_pin(staff_id: str):
@@ -594,10 +604,20 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
 
     # ── internal (Cloud Scheduler, nightly pipeline) ────────────────────────
 
-    @app.post("/internal/stores/<store_id>/check-shifts")
+    @app.get("/internal/stores/<store_id>/duty-summaries")
     @internal_required
-    def check_shifts(store_id: str):
-        return jsonify(alerts=tasks.check_shifts(store_id))
+    def duty_summaries(store_id: str):
+        day = request.args.get("date")
+        return jsonify(summaries.overview(tasks, store_id, day_arg(day) if day else tasks.store(store_id).today(tasks.now())))
+
+    @app.put("/internal/stores/<store_id>/duty-summaries")
+    @internal_required
+    def save_duty_summaries(store_id: str):
+        b = body()
+        by = f"console:{b.get('by') or 'operator'}"
+        for tid, due in (b.get("due") or {}).items():
+            tasks.set_due(store_id, tid, due, by)
+        return jsonify(shifts=summaries.save_settings(tasks, store_id, b.get("shifts") or {}, by))
 
     @app.post("/internal/stores/<store_id>/tasks")
     @internal_required
@@ -629,20 +649,23 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
     @app.post("/internal/tick")
     @internal_required
     def tick():
-        """The one scheduled entry point: alerts every call, shared data hourly, ClickUp mirror until
-        cutover (sooner when a shift summary waits for fresh ClickUp data), then due chat summaries."""
+        """The one scheduled entry point: shared data hourly, ClickUp mirror until cutover,
+        then the duty summaries that are due."""
         out = {}
         chat = bool(os.environ.get("CLICKUP_PAT"))
         root = os.environ.get("STORE_TASKS_PUBLIC_URL") or request.url_root.replace("http://", "https://", 1)
         for store_doc in tasks.docs.query(st.STORES):
             sid = store_doc["id"]
-            out[sid] = {"alerts": len(tasks.check_shifts(sid))}
+            out[sid] = {}
             for job, every, run in (("sync_shifts", SYNC_EVERY, shared_sync.sync),
+                                    ("slack_people", SYNC_EVERY, slack_people.link),
                                     ("webhooks", WEBHOOKS_EVERY, lambda t, s: clickup_webhooks.ensure(t, s, root)),
                                     ("mirror", MIRROR_EVERY, clickup_import.mirror)):
-                if job != "sync_shifts" and not (store_doc.get("clickup") and chat):
+                if job == "slack_people" and not os.environ.get("STORE_TASKS_SLACK_URL"):
                     continue
-                if not (tasks.job_due(sid, job, every) or (job == "mirror" and summaries.wants_mirror(tasks, sid))):
+                if job in ("webhooks", "mirror") and not (store_doc.get("clickup") and chat):
+                    continue
+                if not tasks.job_due(sid, job, every):
                     continue
                 started = tasks.now()
                 try:
@@ -656,8 +679,11 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
                     out[sid]["inbox"] = clickup_webhooks.drain(tasks, sid)
                 except Exception as e:
                     log.error("store-tasks fail reason=inbox store=%s err=%r", sid, e)
-            if chat:
-                out[sid]["posted"] = summaries.post_due(tasks, sid, clickup_chat.post_message)
+            try:
+                out[sid]["summaries"] = summaries.publish_due(tasks, sid)
+            except Exception as e:  # one store's trouble must not stop the other's
+                log.error("store-tasks fail reason=summaries store=%s err=%r", sid, e)
+                out[sid]["summaries"] = "failed"
         return jsonify(out)
 
     return app

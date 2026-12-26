@@ -34,4 +34,10 @@ describe("offline tick queue", () => {
     const shown = applyPending({ tasks: [task("a")] } as Day, q);
     expect([shown.tasks[0].status, shown.tasks[0].assignee_id]).toEqual(["done", "s3"]);
   });
+
+  it("moves the credit when a done task is reassigned", () => {
+    const assign = { ...tick("a", "assign"), assignee_id: "s3" };
+    expect(applyPending({ tasks: [task("a", "done")] } as Day, [assign]).tasks[0].completed_by).toBe("s3");
+    expect(applyPending({ tasks: [task("a")] } as Day, [assign]).tasks[0].completed_by).toBeNull();
+  });
 });

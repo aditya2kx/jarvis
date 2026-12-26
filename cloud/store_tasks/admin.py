@@ -7,6 +7,8 @@
     python3 -m cloud.store_tasks.admin account --store houston --email a@b.com --staff "First Last"  # a@b.com already in palmetto: adds houston to its switcher
     python3 -m cloud.store_tasks.admin copy-templates --from palmetto --store houston
     python3 -m cloud.store_tasks.admin cutover --store palmetto --date 2026-12-01
+    python3 -m cloud.store_tasks.admin due-times --store palmetto [--apply]
+    python3 -m cloud.store_tasks.admin due-times --store houston --from palmetto [--apply]
     python3 -m cloud.store_tasks.admin photo-rules --store palmetto [--apply]
     python3 -m cloud.store_tasks.admin count-sections --store palmetto --channel 8cr6661-737
     python3 -m cloud.store_tasks.admin link-templates --store palmetto
@@ -80,11 +82,46 @@ def copy_templates(tasks: svc.Tasks, src: str, store_id: str) -> int:
     return len(ids)
 
 
+def due_times(tasks: svc.Tasks, store_id: str, src: str | None = None) -> list[dict]:
+    """Each recurring task's own due time, where it differs from what is set now: the last one ClickUp
+    had for it, or (``src``) the same task's in another store, moved by the gap between the two
+    stores' shift due times (Austin prep due 4 h after opening is due 4 h after opening here too)."""
+    cfg = tasks.store(store_id)
+    mine = [t for t in tasks.templates(store_id) if t.active]
+    found: dict[str, int] = {}
+    if src:
+        other = tasks.store(src)
+        theirs = {(t.shift, t.title.strip().lower()): t for t in tasks.templates(src) if t.active and t.due}
+        for t in mine:
+            twin = theirs.get((t.shift, t.title.strip().lower()))
+            if twin:
+                gap = model.minutes(cfg.shift(t.shift).due) - model.minutes(other.shift(t.shift).due)
+                found[t.id] = model.minutes(twin.due) + gap
+    else:
+        shifts = {t.id: t.shift for t in mine}
+        last: dict[str, dict] = {}
+        for task in tasks.docs.query(st.TASKS, store=store_id, source="clickup"):
+            tid = task.get("template_id")
+            if tid in shifts and task["shift"] == shifts[tid] and task.get("due_at") and task["date"] > last.get(tid, {}).get("date", ""):
+                last[tid] = task
+        for tid, task in last.items():
+            at = datetime.datetime.fromisoformat(task["due_at"]).astimezone(ZoneInfo(cfg.tz))
+            found[tid] = at.hour * 60 + at.minute
+    out = []
+    for t in mine:
+        m = found.get(t.id)
+        if m is None or not 0 <= m < 24 * 60 or m == model.minutes(t.due or cfg.shift(t.shift).due):
+            continue
+        out.append({"id": t.id, "shift": t.shift, "title": t.title, "step": bool(t.parent_id),
+                    "was": t.due or cfg.shift(t.shift).due, "due": f"{m // 60:02d}:{m % 60:02d}"})
+    return sorted(out, key=lambda r: (r["shift"], r["due"], r["title"]))
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("seed", "manager", "account", "cutover", "photo-rules", "count-sections", "link-templates",
-                 "photo-sizes", "project", "project-defaults", "copy-templates"):
+                 "photo-sizes", "project", "project-defaults", "copy-templates", "due-times"):
         sp = sub.add_parser(name)
         if name == "project-defaults":
             sp.add_argument("--id", required=True, help="the project's address: /p/<id>")
@@ -103,6 +140,9 @@ def main(argv: list[str] | None = None) -> int:
             sp.add_argument("--pin", help="for the shop device; omit for a manager who signs in with Google")
         if name == "copy-templates":
             sp.add_argument("--from", dest="src", required=True, help="the store whose tasks are copied")
+        if name == "due-times":
+            sp.add_argument("--from", dest="src", help="copy from this store by task title; omit to read ClickUp history")
+            sp.add_argument("--apply", action="store_true", help="save them; without it, only list them")
         if name == "account":
             sp.add_argument("--email", required=True, help="Google account allowed to sign in")
             sp.add_argument("--staff", help="the person this account belongs to; omit for a shared store account")
@@ -178,6 +218,14 @@ def main(argv: list[str] | None = None) -> int:
             if args.apply and not r["needs_photo"]:
                 cur = tasks.docs.get(st.TEMPLATES, r["id"])
                 tasks.save_template(args.store, {**cur, "needs_photo": True}, "photo-rules")
+    elif args.cmd == "due-times":
+        rows = due_times(tasks, args.store, args.src)
+        for r in rows:
+            print(f"{r['shift']:<12} {r['was']} -> {r['due']}  {'  step: ' if r['step'] else ''}{r['title'][:70]}")
+            if args.apply:
+                cur = tasks.docs.get(st.TEMPLATES, r["id"])
+                tasks.save_template(args.store, {**cur, "due": r["due"]}, "due-times")
+        print(f"{'set' if args.apply else 'would set'} {len(rows)} due times in {args.store}")
     elif args.cmd == "link-templates":
         # Each ClickUp task points at its recurring definition (how-to, examples), and each definition
         # gets the latest photos ClickUp holds for it ("photos from earlier days").

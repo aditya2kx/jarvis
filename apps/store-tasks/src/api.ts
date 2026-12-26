@@ -9,6 +9,8 @@ export interface Staff {
   active: boolean;
   has_pin: boolean;
   adp_name: string;
+  /** Their Slack account; no two people share one. */
+  slack_id: string | null;
   /** Active in ADP: the only people a task can be given to. */
   assignable: boolean;
 }
@@ -172,6 +174,8 @@ export interface Feedback extends FeedbackNew {
 
 export interface Template extends Repeat {
   id: string;
+  /** Its own due time (HH:MM). Null or absent = when its shift is due. */
+  due?: string | null;
   shift: string;
   title: string;
   instructions: string;
@@ -279,6 +283,13 @@ export interface Project {
   device: string | null;
 }
 
+/** Slack accounts to link people to, and who has no match: staff ids, and accounts in the store's channel. */
+export interface SlackPeople {
+  accounts: { id: string; name: string }[];
+  people: string[];
+  strangers: string[];
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -381,7 +392,7 @@ export const api = {
   updateTask: (
     token: string,
     id: string,
-    body: { title?: string; instructions?: string; needs_photo?: boolean; shift?: string; assignee_id?: string | null },
+    body: { title?: string; instructions?: string; needs_photo?: boolean; shift?: string; due?: string | null; assignee_id?: string | null },
   ) => call<Task>("PATCH", `/v1/tasks/${id}`, { token, body }),
   setPhotoRule: (token: string, task_ids: string[], needs_photo: boolean) =>
     call<{ tasks: Task[] }>("POST", "/v1/tasks/photo-rule", { token, body: { task_ids, needs_photo } }),
@@ -415,7 +426,7 @@ export const api = {
     }
     return url;
   },
-  addTask: (token: string, body: { title: string; shift: string; date: string; instructions?: string; assignee_id?: string | null; needs_photo?: boolean }) =>
+  addTask: (token: string, body: { title: string; shift: string; date: string; due?: string | null; instructions?: string; assignee_id?: string | null; needs_photo?: boolean }) =>
     call<Task>("POST", "/v1/tasks", { token, body }),
   count: (token: string, date: string) =>
     call<{ count: Count | null; yesterday: Record<string, string>; yesterday_date: string }>("GET", `/v1/counts/${date}`, { token }),
@@ -441,6 +452,7 @@ export const api = {
     call<{ template: Template }>("POST", "/v1/templates", { token, body }),
   staff: (token: string) => call<{ staff: Staff[] }>("GET", "/v1/staff", { token }),
   saveStaff: (token: string, body: Partial<Staff>) => call<{ staff: Staff }>("POST", "/v1/staff", { token, body }),
+  slackPeople: (token: string) => call<SlackPeople>("GET", "/v1/slack-people", { token }),
   setPin: (token: string, id: string, pin: string) => call<{ ok: true }>("POST", `/v1/staff/${id}/pin`, { token, body: { pin } }),
   accounts: (token: string) => call<{ accounts: Account[] }>("GET", "/v1/accounts", { token }),
   saveAccount: (token: string, body: { email: string; label?: string; staff_id?: string | null }) =>

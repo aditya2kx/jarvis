@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { cardKey, issueForRecipient, type IssueDeps, type Recipient } from "@/lib/recognition/issue";
+import { cardKey, issuedBeforeSlack, issueForRecipient, type IssueDeps, type Recipient } from "@/lib/recognition/issue";
 import type { GiftCardRow } from "@/lib/recognition/store";
 
 const recipient: Recipient = {
   store: "palmetto",
   awardMonth: "2026-09",
-  clickupUserId: "3",
+  recipientId: "U0FAKE0003",
   award: "MVP",
   first: "Avery",
   last: "Stone",
@@ -141,5 +141,13 @@ describe("issueForRecipient", () => {
     const r = await issueForRecipient({ ...recipient, email: "nope", cardCents: 10_000 }, f.deps);
     expect(r.error).toContain("invalid email");
     expect(f.calls).toEqual([]);
+  });
+});
+
+describe("issuedBeforeSlack", () => {
+  it("blocks a month recorded under ids that are not Slack's", () => {
+    expect(issuedBeforeSlack([{ recipient_id: "95364402" }])).toBe(true);
+    expect(issuedBeforeSlack([{ recipient_id: "U0FAKE0003" }])).toBe(false);
+    expect(issuedBeforeSlack([])).toBe(false);
   });
 });

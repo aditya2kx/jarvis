@@ -155,3 +155,26 @@ def test_members_say_who_is_in_the_stores_channel(client, monkeypatch):
     assert client.get("/internal/members?store=palmetto").status_code == 401
     got = client.get("/internal/members?store=palmetto", headers={"Authorization": "Bearer internal-token-for-tests-012345"}).get_json()
     assert [(m["id"], m["in_channel"]) for m in got["members"]] == [("U1", False), ("U2", True)]
+
+
+INTERNAL = "internal-token-for-tests-0123456789"
+
+
+def test_console_posts_and_reads_only_with_the_internal_token(client, monkeypatch):
+    monkeypatch.setenv("STORE_TASKS_INTERNAL_TOKEN", INTERNAL)
+    auth = {"Authorization": f"Bearer {INTERNAL}"}
+    pages = {"conversations.history": {"messages": [{"ts": "1.0", "user": "U1", "text": "hello", "reply_count": 2},
+                                                    {"ts": "2.0", "user": "U9", "bot_id": "B1", "text": "bot"}]},
+             "conversations.replies": {"messages": [{"ts": "1.1", "user": "U2", "text": "reply", "thread_ts": "1.0"}]}}
+    monkeypatch.setattr(bridge, "_slack_get", lambda method, query: pages[method])
+    assert client.post("/internal/message", json={"channel": "C1", "text": "x"}).status_code == 401
+    assert client.get("/internal/messages?channel=C1").status_code == 401
+    assert client.get("/internal/users").status_code == 401
+    assert client.post("/internal/message", json={"channel": "C1", "text": " "}, headers=auth).status_code == 400
+    assert not client.calls["posts"]
+    client.post("/internal/message", json={"channel": "C1", "text": "hi", "thread_ts": "1.0"}, headers=auth)
+    assert client.calls["posts"] == [("C1", "hi", "1.0")]
+    top = client.get("/internal/messages?channel=C1", headers=auth).get_json()["messages"]
+    assert [(m["user"], m["reply_count"]) for m in top] == [("U1", 2), ("", 0)]
+    thread = client.get("/internal/messages?channel=C1&thread_ts=1.0", headers=auth).get_json()["messages"]
+    assert thread[0]["text"] == "reply"

@@ -12,11 +12,7 @@ import {
 import { formatDate } from "@/lib/format";
 import { DEFAULT_STORE } from "@/lib/auth/identity";
 import { AUTOMATION_ID } from "@/lib/automations/teamPulse";
-import {
-  listNamedChannels,
-  listWorkspaceMembers,
-  type ClickUpNamedOption,
-} from "@/lib/automations/clickup";
+import { SLACK_CHAT } from "@/lib/config/stores";
 import { TeamPulseEditor } from "./TeamPulseEditor";
 
 export const dynamic = "force-dynamic";
@@ -46,9 +42,6 @@ export default async function TeamPulsePage({
   let error: string | undefined;
   let cfg = null;
   let posts: Awaited<ReturnType<typeof listAutomationPosts>> = [];
-  let channels: ClickUpNamedOption[] = [];
-  let members: ClickUpNamedOption[] = [];
-  let clickupError: string | undefined;
   let periodOptions: PayPeriodOption[] = [];
   let reviewMeta: Awaited<ReturnType<typeof reviewBonusMetaForPeriod>> = null;
 
@@ -79,15 +72,6 @@ export default async function TeamPulsePage({
     }
   }
 
-  try {
-    [channels, members] = await Promise.all([
-      listNamedChannels(),
-      listWorkspaceMembers(),
-    ]);
-  } catch (e) {
-    clickupError = e instanceof Error ? e.message : String(e);
-  }
-
   const periodSelectOptions = periodOptions.map((o) => ({
     value: o.period_start,
     label: `${formatDate(o.period_start)} – ${formatDate(o.period_end)} · ${
@@ -99,7 +83,7 @@ export default async function TeamPulsePage({
     <div className="flex flex-col gap-4">
       <PageHeader
         title="Team pulse"
-        subtitle="ClickUp motivating leaderboard — schedule, template, and history"
+        subtitle="Slack review-bonus leaderboard — schedule, template, and history"
         right={
           periodSelectOptions.length ? (
             <FilterSelect
@@ -121,9 +105,7 @@ export default async function TeamPulsePage({
         <TeamPulseEditor
           initial={cfg}
           posts={posts}
-          channels={channels}
-          members={members}
-          clickupError={clickupError}
+          slack={SLACK_CHAT[DEFAULT_STORE]}
           reviewMeta={reviewMeta}
           selectedPeriodStart={selectedPeriodStart ?? ""}
           periodEnd={periodEnd}

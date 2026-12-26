@@ -1,14 +1,15 @@
 # slack_chat
 
 Post to the staff Slack workspace (palmettosuperfoods.slack.com) as the **Palmetto Texas Operator**
-bot — the Slack counterpart of `skills/clickup_chat` for stores whose crew chat is Slack (Houston).
+bot. Both stores' crew chat is Slack.
 Direct Web API calls, no SDK.
 
 | Function | What |
 |---|---|
-| `post_message(channel, markdown)` | `chat.postMessage`; converts ClickUp-style markdown (`**bold**`, `*   ` bullets, `@everyone`) to mrkdwn |
+| `post_message(channel, markdown)` | `chat.postMessage`; converts the templates' markdown (`**bold**`, `*   ` bullets, `@everyone`) to mrkdwn |
 | `open_dm(user_id)` | `conversations.open`, returns the DM channel id |
-| `list_members()` | Non-bot, non-deleted members as `{id, username, email}` (same shape as ClickUp members) |
+| `list_members()` | Non-bot, non-deleted members as `{id, username, email}` |
+| `match.mention_for(name, members)` | Payroll name → `<@id>`, else plain `@First Last` |
 | `mention(user_id)` / `to_mrkdwn(text)` | Helpers |
 
 Token: env `PALMETTO_SLACK_BOT_TOKEN`, else Secret Manager `store-tasks-slack-bot-token`

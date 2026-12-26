@@ -1,5 +1,6 @@
 import "server-only";
-import { dateParam, fq, intParam, mutate, q } from "./client";
+import { dateParam, fq, intParam, mutate, q, mutateStore } from "./client";
+import type { StoreId } from "@/lib/config/stores";
 import { logInventoryEdit } from "./editLog";
 import {
   AUTOMATION_BY,
@@ -1185,7 +1186,7 @@ export async function clearUsageDayOverride(
 
 /**
  * Current Qty override (Issue #240). vw_inventory_order_assistant applies it
- * until the next ClickUp closing for that base (migration 093, Issue #438).
+ * until the next closing count for that base (migration 093, Issue #438).
  */
 export async function setCurrentQtyOverride(
   store: string,
@@ -1216,7 +1217,7 @@ export async function setCurrentQtyOverride(
   });
 }
 
-/** Drop Current Qty override → ClickUp closing reading wins again. */
+/** Drop Current Qty override → closing-count reading wins again. */
 export async function clearCurrentQtyOverride(
   store: string,
   item: string,
@@ -1301,8 +1302,8 @@ export type AutomationUpsert = {
   hour_local: number;
   minute_local: number;
   timezone: string;
-  /** `drafts` (unavailability reminder): typed into `channel_id` through the ClickUp web app. `slack_*`: a Slack store. */
-  destination: "dm" | "channel" | "drafts" | SlackDestination;
+  /** `slack_drafts` | `slack_dm` | `slack_channel`; older values resolve to drafts. */
+  destination: SlackDestination;
   channel_id: string;
   dm_user_id: string;
   workspace_id: string;
@@ -1318,10 +1319,14 @@ export async function upsertAutomation(
   automationId: string,
   cfg: AutomationUpsert,
   by: string,
+  /** Set only for a row every store reads from one dataset. */
+  datasetStore?: StoreId,
 ): Promise<void> {
+  const write = (sql: string, params: Record<string, unknown>) =>
+    datasetStore ? mutateStore(datasetStore, sql, params) : mutate(sql, params);
   const followup = cfg.followup_template !== undefined;
   const lead = cfg.lead_weeks !== undefined;
-  await mutate(
+  await write(
     `MERGE ${fq("automations")} T
      USING (SELECT @store AS store, @id AS automation_id) S
      ON T.store = S.store AND T.automation_id = S.automation_id

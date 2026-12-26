@@ -1,4 +1,4 @@
-"""Store Tasks API — recurring shift checklists for the stores (replaces ClickUp tasks).
+"""Store Tasks API — recurring shift checklists for the stores (the stores' task app).
 
 Single responsibility: task definitions, daily lists, completions, closing counts, photos.
 Every /v1 call carries Google's signed sign-in header (the staff app sits behind Google sign-in
@@ -22,9 +22,8 @@ consume its events. See cloud/store_tasks/README.md.
     GET|POST /v1/templates (+ /order), /v1/staff, /v1/accounts, GET /v1/history, GET /v1/feedback   (manager)
     GET /v1/shop-codes, PUT /v1/shop-code and /v1/shop-codes/<store>  manager shop codes (plaintext; omit code to issue)
     /v1/projects[/<id> (+ /parse, /items, /items/<id>/notes, /members)]   private projects, by Google account (members)
-    POST /webhooks/clickup/<s>/<list> ClickUp change (signed with that webhook's secret)
-    POST /internal/tick              scheduled: shared-shift sync, ClickUp webhooks + mirror, duty summaries
-    POST /internal/stores/<s>/mirror | sync-shifts | tasks, GET|PUT …/duty-summaries, GET …/closing-counts
+    POST /internal/tick              scheduled: shared-shift sync, Slack accounts, duty summaries
+    POST /internal/stores/<s>/sync-shifts | tasks, GET|PUT …/duty-summaries, GET …/closing-counts
 """
 
 from __future__ import annotations
@@ -42,7 +41,7 @@ from flask import Flask, Response, g, jsonify, redirect, request
 from skills.google_signin import access, identity
 
 
-from cloud.store_tasks import auth, clickup_import, clickup_webhooks, notify, shared_sync, slack_people, summaries
+from cloud.store_tasks import auth, notify, shared_sync, slack_people, summaries
 from cloud.store_tasks import service as svc
 from cloud.store_tasks import tracker as tr
 from cloud.store_tasks import store as st
@@ -54,8 +53,6 @@ SESSION_HEADER = "X-Staff-Session"  # not Authorization: Google sign-in reads th
 DEVICE_HEADER = "X-Shop-Device"
 STORE_HEADER = "X-Store"  # which of a person's stores the request is for; absent = the account's home store
 SYNC_EVERY = datetime.timedelta(hours=1)
-MIRROR_EVERY = datetime.timedelta(hours=2)
-WEBHOOKS_EVERY = datetime.timedelta(hours=6)
 
 
 def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=None) -> Flask:
@@ -593,15 +590,6 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
     def history():
         return jsonify(days=tasks.history(g.store, day_arg(request.args["from"]), day_arg(request.args["to"])))
 
-    # ── ClickUp webhooks ────────────────────────────────────────────────────
-
-    @app.post("/webhooks/clickup/<store_id>/<list_id>")
-    def clickup_webhook(store_id: str, list_id: str):
-        h = clickup_webhooks.hook(tasks, store_id, list_id)
-        if h is None or not clickup_webhooks.signed(h["secret"], request.get_data(), request.headers.get("X-Signature", "")):
-            raise auth.AuthError("unauthorized")
-        return jsonify(clickup_webhooks.receive(tasks, store_id, list_id, request.get_json(silent=True) or {}))
-
     # ── internal (Cloud Scheduler, nightly pipeline) ────────────────────────
 
     @app.get("/internal/stores/<store_id>/duty-summaries")
@@ -634,12 +622,7 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
     @app.get("/internal/stores/<store_id>/closing-counts")
     @internal_required
     def closing_counts(store_id: str):
-        return jsonify(tasks=tasks.counts_as_clickup(store_id, request.args.get("since")))
-
-    @app.post("/internal/stores/<store_id>/mirror")
-    @internal_required
-    def mirror(store_id: str):
-        return jsonify(clickup_import.mirror(tasks, store_id))
+        return jsonify(tasks=tasks.closing_counts(store_id, request.args.get("since")))
 
     @app.post("/internal/stores/<store_id>/sync-shifts")
     @internal_required
@@ -649,21 +632,14 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
     @app.post("/internal/tick")
     @internal_required
     def tick():
-        """The one scheduled entry point: shared data hourly, ClickUp mirror until cutover,
-        then the duty summaries that are due."""
+        """The one scheduled entry point: shared data hourly, then the duty summaries that are due."""
         out = {}
-        chat = bool(os.environ.get("CLICKUP_PAT"))
-        root = os.environ.get("STORE_TASKS_PUBLIC_URL") or request.url_root.replace("http://", "https://", 1)
         for store_doc in tasks.docs.query(st.STORES):
             sid = store_doc["id"]
             out[sid] = {}
             for job, every, run in (("sync_shifts", SYNC_EVERY, shared_sync.sync),
-                                    ("slack_people", SYNC_EVERY, slack_people.link),
-                                    ("webhooks", WEBHOOKS_EVERY, lambda t, s: clickup_webhooks.ensure(t, s, root)),
-                                    ("mirror", MIRROR_EVERY, clickup_import.mirror)):
+                                    ("slack_people", SYNC_EVERY, slack_people.link)):
                 if job == "slack_people" and not os.environ.get("STORE_TASKS_SLACK_URL"):
-                    continue
-                if job in ("webhooks", "mirror") and not (store_doc.get("clickup") and chat):
                     continue
                 if not tasks.job_due(sid, job, every):
                     continue
@@ -674,11 +650,6 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
                 except Exception as e:
                     log.error("store-tasks fail reason=%s store=%s err=%r", job, sid, e)
                     out[sid][job] = "failed"
-            if chat and store_doc.get("clickup"):
-                try:
-                    out[sid]["inbox"] = clickup_webhooks.drain(tasks, sid)
-                except Exception as e:
-                    log.error("store-tasks fail reason=inbox store=%s err=%r", sid, e)
             try:
                 out[sid]["summaries"] = summaries.publish_due(tasks, sid)
             except Exception as e:  # one store's trouble must not stop the other's

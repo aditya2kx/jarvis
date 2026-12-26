@@ -1,7 +1,7 @@
 # Store Tasks
 
 Shift checklists for the stores (opening, shift change, closing), the closing count, and
-deep-clean photos. Replaces ClickUp tasks. Three deployables, one job each:
+deep-clean photos. The stores' task app. Three deployables, one job each:
 
 | Piece | Code | Runs as | Job |
 |---|---|---|---|
@@ -28,8 +28,7 @@ nightly inventory (BHAGA) ──GET /internal/stores/<s>/closing-counts──▶
   weekdays, photo needed). Each day's list is built from them the first time anyone opens
   the day. Document ids are `{store}_{date}_{template}`, so building twice changes nothing.
   A task that needs a photo cannot be marked done without one, by anyone — a manager who
-  wants an exception turns the requirement off for that task. `admin photo-rules` lists the
-  tasks ClickUp history says need one (the how-to asks for a photo, or photos on 3+ days).
+  wants an exception turns the requirement off for that task.
 - **One link, every kind of sign-in.** "Sign in with Google" on the one link goes to
   `/signin`, which hops through the Google-gated `store-tasks-app` (Cloud Run direct IAP, the same
   building blocks as the Operator Console: [`skills/google_signin/`](../../skills/google_signin/README.md)).
@@ -55,10 +54,10 @@ nightly inventory (BHAGA) ──GET /internal/stores/<s>/closing-counts──▶
   between services) and the API verifies it against the hop's audience. Calling the API without
   a device token or a Google sign-in is refused.
 - **Who is doing it.** Anyone signed in picks a person for a task, or for every unassigned
-  task on a list at once, as in ClickUp. Only people Active in the latest ADP directory
+  task on a list at once. Only people Active in the latest ADP directory
   snapshot (`adp_directory_status`) can be picked; the hourly sync sets `adp_active` on each
   person, adds anyone employed who is missing, and changes nothing if the snapshot is empty.
-  A ClickUp nickname is linked to its ADP name through the person's `adp_name`. Nothing is assigned
+  A nickname is linked to its ADP name through the person's `adp_name`. Nothing is assigned
   automatically. The ADP schedule (copied hourly from BigQuery into `shared_shifts`, so the
   tablet never waits on the warehouse; BigQuery stays the source) only puts the people
   scheduled today at the top of the picker. **Start / Mark done needs a person first** (store
@@ -93,8 +92,7 @@ nightly inventory (BHAGA) ──GET /internal/stores/<s>/closing-counts──▶
   built from today on (open, untouched tasks only). Duplicate on any task opens the form
   filled in from it, and a copied repeating task keeps its example photos.
 - **Order of work.** Each shift lists tasks in the order the crew does them (the definition
-  `order`, also applied to ClickUp-mirrored days). The starting order came from ClickUp tick
-  times; a manager moves a task up or down in Manage → Tasks (`POST /v1/templates/order`), which
+  `order`, also applied to how history days are shown). A manager moves a task up or down in Manage → Tasks (`POST /v1/templates/order`), which
   keeps the previous order in the template history and re-orders lists from today on.
 - **Finding a task.** "Find a task" above the list filters the shift by words in the title and
   offers a jump to other shifts that also match. A task with steps shows folded; "Show steps"
@@ -120,7 +118,7 @@ nightly inventory (BHAGA) ──GET /internal/stores/<s>/closing-counts──▶
   Unassigned with the Done filter, the side panel or sheet, done bar, who is doing it, notes; `People.tsx`
   picker, which picks several people on a project; `Photos.tsx` grid, viewer and Add photo), so both
   work alike. A task has the people doing it, store tags, an optional due date, points, photos and
-  notes, an optional priority (Urgent / High / Normal / Low, ClickUp's four), and Duplicate; it
+  notes, an optional priority (Urgent / High / Normal / Low), and Duplicate; it
   stays open until ticked, and Start marks it In progress (`started_by`) on the way; Undo on a tick goes
   back to In progress if it had been started.   Who is doing it is one choice — the tabs All / Mine / Unassigned / Person ▾ (`PersonSegment`; picking someone lights that
   segment and releases the others). The list also narrows by priority and by when work was done (`FilterSelect`,
@@ -147,16 +145,10 @@ nightly inventory (BHAGA) ──GET /internal/stores/<s>/closing-counts──▶
 - **Offline.** The app shell and the day are kept on the device. Ticks and assignments made
   offline queue on the device and send when the connection returns; a repeated tick is a
   no-op. Photos and notes need a connection.
-- **Closing count.** Same fields as the ClickUp form, including its photos. The nightly inventory job reads it
-  through `closing-counts`, which returns the ClickUp form-task shape plus `business_date` (the day
-  counted, so a count sent after midnight is not filed under the next day), so
-  `agents/bhaga/scripts/ingest_inventory.py` parses it unchanged. Switch a store with the
-  profile key `"closing_source": "store_tasks"` (default `clickup`). On a day ClickUp still runs,
-  a count sent here is kept as `source: "tryout"`: shown, never returned by `closing-counts`, and
-  replaced (with its photos) by the count the crew sends in ClickUp. Counts mirrored from ClickUp
-  are returned too, under their ClickUp task id, so a store switching mid-week loses no day and
-  duplicates no row (Austin's 2026-12-07 count came in through ClickUp). Each field carries its
-  form `section`; the ingest keeps only `Bases` (the Fruit section's "Mango" is boxes, not tubs).
+- **Closing count.** Includes its photos. The nightly inventory job reads it through
+  `closing-counts`: one record per count sent in the app, with `business_date` (the day counted)
+  and each field's `section`; the ingest keeps only `Bases` (the Fruit section's "Mango" is boxes,
+  not tubs). Counts from history days are already in inventory and are not served again.
   Bases are entered as `tubs + %` (e.g. `38+20%` → 38.2 tubs: whole tubs plus the open tub's fill).
 - **Events.** `task.completed`, `task.reopened`, `task.created`, `shift.summary`,
   `count.submitted` on Pub/Sub. A failed publish is logged and never fails the tick.
@@ -186,47 +178,25 @@ the API treats the account as that store's (`Tasks.account_in`), so roles, PIN-f
 sessions are per store. A change queued offline in one store still lands there after a switch (its
 session names the store). The shop device and shared accounts have only their own store.
 
-## Moving off ClickUp
+## History days and new stores
 
-`cutover_date` on the store decides who owns a day: before it, days are mirrored from
-ClickUp; from it on, days are built here and ClickUp is ignored.
-
-Every mirrored task is linked to its recurring definition (`template_id`), so it shows that
-definition's how-to, example media, photo rule and photos from earlier days. Definitions are
-edited here, not in ClickUp: from today on a ClickUp day shows each task's title and shift from
-its definition and drops tasks whose definition was stopped (unless someone already worked on
-them); the task sheet's **Edit task** edits the definition (`svc._as_defined`).
-
-Today and later ClickUp days are **used** in the app. The first tick, assignment, photo or note
-marks the task (`trial`); every mirror keeps ClickUp's own state on it (`clickup_state`) and
-merges rather than overwrites (`svc.merge_clickup`): ClickUp's tick or assignee wins when ClickUp
-has one, and an open or unassigned ClickUp task never undoes what was done in the app. Nothing is
-put back afterwards. Managers and named staff can add one-day tasks on ClickUp days; they stay here
-and never go to ClickUp. Duty summaries read ClickUp's tasks only, as
-ClickUp has them (`svc.clickup_only`), and the closing count to inventory stays ClickUp's.
-Earlier days stay read-only.
-
-ClickUp adds a recurring task's next copy only once the current one is due, so days ahead hold
-few ClickUp tasks. The day list fills them from the definitions as **planned** tasks
-(`source: "planned"`, `svc.planned`): computed on read, never stored, read-only, and replaced by
-ClickUp's copy (matched on `template_id`, else shift and title) as soon as the mirror has it.
+`cutover_date` on the store is the first day built here. Earlier days are **history**: everything
+stored for them stays viewable, shown with the task definition's current how-to, order and photo
+rule, and nothing about them can change (ticks, assignment, photos, notes, edits, one-day tasks
+and the closing count are refused). Stored records are never rewritten. A store with no
+`cutover_date` has no history.
 
 ```bash
 python3 -m cloud.store_tasks.admin seed --store palmetto            # store config from stores/<id>.json
-python3 -m cloud.store_tasks.clickup_import --store palmetto --all  # staff, templates, all history, counts, photos
-python3 -m cloud.store_tasks.verify_backfill --store palmetto       # counts and fields vs ClickUp
 python3 -m cloud.store_tasks.admin manager --store palmetto --name "First Last" --pin 123456
 python3 -m cloud.store_tasks.admin account --store palmetto --email ipad@example.com --label "Front iPad"
 python3 -m cloud.store_tasks.admin account --store palmetto --email me@example.com --staff "First Last"   # own account, no PIN
 python3 -m cloud.store_tasks.admin cutover --store palmetto --date 2026-12-01
-python3 -m cloud.store_tasks.admin photo-rules --store palmetto [--apply]   # tasks that need a photo, from ClickUp history
-python3 -m cloud.store_tasks.admin count-sections --store palmetto --channel 8cr6661-737   # closing-count sections, from ClickUp's latest closing update
-python3 -m cloud.store_tasks.admin link-templates --store palmetto   # link mirrored tasks to their definitions + earlier photos
-python3 -m cloud.store_tasks.admin photo-sizes --store palmetto      # thumbnail + screen-size copies of stored photos (Cloud Run job store-tasks-photo-sizes)
+python3 -m cloud.store_tasks.admin photo-sizes --store palmetto      # thumbnail + screen-size copies of stored photos
 ```
 
-A store with no ClickUp (Houston) skips the mirror: seed it with its `cutover_date` already set,
-copy another store's task list and closing-count fields, then add people.
+A new store: add `stores/<id>.json`, run `seed` with its `cutover_date` set, copy another
+store's task list and closing-count fields, then add people and its iPad's Google account.
 
 ```bash
 python3 -m cloud.store_tasks.admin seed --store houston
@@ -237,37 +207,9 @@ python3 -m cloud.store_tasks.admin account --store houston --email me@example.co
 ```
 
 Photos are served at `?size=thumb` (480 px) or `?size=view` (1600 px); copies live under
-`<store>/_sized/<size>/` and are made on first request when missing. ClickUp's originals (~8 MB)
+`<store>/_sized/<size>/` and are made on first request when missing. Originals (up to ~8 MB)
 are only sent for downloads. Latency target: p99 ≤ 500 ms per action (`/v1/days` reads in parallel;
 the API's startup probe `/health/ready` opens Firestore and Storage before an instance takes traffic).
-
-**ClickUp webhooks** (`clickup_webhooks.py`) keep it live: the API registers one webhook per
-configured list itself (every 6 hours it re-checks them and replaces any ClickUp suspended),
-keeping each signing secret in the `webhooks` collection. A change in ClickUp calls
-`/webhooks/clickup/<store>/<list>` (signature checked); the task's status and fields, or the
-closing count, update in seconds, and its comments and files follow on the next tick (inbox).
-Nothing here runs on a laptop or needs Cursor.
-
-Every import write is keyed by the ClickUp task id, so re-running is an upsert. Until
-cutover, as a net for anything a webhook missed, the scheduled tick re-mirrors the last three days every two hours: fields and status,
-then, for tasks ClickUp changed since they were last copied, comments with replies, photos,
-videos, documents and checklists (90 seconds of that per run; the rest on the next run; files
-over 100 MB are logged and left to `--files`).
-
-```bash
-python3 -m cloud.store_tasks.clickup_import --store palmetto --files   # everything on every task, once (hours; resumable)
-```
-
-`--files` also keeps each task's raw ClickUp JSON under `archive/<store>/clickup/` in the
-photo bucket (never served by the app). Templates are
-inferred from what ClickUp scheduled in the last 21 days; ClickUp lists every weekday's
-deep-clean item every day, here a "Tues: …" item shows on Tuesdays only.
-
-Moving `cutover_date` later (for example after a trial) removes the lists built here for the
-days handed back to ClickUp (one-day tasks added here stay); run `clickup_import --all` again
-afterwards to mirror those days.
-
-A new store: add `stores/<id>.json`, run `seed`, add people, add its iPad's Google account.
 
 ## Operate
 
@@ -275,8 +217,7 @@ A new store: add `stores/<id>.json`, run `seed`, add people, add its iPad's Goog
 - **One-time setup:** `bash cloud/store_tasks/provision.sh` (service account, database,
   bucket, topic, secrets). Run `python3 scripts/gcp_access_probe.py` first.
 - **Schedule:** one Cloud Scheduler job, `store-tasks-tick`, every 10 minutes →
-  `POST /internal/tick` (duty summaries every call, schedule copy and Slack account links hourly, ClickUp mirror
-  two-hourly until cutover).
+  `POST /internal/tick` (duty summaries every call, schedule copy and Slack account links hourly).
 - **Failures** log one line starting `store-tasks fail reason=…` with the store and cause.
 - **Local run:** `STORE_TASKS_BACKEND=memory` uses in-memory storage; tests use the same.
 
@@ -287,7 +228,7 @@ cd apps/store-tasks && npm test && npm run build
 
 ## Duty summaries
 
-Three posts a day in each store's Slack running channel, as ClickUp's AI agent used to send
+Three posts a day in each store's Slack running channel
 (`summaries.py` decides when and what, the Slack bridge words and posts it): tasks done and left,
 shoutouts (ticks per person), and the first five tasks still to do.
 
@@ -299,9 +240,8 @@ shoutouts (ticks per person), and the first five tasks still to do.
 - **When:** unless changed there, 30 minutes after the last task on that shift's list is due, checked
   by the 10-minute tick. A task added with a later due time moves the post.
 - **Due times:** a repeating or one-day task can have its own ("Due by" in the task form); without
-  one it is due when its shift is. `admin due-times --store palmetto` lists the times ClickUp had
-  (lost at the 2026-12-07 cutover); `--store houston --from palmetto` copies them by title, moved by
-  the gap between the stores' shift times. `--apply` saves.
+  one it is due when its shift is. `admin due-times --store houston --from palmetto` copies another
+  store's times by title, moved by the gap between the stores' shift times. `--apply` saves.
 - **No post** when nobody opened the day's list (closed), or when it would be over 2 hours late.
 - **Once:** recorded in `posts` (`<store>_<date>_<shift>_duties`) before publishing; the record is
   removed if publishing fails, so the next tick tries again.
@@ -314,8 +254,6 @@ shoutouts (ticks per person), and the first five tasks still to do.
   nobody; a manager picks the account on the person. Unlinked people are matched by name, else shown untagged.
 - **Credit** goes to the person the task is assigned to: reassigning a done task moves it (`Tasks.assign`).
   Headlines are a fixed set picked by progress.
-
-`admin count-sections` still reads the closing form's sections from ClickUp's old closing updates.
 
 ## Slack
 

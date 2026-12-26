@@ -18,7 +18,7 @@ End-to-end nightly flow:
        from BQ via render_raw_sheet_from_bq (non-fatal; BQ is canonical).
 
 DATA ARCHITECTURE — BigQuery is the SINGLE SOURCE OF TRUTH (read this first):
-    upstream portal (Square / ADP / ClickUp)
+    upstream portal (Square / ADP)
         → Playwright/API scrape (browser writes a transient export file to
           extracted/downloads/ — Square/ADP have no row API, so a local file is
           unavoidable; it is ephemeral scratch, never a source of truth)
@@ -39,7 +39,8 @@ DATA ARCHITECTURE — BigQuery is the SINGLE SOURCE OF TRUTH (read this first):
        config, daily, labor_daily, labor_weekly, labor_period,
        tip_alloc_period, tip_alloc_daily, period_summary.
        (Reads from raw sheets, NOT local files.)
-    8. Run process_reviews to fetch Google reviews from ClickUp, allocate
+    8. Run process_reviews: take new Google reviews from review_source (none
+       until Google Business Profile is connected), allocate
        bonuses, write google_reviews to BQ (primary), and rebuild
        review_bonus_period on the Model sheet.
        (Skippable via --skip-reviews; idempotent on rerun.)
@@ -2396,82 +2397,6 @@ def _run_adp_pipeline(
     return result
 
 
-def _run_review_fetch(
-    *,
-    store: str,
-    dry_run: bool,
-    since_override: str | None = None,
-) -> PipelineResult:
-    """Thread 3: Fetch ClickUp review messages and cache locally as JSON.
-
-    Does NOT do attribution — that requires punch data from raw sheets
-    and must run after write_raw_sheets + update_model_sheet.
-
-    Args:
-        since_override: YYYY-MM-DD string. When set (e.g. via --from/--to unified
-            window or --reviews-since), bypasses the BQ high-water mark and fetches
-            from this date forward. Allows historical review backfill.
-    """
-    from agents.bhaga.scripts.process_reviews import (  # noqa: PLC0415
-        REVIEW_CHANNEL_ID, CLICKUP_TEAM_ID, REVIEW_CHANNEL_NAME,
-        _load_profile as _load_review_profile,
-        _read_config_tab, _latest_review_ts_ms,
-        BONUS_START_DATE, CT as REVIEW_CT,
-        fetch_review_messages,
-    )
-
-    result = PipelineResult(name="review_fetch")
-    try:
-        if dry_run:
-            print("[review_fetch] DRY RUN — skipped.")
-            result.success = True
-            return result
-
-        profile = _load_review_profile(store)
-
-        # Resolve the ClickUp fetch start. Priority:
-        # 1. since_override (from --from/--to unified window or --reviews-since)
-        # 2. BQ high-water mark (google_reviews.max(post_ts_ct))
-        # 3. bonus_start_date fallback
-        if since_override:
-            since_dt = datetime.datetime.fromisoformat(since_override).replace(
-                tzinfo=REVIEW_CT,
-            ) if "T" in since_override else datetime.datetime.combine(
-                datetime.date.fromisoformat(since_override),
-                datetime.time.min,
-                tzinfo=REVIEW_CT,
-            )
-            since_ts_ms = int(since_dt.timestamp() * 1000) - 1
-            print(f"[review_fetch] since_override={since_override} → since_ts_ms={since_ts_ms}")
-        else:
-            # High-water mark now comes from google_reviews BQ (BQ-primary architecture).
-            latest_in_bq_ms = _latest_review_ts_ms()
-            if latest_in_bq_ms is not None:
-                since_ts_ms = latest_in_bq_ms
-            else:
-                bonus_start_dt = datetime.datetime.combine(
-                    BONUS_START_DATE, datetime.time.min, tzinfo=REVIEW_CT,
-                )
-                since_ts_ms = int(bonus_start_dt.timestamp() * 1000) - 1
-
-        msgs = fetch_review_messages(
-            since_ts_ms=since_ts_ms, max_pages=40,
-        )
-        print(f"[review_fetch] fetched {len(msgs)} messages from ClickUp")
-
-        cache_path = DOWNLOAD_DIR / "review-messages-prefetched.json"
-        cache_path.parent.mkdir(parents=True, exist_ok=True)
-        cache_path.write_text(json.dumps(msgs, default=str), encoding="utf-8")
-        result.artifacts["prefetched_messages"] = cache_path
-        result.success = True
-    except Exception as exc:  # noqa: BLE001
-        result.success = False
-        result.error = exc
-        print(f"[review_fetch] FAILED: {type(exc).__name__}: {exc}", file=sys.stderr)
-        traceback.print_exc(file=sys.stderr)
-    return result
-
-
 # ── OTP availability gate helpers ──────────────────────────────────
 #
 # These decide, BEFORE launching any browser, which portals this run will
@@ -2550,7 +2475,7 @@ def _execute_pipelines(
     will run, they are driven BACK-TO-BACK rather than concurrently so the
     operator gets one fresh code at a time (codes can't be told apart if two
     SMS land together, and the pending-portal lookup is single-valued). Any
-    non-OTP pipeline (review_fetch) still runs concurrently.
+    non-OTP pipeline still runs concurrently.
     """
     results: dict = {}
 
@@ -3042,14 +2967,14 @@ def _run_refresh(run_id: str) -> int:
     )
     _RUN_SUMMARY.update(refresh_date=refresh_date, store=args.store, dry_run=args.dry_run)
 
-    # Unavailability reminder draft (Issue #435): typed through the ClickUp web
-    # app so mentions are real chips; the webhook tick starts this mode.
+    # Unavailability reminder (Issue #435): the console's "Send now" and the Houston
+    # scheduler start this mode.
     reminder_mode = os.environ.get("BHAGA_UNAVAIL_REMINDER", "").strip()
     if reminder_mode:
         _RUN_SUMMARY["side_job"] = "unavailability-reminder"
         os.environ.setdefault("BHAGA_DATASTORE", "bigquery")
         from agents.bhaga.scripts import unavailability_reminder  # noqa: PLC0415
-        argv = ["--store", os.environ.get("BHAGA_STORE") or args.store, "--in-browser-job"]
+        argv = ["--store", os.environ.get("BHAGA_STORE") or args.store]
         if reminder_mode == "once":
             argv.append("--once")
         print(f"[unavailability-reminder] mode={reminder_mode} argv={argv}")
@@ -3513,10 +3438,9 @@ def _run_refresh(run_id: str) -> int:
         resolve_sheet_id("bhaga_model", profile)
         if "bhaga_model" in profile.get("google_sheets", {}) else ""
     )
-    # process_reviews reads Austin's ClickUp review channel; a store without its
-    # own channel in the profile must not ingest Austin's reviews.
-    if not (profile.get("clickup") or {}).get("review_channel") and not args.skip_reviews:
-        print(f"[review_fetch] SKIPPED — store={args.store} has no clickup.review_channel")
+    # Review bonuses are Austin's; a store with no review sheet in its profile has none.
+    if "bhaga_review_raw" not in profile.get("google_sheets", {}) and not args.skip_reviews:
+        print(f"[process_reviews] SKIPPED — store={args.store} has no review bonuses")
         args.skip_reviews = True
 
     # Pre-run review_bonus_period row count, for the post-rebuild semantic guard
@@ -3676,7 +3600,6 @@ def _run_refresh(run_id: str) -> int:
         "square_csv": None, "adp_timecard_xlsx": None, "adp_earnings_xlsx": None,
     }
     master_stats: dict[str, int] = {}
-    review_prefetch_path: pathlib.Path | None = None
 
     # ════════════════════════════════════════════════════════════════════
     # Phase 1: PARALLEL data gathering — Square, ADP, and review-fetch
@@ -3695,7 +3618,6 @@ def _run_refresh(run_id: str) -> int:
         step_already_done(refresh_date, "adp_reports")
         and _adp_timecard_loaded(args.store, refresh_date)
     )
-    needs_review_fetch = not args.skip_reviews
 
     if not needs_square and not args.skip_square and not needs_square_scrape:
         print("[square_transactions] SKIPPED — already covered through refresh_date.")
@@ -3814,15 +3736,6 @@ def _run_refresh(run_id: str) -> int:
             f"\n[adp_pipeline] SKIPPED — adp_reports marker done AND BQ load "
             f"receipt present for refresh_date={refresh_date.isoformat()}"
         )
-    if needs_review_fetch:
-        _rev_since_override = args.reviews_since or args.window_from
-        pipeline_specs["review_fetch"] = functools.partial(
-            _run_review_fetch,
-            store=args.store,
-            dry_run=args.dry_run,
-            since_override=_rev_since_override,
-        )
-
     results = _execute_pipelines(pipeline_specs, serialize_otp=serialize_otp)
 
     # Only a successful ADP pipeline in THIS execution guarantees exports on
@@ -3839,7 +3752,7 @@ def _run_refresh(run_id: str) -> int:
     otp_portal_failed = False
     for pipeline_name, pr in results.items():
         _RUN_SUMMARY.setdefault("source_pulls", []).append({
-            "source": {"review_fetch": "google_reviews"}.get(pipeline_name, pipeline_name),
+            "source": pipeline_name,
             "started_at_utc": pr.started_at_utc,
             "finished_at_utc": pr.finished_at_utc,
             "status": "success" if pr.success else "failed",
@@ -3931,8 +3844,6 @@ def _run_refresh(run_id: str) -> int:
             except Exception as mark_exc:  # noqa: BLE001
                 print(f"  [adp] WARN: marker write failed: {mark_exc}")
 
-        elif pipeline_name == "review_fetch":
-            review_prefetch_path = pr.artifacts.get("prefetched_messages")
 
     # OTP portals completed (or none were needed / they were skipped at the
     # cap): tear down the pending checkpoint so a same-day rerun doesn't think
@@ -4071,56 +3982,46 @@ def _run_refresh(run_id: str) -> int:
         if not ok:
             failures.append(("materialize_model_bq", val))
 
-    # Step: Google Review attribution (sequential, uses pre-fetched messages).
-    # Architecture rule: ALL data fetching happens in the parallel phase.
-    # process_reviews REQUIRES the pre-fetched JSON from review_fetch.
-    # If review_fetch failed or produced no file, process_reviews is skipped.
-    review_fetch_ok = "review_fetch" not in failed_steps
+    # Step: Google review bonuses. With no new reviews this writes nothing.
     process_reviews_ran = False
-    if not args.skip_reviews and raw_sheets_ok and review_fetch_ok:
-        if not review_prefetch_path or not review_prefetch_path.exists():
-            print("[process_reviews] SKIPPED — review_fetch produced no output file.")
-        else:
-            review_cmd = [
-                sys.executable, "-m", "agents.bhaga.scripts.process_reviews",
-                "--store", args.store,
-            ]
-            if args.no_slack:
-                review_cmd.append("--no-slack")
-            review_cmd.extend(["--prefetched-messages", str(review_prefetch_path)])
-            _rev_since = args.reviews_since or args.window_from
-            _rev_until = args.reviews_until or args.window_to
-            if _rev_since:
-                review_cmd.extend(["--since", _rev_since])
-            if _rev_until:
-                review_cmd.extend(["--until", _rev_until])
+    if not args.skip_reviews and raw_sheets_ok:
+        review_cmd = [
+            sys.executable, "-m", "agents.bhaga.scripts.process_reviews",
+            "--store", args.store,
+        ]
+        if args.no_slack:
+            review_cmd.append("--no-slack")
+        _rev_since = args.reviews_since or args.window_from
+        _rev_until = args.reviews_until or args.window_to
+        if _rev_since:
+            review_cmd.extend(["--since", _rev_since])
+        if _rev_until:
+            review_cmd.extend(["--until", _rev_until])
 
-            # process_reviews writes google_reviews to BQ (the system of record)
-            # via load_rows. It MUST run with BHAGA_DATASTORE=bigquery or the BQ
-            # client is None and the upsert silently no-ops (0 rows). Set it
-            # explicitly per-step like every other BQ-writing step — do NOT rely
-            # on the parent env (the sandbox job env doesn't set it globally).
-            review_env = {
-                **os.environ,
-                "BHAGA_DATASTORE": "bigquery",
-                "PYTHONUNBUFFERED": "1",
-            }
-            ok, val = run_step(
-                "process_reviews",
-                lambda: subprocess.run(
-                    review_cmd, cwd=str(PROJECT_ROOT), check=True, env=review_env,
-                ),
-                refresh_date=refresh_date,
-                dry_run=args.dry_run,
-            )
-            if not ok:
-                failures.append(("process_reviews", val))
-            else:
-                process_reviews_ran = True
+        # process_reviews writes google_reviews to BQ (the system of record)
+        # via load_rows. It MUST run with BHAGA_DATASTORE=bigquery or the BQ
+        # client is None and the upsert silently no-ops (0 rows). Set it
+        # explicitly per-step like every other BQ-writing step — do NOT rely
+        # on the parent env (the sandbox job env doesn't set it globally).
+        review_env = {
+            **os.environ,
+            "BHAGA_DATASTORE": "bigquery",
+            "PYTHONUNBUFFERED": "1",
+        }
+        ok, val = run_step(
+            "process_reviews",
+            lambda: subprocess.run(
+                review_cmd, cwd=str(PROJECT_ROOT), check=True, env=review_env,
+            ),
+            refresh_date=refresh_date,
+            dry_run=args.dry_run,
+        )
+        if not ok:
+            failures.append(("process_reviews", val))
+        else:
+            process_reviews_ran = True
     elif args.skip_reviews:
         print("[process_reviews] SKIPPED — --skip-reviews flag set.")
-    elif not review_fetch_ok:
-        print("[process_reviews] SKIPPED — review_fetch failed in parallel phase.")
     else:
         print("[process_reviews] SKIPPED — raw_sheets_ok=False (need fresh ADP punches).")
 
@@ -4290,7 +4191,10 @@ def _run_refresh(run_id: str) -> int:
         require_adp_period = _latest_closed_period_with_earnings(
             profile=profile, store=args.store, refresh_date=refresh_date,
         )
-        reviews_credited = process_reviews_ran and prev_review_bonus_rows > 0
+        # The survive-the-rebuild guard only applies when a rebuild can have happened.
+        from agents.bhaga.scripts.review_source import CONNECTED as _reviews_connected  # noqa: PLC0415
+
+        reviews_credited = process_reviews_ran and _reviews_connected and prev_review_bonus_rows > 0
         try:
             from core.datastore import read_query, fq as _fq  # noqa: PLC0415
 

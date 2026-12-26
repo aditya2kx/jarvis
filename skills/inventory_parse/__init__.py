@@ -1,1 +1,1 @@
-# skills/inventory_parse — parse ClickUp inventory free-text into canonical units
+# skills/inventory_parse — parse inventory count free-text into canonical units

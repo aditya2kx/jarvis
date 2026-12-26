@@ -1,7 +1,6 @@
 """Slack Web API client for the staff workspace (palmettosuperfoods.slack.com).
 
-Same shape as ``skills/clickup_chat`` so a store's automations can post to Slack
-instead of ClickUp: ``post_message``, ``open_dm``, ``list_members``.
+What a store's automations use to reach the crew: ``post_message``, ``open_dm``, ``list_members``.
 
 Token: ``PALMETTO_SLACK_BOT_TOKEN`` (Cloud Run secret mount), else Secret Manager
 ``store-tasks-slack-bot-token`` — the one Palmetto bot shared with the Store Tasks
@@ -51,7 +50,7 @@ def _call(method: str, *, token: str | None = None, payload: dict | None = None,
 
 
 def to_mrkdwn(text: str) -> str:
-    """ClickUp-flavoured markdown → Slack mrkdwn (bold, bullets, @everyone)."""
+    """The templates' markdown → Slack mrkdwn (bold, bullets, @everyone)."""
     text = re.sub(r"\*\*(.+?)\*\*", r"*\1*", text)
     text = re.sub(r"^\*\s{2,}", "• ", text, flags=re.M)
     return re.sub(r"@everyone\b", "<!channel>", text)

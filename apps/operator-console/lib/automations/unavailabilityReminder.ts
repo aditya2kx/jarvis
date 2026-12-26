@@ -8,8 +8,6 @@ export const REMINDER_DEFAULT_HOUR = 10;
 export const REMINDER_DEFAULT_LEAD_WEEKS = 4;
 export const REMINDER_MIN_LEAD_WEEKS = 2;
 export const REMINDER_MAX_LEAD_WEEKS = 8;
-/** Private #jarvis-drafts — only the operator is a member. */
-export const REMINDER_DRAFTS_CHANNEL_ID = "8cr6661-7217";
 const PUBLISH_WEEKDAY = 4; // Friday
 
 export const REMINDER_DEFAULT_TEMPLATE =

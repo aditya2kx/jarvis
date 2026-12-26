@@ -297,7 +297,7 @@ export function AdpScheduleFinalize({
       queued:
         to === "channel"
           ? "Posting to Shift Coverage in the background."
-          : "Sending your draft to #jarvis-drafts in the background.",
+          : "Sending your draft to #palmetto-app-drafts in the background.",
     });
     if (ack.ok) {
       setSheet(null);
@@ -352,7 +352,7 @@ export function AdpScheduleFinalize({
           <p className="text-xs text-muted-foreground">
             {toChannel
               ? "Re-reading open shifts from ADP, then posting to Shift Coverage (about 3 min)."
-              : "Re-reading open shifts from ADP, then sending your draft to #jarvis-drafts (about 3 min)."}{" "}
+              : "Re-reading open shifts from ADP, then sending your draft to #palmetto-app-drafts (about 3 min)."}{" "}
             Safe to leave or reload this page.
           </p>
         ) : null}

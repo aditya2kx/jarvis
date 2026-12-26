@@ -73,59 +73,42 @@ export function readStoreCookie(): StoreId | null {
 /** ADP RUN tenant from agents/bhaga/knowledge-base/store-profiles/palmetto.json adp_run.tenant_uuid */
 export const ADP_RUN_TENANT_UUID = "836d254c-789b-41b8-8052-d48a639e95d8";
 
+type SlackChannel = { id: string; name: string };
+
+const OPERATOR_SLACK_ID = "U0971TA8SLB";
+
 /**
- * Monthly recognition sources (Issue #369) — mirrors palmetto.json clickup.*_channel
- * and square.location_id. Gift cards are issued at the store's Square location.
+ * Crew chat — mirrors store-profiles/<store>.json `slack`. The Palmetto Texas Operator bot
+ * posts for it.
  */
-export const RECOGNITION: Record<
-  string,
+export const SLACK_CHAT: Record<
+  StoreId,
   {
-    recognitionChannelId: string;
-    runningChannelId: string;
-    coverageChannelId: string;
-    squareLocationId: string;
-    /** Draft + recap DMs go to this ClickUp user (same default as Team pulse). */
-    operatorClickupUserId: string;
-    /** "Reach out to …" in the post when gift cards are not emailed. */
-    leadClickupUserId: string;
+    teamId: string;
+    operatorUserId: string;
+    draftsChannel: SlackChannel;
+    runningChannel: SlackChannel;
+    coverageChannel: SlackChannel;
   }
 > = {
   palmetto: {
-    recognitionChannelId: "8cr6661-2837",
-    runningChannelId: "8cr6661-737",
-    coverageChannelId: "8cr6661-1617",
-    squareLocationId: "L9DDZF3CQS8AK",
-    operatorClickupUserId: "198109189",
-    leadClickupUserId: "95364402",
+    teamId: "TC5MS0JEA",
+    operatorUserId: OPERATOR_SLACK_ID,
+    draftsChannel: { id: "C0CLX9XK396", name: "palmetto-app-drafts" },
+    runningChannel: { id: "C0CMU7EC3JQ", name: "running-austin-mueller-palmetto" },
+    coverageChannel: { id: "C0CMNH6S146", name: "shifts-coverage-trade-austin-mueller" },
   },
-};
-
-type SlackChannel = { id: string; name: string };
-
-/**
- * Crew chat for stores on Slack — mirrors store-profiles/<store>.json `slack`. A store
- * missing here (Austin) is on ClickUp. The Palmetto Texas Operator bot posts for it.
- */
-export const SLACK_CHAT: Partial<
-  Record<
-    StoreId,
-    {
-      teamId: string;
-      operatorUserId: string;
-      draftsChannel: SlackChannel;
-      runningChannel: SlackChannel;
-      coverageChannel: SlackChannel;
-    }
-  >
-> = {
   houston: {
     teamId: "TC5MS0JEA",
-    operatorUserId: "U0971TA8SLB",
+    operatorUserId: OPERATOR_SLACK_ID,
     draftsChannel: { id: "C0CLX9XK396", name: "palmetto-app-drafts" },
     runningChannel: { id: "C0CLVRS97NC", name: "running-houston-heights-palmetto" },
     coverageChannel: { id: "C0CKZG0DLJJ", name: "shifts-coverage-trade-houston-heights" },
   },
 };
+
+/** Stores whose recognition gift cards the console issues (Square location set up for it). */
+export const RECOGNITION_GIFT_CARD_STORES: readonly StoreId[] = ["palmetto"];
 
 export function storeDisplayName(store: string): string {
   return STORE_DISPLAY[store] ?? store;

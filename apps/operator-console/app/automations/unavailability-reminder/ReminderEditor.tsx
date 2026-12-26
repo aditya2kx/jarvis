@@ -39,8 +39,7 @@ type Props = {
   initial: AutomationRow | null;
   posts: AutomationPostRow[];
   todayIso: string;
-  /** Set for a Slack store (Houston); null = ClickUp (Austin). */
-  slack: SlackChat | null;
+  slack: SlackChat;
 };
 
 const textareaClass =
@@ -61,8 +60,7 @@ export function ReminderEditor({ initial, posts, todayIso, slack }: Props) {
   const [slackDest, setSlackDest] = useState<SlackDestination>(() =>
     parseSlackDestination(initial?.destination),
   );
-  const drafts = slack ? false : !initial || initial.destination === "drafts";
-  const draftsLabel = slack ? slackDestinationLabel(slackDest, slack, "coverage") : null;
+  const draftsLabel = slackDestinationLabel(slackDest, slack, "coverage");
   const [template, setTemplate] = useState(initial?.template || REMINDER_DEFAULT_TEMPLATE);
   const [followup, setFollowup] = useState(
     initial?.followup_template || REMINDER_DEFAULT_FOLLOWUP,
@@ -77,7 +75,6 @@ export function ReminderEditor({ initial, posts, todayIso, slack }: Props) {
     [days, hour, minute],
   );
   const firstDay = days.length ? DAY_LABELS[Math.min(...days)] : "—";
-  const sendLabel = slack ? "Send now" : drafts ? "Send draft now" : "DM me now";
   const input = {
     enabled,
     days_of_week: days,
@@ -86,7 +83,7 @@ export function ReminderEditor({ initial, posts, todayIso, slack }: Props) {
     lead_weeks: leadWeeks,
     template,
     followup_template: followup,
-    ...(slack ? { destination: slackDest } : {}),
+    destination: slackDest,
   };
 
   function toggleDay(d: number) {
@@ -108,12 +105,8 @@ export function ReminderEditor({ initial, posts, todayIso, slack }: Props) {
 
   async function onSendNow() {
     await run(() => sendReminderOnceAction(), {
-      saving: drafts || slack ? "Starting…" : "Sending…",
-      done: slack
-        ? "Started — it lands in Slack in a few minutes (uses the saved destination)."
-        : drafts
-          ? "Started — the draft lands in #jarvis-drafts in a few minutes."
-          : "Sent to your DM.",
+      saving: "Starting…",
+      done: "Started — it lands in Slack in a few minutes (uses the saved destination).",
     });
   }
 
@@ -230,16 +223,14 @@ export function ReminderEditor({ initial, posts, todayIso, slack }: Props) {
             </div>
           </div>
           <p className="text-xs text-muted-foreground">
-            {slack ? "Checked hourly" : "Checked every 15 minutes"}; sends one message per day, at or after this time
-            {drafts ? ", typed into #jarvis-drafts so @mentions are real and copy-paste keeps them" : ""}.
+            Checked every 15 minutes; sends one message per day, at or after this time.
             Weeks ahead = how far the Friday publish reaches; the follow-up tags everyone with a week
             in that horizon (from the week after next) that has no ADP unavailability.
           </p>
         </CardContent>
       </Card>
 
-      {slack && (
-        <Card>
+      <Card>
           <CardHeader>
             <CardTitle className="text-base">Where to post</CardTitle>
           </CardHeader>
@@ -265,7 +256,6 @@ export function ReminderEditor({ initial, posts, todayIso, slack }: Props) {
             </p>
           </CardContent>
         </Card>
-      )}
 
       <Card>
         <CardHeader>
@@ -343,11 +333,11 @@ export function ReminderEditor({ initial, posts, todayIso, slack }: Props) {
           disabled={isPending}
           onClick={() => void onSendNow()}
         >
-          {sendLabel}
+          Send now
         </Button>
       </div>
       <p className="-mt-2 text-xs text-muted-foreground">
-        {sendLabel} sends today’s saved message{draftsLabel ? ` (${draftsLabel.toLowerCase()})` : ""} and counts as
+        Send now sends today’s saved message ({draftsLabel.toLowerCase()}) and counts as
         today’s send.
       </p>
       {(stage || error) && (
@@ -366,7 +356,7 @@ export function ReminderEditor({ initial, posts, todayIso, slack }: Props) {
             <pre className="whitespace-pre-wrap rounded-md bg-muted/50 p-3 text-sm">{preview.content}</pre>
             {preview.flagged.length > 0 && (
               <p className="text-xs text-muted-foreground">
-                {preview.flagged.length} tagged for a blank week in the horizon. In {slack ? "Slack" : "ClickUp"} each
+                {preview.flagged.length} tagged for a blank week in the horizon. In Slack each
                 becomes a real mention when a single member matches the name.
               </p>
             )}

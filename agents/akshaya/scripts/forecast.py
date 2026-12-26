@@ -4,7 +4,7 @@
 """
 AKSHAYA Inventory Forecasting — Phase 1: Correlation-based
 
-Correlates Square order volume with ClickUp daily inventory counts
+Correlates Square order volume with daily closing counts
 to estimate consumption rates and project days-of-supply.
 
 No recipe decomposition — purely statistical correlation between
@@ -24,12 +24,12 @@ KNOWLEDGE_BASE = WORKSPACE / "agents" / "akshaya" / "knowledge-base"
 GET_OPEN = WORKSPACE.parent / "get open"
 
 
-# --- Inventory Parsing (ClickUp free-text → numeric) ---
+# --- Inventory Parsing (closing-count free-text → numeric) ---
 
 def parse_inventory_value(raw: str) -> float | None:
     """Parse free-text inventory values like '23+60%' into a numeric estimate.
 
-    Patterns seen in ClickUp data:
+    Patterns seen in closing counts:
       - '23+60%'       → 23.6  (23 full packs + one at 60%)
       - '11'           → 11.0  (just a count)
       - '75%'          → 0.75  (percentage of one unit)
@@ -59,8 +59,8 @@ def parse_inventory_value(raw: str) -> float | None:
     return total if found_number else None
 
 
-def load_clickup_inventory(path: Path) -> dict[str, dict[str, float | None]]:
-    """Load ClickUp Form Submission data → {date_str: {ingredient: numeric_value}}"""
+def load_closing_inventory(path: Path) -> dict[str, dict[str, float | None]]:
+    """Load closing-count data → {date_str: {ingredient: numeric_value}}"""
     with open(path) as f:
         data = json.load(f)
 
@@ -258,13 +258,13 @@ def main():
     print("=" * 70)
 
     items_csv = GET_OPEN / "playground" / "items-2026-03-23-2026-04-12.csv"
-    clickup_json = KNOWLEDGE_BASE / "clickup-inventory-raw.json"
+    closing_json = KNOWLEDGE_BASE / "closing-inventory-raw.json"
 
     if not items_csv.exists():
         print(f"ERROR: Items CSV not found at {items_csv}")
         sys.exit(1)
-    if not clickup_json.exists():
-        print(f"ERROR: ClickUp inventory not found at {clickup_json}")
+    if not closing_json.exists():
+        print(f"ERROR: Closing inventory not found at {closing_json}")
         sys.exit(1)
 
     # Load data
@@ -278,8 +278,8 @@ def main():
     avg_daily = total_orders / len(order_dates) if order_dates else 0
     print(f"   Avg: {avg_daily:.1f} items/day")
 
-    print("\n2. Loading ClickUp inventory data...")
-    inventory = load_clickup_inventory(clickup_json)
+    print("\n2. Loading closing inventory data...")
+    inventory = load_closing_inventory(closing_json)
     inv_dates = sorted(inventory.keys())
     print(f"   {len(inv_dates)} days of inventory counts")
     print(f"   Range: {inv_dates[0]} to {inv_dates[-1]}")

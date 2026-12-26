@@ -329,7 +329,7 @@ GRAFANA_VIEWS: list[Target] = [
     # same views already registered above (031/032); freshness still via refresh_date.
     # migration 042: vw_inventory_base_latest_daily + vw_inventory_order_assistant
     # prefer tub raw_text over box/case packaging when collapsing duplicate
-    # display-name fields (two ClickUp "Mango" fields). Same views — no new targets.
+    # display-name fields (two "Mango" fields). Same views — no new targets.
     # migration 051 (Issue #215): vw_order_reco_next_dates closing-aware today
     # (include today until base inventory_closing_daily exists). Same view — no new target.
     # migration 052 (Issue #215): next_dates cap order_reco_max_slots (default 4);
@@ -338,21 +338,20 @@ GRAFANA_VIEWS: list[Target] = [
     # migration 053 (Issue #218): adp_scheduled_shifts.hour_kind (worked | paid_pto).
     # Additive column on existing raw table — no new BQ_TARGETS/GRAFANA_VIEWS.
     # migration 054 (Issue #216): automations + automation_posts for Team Pulse
-    # ClickUp schedule/history. Console-only config — not model_* / no Grafana panel;
+    # schedule/history. Console-only config — not model_* / no Grafana panel;
     # no new BQ_TARGETS/GRAFANA_VIEWS (same class as recognition_bonuses / 033).
-    # migration 087 (Issue #369): clickup_chat_messages / clickup_members /
-    # clickup_sync_runs (ClickUp chat copy for the console Monthly recognition page)
-    # + recognition_gift_cards (Square gift-card idempotency ledger). Console-only;
+    # migration 087 (Issue #369): chat copy for the console Monthly recognition page +
+    # recognition_gift_cards (Square gift-card idempotency ledger). Console-only;
     # freshness is the page's own "last synced" — no new BQ_TARGETS/GRAFANA_VIEWS.
+    # migration 110 (Issue #650): chat_messages / chat_members / chat_sync_runs (Slack
+    # copy) + recognition_gift_cards.recipient_id. Console-only, same as 087.
     # migration 088 (Issue #381): automations.followup_template for the
     # unavailability reminder's Thursday reply. Additive column on the 054 config
     # table — no new BQ_TARGETS/GRAFANA_VIEWS.
     # migration 094 (Issue #435): automations.lead_weeks + reminder defaults move to
     # drafts. Additive column on the 054 config table — no new BQ_TARGETS/GRAFANA_VIEWS.
-    # migration 095 (Issue #447): clickup_mention_aliases maps payroll canonical →
-    # ClickUp user_id for reminder chips when username fuzzy-match fails. Console /
-    # Slack runtime edits (`/bhaga-cloud clickup-mention set|rm`); not model_* /
-    # no Grafana panel — no new BQ_TARGETS/GRAFANA_VIEWS.
+    # migration 095 (Issue #447): chat mention aliases; no longer read — no new
+    # BQ_TARGETS/GRAFANA_VIEWS.
     # migration 055 (Issue #225): inventory_order_tub_overrides + rewrite
     # tvf_order_reco_slot1 / tvf_order_reco_slot_n for Manual pins on Estimated
     # dates. Console /inventory drawer — not model_* / no Grafana panel; freshness

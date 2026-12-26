@@ -95,7 +95,10 @@ export const MUTATING_ACTIONS = [
   // Monthly recognition (Issue #369)
   { name: "syncRecognitionSourcesAction", page: "automations", heavy: null, access: ["automations:monthly-recognition"] },
   { name: "previewRecognitionAction", page: "automations", heavy: null, access: ["automations:monthly-recognition"] },
-  { name: "dmRecognitionDraftAction", page: "automations", heavy: null, access: ["automations:monthly-recognition"] },
+  { name: "saveRecognitionChannelAction", page: "automations", heavy: null, access: ["automations:monthly-recognition"] },
+  { name: "startRecognitionThreadAction", page: "automations", heavy: null, access: ["automations:monthly-recognition"] },
+  { name: "postRecognitionInThreadAction", page: "automations", heavy: null, access: ["automations:monthly-recognition"] },
+  { name: "sendRecognitionDraftAction", page: "automations", heavy: null, access: ["automations:monthly-recognition"] },
   { name: "approveRecognitionAction", page: "automations", heavy: "square-gift-cards", access: ["automations:monthly-recognition"] },
   { name: "sendTestGiftCardAction", page: "automations", heavy: "square-gift-cards", access: ["automations:monthly-recognition"] },
   { name: "reshapeRecognitionPostAction", page: "automations", heavy: null, access: ["automations:monthly-recognition"] },

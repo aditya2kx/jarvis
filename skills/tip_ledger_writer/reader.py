@@ -252,7 +252,7 @@ def read_raw_google_reviews(spreadsheet_id: str, *, account: str = "palmetto") -
     comment, named_baristas, named_status, shift_date_credited,
     shift_assignment_reason, shift_members, trainees_on_shift,
     named_credit_each (float), base_credit_each (float), total_bonus (float),
-    review_url, clickup_message_id, ingested_at_utc.
+    review_url, source_message_id, ingested_at_utc.
     Natural key: review_id.
     """
     return _read_raw_tab(spreadsheet_id, "BHAGA Review Raw", "reviews", account=account)

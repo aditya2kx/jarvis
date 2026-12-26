@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import { SLACK_CHAT } from "@/lib/config/stores";
 import { parseSlackDestination, slackDestinationLabel } from "@/lib/automations/slackDestination";
 
-const houston = SLACK_CHAT.houston!;
+const houston = SLACK_CHAT.houston;
 
-describe("Slack destination (Houston automations)", () => {
-  it("falls back to the drafts channel for ClickUp or unknown values", () => {
+describe("Slack destination (automations)", () => {
+  it("falls back to the drafts channel for legacy or unknown values", () => {
     expect(parseSlackDestination("slack_channel")).toBe("slack_channel");
     expect(parseSlackDestination("drafts")).toBe("slack_drafts");
     expect(parseSlackDestination(undefined)).toBe("slack_drafts");
@@ -22,7 +22,7 @@ describe("Slack destination (Houston automations)", () => {
     );
   });
 
-  it("Austin stays on ClickUp", () => {
-    expect(SLACK_CHAT.palmetto).toBeUndefined();
+  it("mirrors each store profile's channels", () => {
+    expect(SLACK_CHAT.palmetto.coverageChannel.name).toBe("shifts-coverage-trade-austin-mueller");
   });
 });

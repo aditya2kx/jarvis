@@ -23,7 +23,7 @@ export async function varyMotivationalCopy(
   if (!token || !lb) return { text: message, varied: false };
 
   const prompt =
-    `You rewrite a short ClickUp team chat message for a smoothie shop.\n` +
+    `You rewrite a short Slack team chat message for a smoothie shop.\n` +
     `Rules:\n` +
     `1. Keep the LEADERBOARD block below EXACTLY character-for-character — do not change names, dollars, bullets, or markdown.\n` +
     `2. Vary only the greeting / intro and the closing motivational lines (one-team energy, keep momentum, collaborative) so each post feels fresh.\n` +

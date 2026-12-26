@@ -1166,7 +1166,7 @@ class ConsumptionRateRestockAware(unittest.TestCase):
 # ---------------------------------------------------------------------------
 #
 # CLOSING_REPORT_CORRECTIONS is a (date, item) -> corrected_value dict in
-# forecast_v2.py that overlays the ClickUp closing-report snapshot to fix
+# forecast_v2.py that overlays the closing-report snapshot to fix
 # manual data-entry errors (counter wobbles, typos, late-counted truck days).
 # These tests pin:
 #   - the overlay applies in load_inventory_timeseries()

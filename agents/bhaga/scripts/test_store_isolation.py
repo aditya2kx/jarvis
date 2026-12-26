@@ -93,17 +93,13 @@ class AdpCredential(unittest.TestCase):
         self.assertEqual(adp_runner._adp_credential_name("nosuchstore"), "adp_nosuchstore_login")
 
 
-class ClosingFormSource(unittest.TestCase):
-    def test_austin_reads_its_closing_list(self):
-        self.assertEqual(ingest_inventory._closing_list_id("palmetto"), "901711373136")
-
-    def test_houston_reads_store_tasks_not_clickup(self):
-        with mock.patch.object(ingest_inventory, "list_tasks") as lt, \
-                mock.patch.object(ingest_inventory, "_store_tasks_counts", return_value=[]) as st, \
-                mock.patch.object(ingest_inventory, "_get_high_water_ts_ms", return_value=None):
-            self.assertEqual(ingest_inventory.ingest("houston", dry_run=True), 0)
-        st.assert_called_once()
-        lt.assert_not_called()
+class ClosingCountSource(unittest.TestCase):
+    def test_both_stores_read_store_tasks(self):
+        for store in ("palmetto", "houston"):
+            with mock.patch.object(ingest_inventory, "_store_tasks_counts", return_value=[]) as st, \
+                    mock.patch.object(ingest_inventory, "_get_high_water_ts_ms", return_value=None):
+                self.assertEqual(ingest_inventory.ingest(store, dry_run=True), 0)
+            st.assert_called_once_with(store, None)
 
 
 class SlackStoreLabel(unittest.TestCase):

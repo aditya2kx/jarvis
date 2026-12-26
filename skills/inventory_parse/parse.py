@@ -1,6 +1,6 @@
 """Inventory quantity parser for Palmetto closing-form free-text values.
 
-Parses ClickUp closing-form entries like '33+30%', '16+85%+15%', '15+98^'
+Parses closing-count entries like '33+30%', '16+85%+15%', '15+98^'
 into a canonical float quantity (tubs for bases).
 
 Semantics (from akshaya.mdc data parsing table):
@@ -24,7 +24,7 @@ from __future__ import annotations
 import re
 
 # ---------------------------------------------------------------------------
-# Field registry: ClickUp field display name -> (category, canonical unit)
+# Field registry: count field display name -> (category, canonical unit)
 # Scalability: adding a new category = add entries here, no schema migration.
 # The ingest script drives off this dict so new fields are picked up
 # automatically.
@@ -58,7 +58,7 @@ def parse_qty(raw: str | None) -> float | None:
     """Parse a closing-form free-text inventory quantity into a float.
 
     Args:
-        raw: Raw string from the ClickUp custom field, e.g. '33+30%'.
+        raw: Raw string from the count field, e.g. '33+30%'.
 
     Returns:
         Parsed float quantity, or None if the value is missing/null.

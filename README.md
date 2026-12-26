@@ -61,7 +61,7 @@ Researches markets, gathers operational data, builds financial models, and synth
 
 ### AKSHAYA (Inventory Forecasting & Ordering)
 
-Pulls inventory data from ClickUp, order/recipe data from Square, cross-references with HQ supplies, forecasts demand, and outputs a living Google Sheet with reorder quantities and timing. See [agents/akshaya/README.md](agents/akshaya/README.md).
+Reads closing inventory counts, order/recipe data from Square, cross-references with HQ supplies, forecasts demand, and outputs a living Google Sheet with reorder quantities and timing. See [agents/akshaya/README.md](agents/akshaya/README.md).
 
 ### BHAGA (Tip Allocation & Payroll Prep)
 

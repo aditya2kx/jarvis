@@ -95,7 +95,7 @@ export async function sendPublishMessageAction(
       message:
         to === "channel"
           ? "Re-reading open shifts from ADP, then posting to Shift Coverage (about 3 min)."
-          : "Re-reading open shifts from ADP, then sending your draft to #jarvis-drafts (about 3 min).",
+          : "Re-reading open shifts from ADP, then sending your draft to #palmetto-app-drafts (about 3 min).",
     });
   } catch (e) {
     return failAck(e);

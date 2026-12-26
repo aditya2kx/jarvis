@@ -56,7 +56,7 @@ interface Props {
   repeatHint?: string;
 }
 
-/** How often a task comes back, as in ClickUp's recurring settings. */
+/** How often a task comes back. */
 export function RepeatFields({ value, onChange, date, allowOnce, onceLabel = "This day", onceHint = "On this day's list only.", repeatHint }: Props) {
   const [mode, setMode] = useState<Mode>(value ? modeOf(value) : "once");
   const r = value ?? EVERY_DAY;

@@ -1,27 +1,38 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { operatorEmail, DEFAULT_STORE } from "@/lib/auth/identity";
+import { operatorEmail } from "@/lib/auth/identity";
 import { asAck, type ActionAck } from "@/lib/actions/types";
-import { DEFAULT_WORKSPACE_ID, ensureDmChannel, postChatMessage } from "@/lib/automations/clickup";
+import { listAutomationPosts } from "@/lib/bq/queries";
 import { insertAutomationPost } from "@/lib/bq/writes";
+import { currentStore } from "@/lib/config/current-store";
 import { FEATURES } from "@/lib/config/features";
-import { RECOGNITION } from "@/lib/config/stores";
+import {
+  RECOGNITION_GIFT_CARD_STORES,
+  SLACK_CHAT,
+  STORE_SQUARE_LOCATION,
+  storeDisplayName,
+  type StoreId,
+} from "@/lib/config/stores";
+import { CHANNEL_UNSET, recognitionChannel, saveRecognitionChannel, type RecognitionChannel } from "@/lib/recognition/channel";
 import { reshapePost, writeBlurb } from "@/lib/recognition/blurbs";
 import { draftDm, recapDm, type RecapLine } from "@/lib/recognition/draft";
 import { sendEmail } from "@/lib/recognition/gmail";
 import {
   cardKey,
+  issuedBeforeSlack,
   issueForRecipient,
   MAX_CARDS,
   type IssueDeps,
   type Recipient,
   type RecipientResult,
 } from "@/lib/recognition/issue";
-import { isAwardMonth } from "@/lib/recognition/month";
+import { isAwardMonth, monthLabel } from "@/lib/recognition/month";
+import { isStoreThread, threadTitle } from "@/lib/recognition/parse";
 import { activateGiftCard, createGiftCard, getGiftCard } from "@/lib/recognition/square";
 import {
   giftCardByKey,
+  giftCardsForMonth,
   insertPendingGiftCard,
   members as loadMembers,
   updateGiftCard,
@@ -29,14 +40,10 @@ import {
 import { syncRecognitionSources, type SyncResult } from "@/lib/recognition/sync";
 import { loadRecognitionView, spokenName } from "@/lib/recognition/view";
 import { actionDenied } from "@/lib/access/server";
+import { postSlack, slackChannels, slackMessages } from "@/lib/slack/api";
+import { toMrkdwn } from "@/lib/slack/format";
 
 const PAGE = "/automations/monthly-recognition";
-
-function cfg() {
-  const c = RECOGNITION[DEFAULT_STORE];
-  if (!c) throw new Error(`No recognition config for ${DEFAULT_STORE}`);
-  return c;
-}
 
 function assertMonth(m: string): void {
   if (!isAwardMonth(m)) throw new Error("Invalid award month.");
@@ -46,9 +53,70 @@ function chicagoToday(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
 }
 
-async function dmOperator(content: string): Promise<string> {
-  const dm = await ensureDmChannel([cfg().operatorClickupUserId], DEFAULT_WORKSPACE_ID);
-  return (await postChatMessage(dm.id, content, DEFAULT_WORKSPACE_ID)).id;
+async function requireChannel(): Promise<RecognitionChannel> {
+  const channel = await recognitionChannel();
+  if (!channel) throw new Error(CHANNEL_UNSET);
+  return channel;
+}
+
+/** Drafts and recaps go to the operator's drafts channel, never to the crew. */
+function toDrafts(store: StoreId, content: string): Promise<string> {
+  return postSlack(SLACK_CHAT[store].draftsChannel.id, toMrkdwn(content));
+}
+
+function assertGiftCardStore(store: StoreId): void {
+  if (!RECOGNITION_GIFT_CARD_STORES.includes(store)) {
+    throw new Error(`Gift cards are not set up for ${storeDisplayName(store)} — nothing was done.`);
+  }
+}
+
+/** Never issue for a month whose cards were recorded before recognition moved to Slack. */
+async function assertNotIssuedBefore(store: StoreId, awardMonth: string): Promise<void> {
+  if (issuedBeforeSlack(await giftCardsForMonth(store, awardMonth))) {
+    throw new Error(`Gift cards for ${monthLabel(awardMonth)} were already recorded — nothing was done.`);
+  }
+}
+
+export async function saveRecognitionChannelAction(channelId: string): Promise<ActionAck<RecognitionChannel>> {
+  const denied = await actionDenied("saveRecognitionChannelAction");
+  if (denied) return denied;
+  return asAck(async () => {
+    const channel = (await slackChannels()).find((c) => c.id === channelId);
+    if (!channel) throw new Error("Pick a channel the Slack bot has been invited to.");
+    await saveRecognitionChannel(channel, await operatorEmail());
+    revalidatePath(PAGE);
+    return channel;
+  }, "Recognition channel saved.");
+}
+
+/** Open the store's thread for a month in the recognition channel, unless it already has one. */
+export async function startRecognitionThreadAction(awardMonth: string): Promise<ActionAck<{ created: boolean }>> {
+  const denied = await actionDenied("startRecognitionThreadAction");
+  if (denied) return denied;
+  return asAck(async () => {
+    assertMonth(awardMonth);
+    const store = await currentStore();
+    const channel = await requireChannel();
+    const storeName = storeDisplayName(store);
+    let cursor = "";
+    let exists = false;
+    do {
+      const page = await slackMessages(channel.id, { cursor });
+      exists = page.messages.some((m) =>
+        isStoreThread(m.text, new Date(Number(m.ts) * 1000).toISOString(), storeName, awardMonth),
+      );
+      cursor = page.next_cursor;
+    } while (!exists && cursor);
+    if (!exists) {
+      await postSlack(
+        channel.id,
+        `${threadTitle(storeName, awardMonth)}\nReply here with nominations: who, and why.`,
+      );
+    }
+    await syncRecognitionSources(store, channel.id, "console", await operatorEmail());
+    revalidatePath(PAGE);
+    return { created: !exists };
+  }, "Thread ready.");
 }
 
 export async function syncRecognitionSourcesAction(
@@ -58,11 +126,12 @@ export async function syncRecognitionSourcesAction(
   if (denied) return denied;
   return asAck(async () => {
     const by = await operatorEmail();
-    const res = await syncRecognitionSources(DEFAULT_STORE, trigger, by);
+    const channel = await requireChannel();
+    const res = await syncRecognitionSources(await currentStore(), channel.id, trigger, by);
     if (!res.ok) throw new Error(`Sync failed: ${res.error}`);
     revalidatePath(PAGE);
     return res;
-  }, "ClickUp synced.");
+  }, "Slack synced.");
 }
 
 /** Gemini-grounded blurbs for each winner (no side effects). */
@@ -73,7 +142,8 @@ export async function previewRecognitionAction(
   if (denied) return denied;
   return asAck(async () => {
     assertMonth(awardMonth);
-    const view = await loadRecognitionView(DEFAULT_STORE, awardMonth);
+    const channel = await requireChannel();
+    const view = await loadRecognitionView(await currentStore(), awardMonth, channel.id);
     const entries = await Promise.all(
       view.winners.map(async (w) => [
         w.key,
@@ -84,34 +154,73 @@ export async function previewRecognitionAction(
   }, "Draft written.");
 }
 
-/** DMs the operator a short summary, then the post as its own message so it can be forwarded as-is. */
-export async function dmRecognitionDraftAction(input: {
+/** Posts a short summary to the drafts channel, then the post as its own message to review. */
+export async function sendRecognitionDraftAction(input: {
   awardMonth: string;
   post: string;
   giftCardSummary: string[];
 }): Promise<ActionAck<{ message_id: string }>> {
-  const denied = await actionDenied("dmRecognitionDraftAction");
+  const denied = await actionDenied("sendRecognitionDraftAction");
   if (denied) return denied;
   return asAck(async () => {
     assertMonth(input.awardMonth);
     if (!input.post.trim()) throw new Error("Draft is empty.");
+    await requireChannel();
+    const store = await currentStore();
     const by = await operatorEmail();
-    await dmOperator(draftDm(input));
-    const id = await dmOperator(input.post);
+    await toDrafts(store, draftDm({ ...input, storeName: storeDisplayName(store) }));
+    const id = await toDrafts(store, input.post);
     await insertAutomationPost({
-      store: DEFAULT_STORE,
+      store,
       automation_id: `monthly-recognition-${input.awardMonth}`,
       post_date_ct: chicagoToday(),
-      destination: "dm",
-      channel_id: null,
+      destination: "slack_drafts",
+      channel_id: SLACK_CHAT[store].draftsChannel.id,
       message_id: id,
       content: input.post,
       dry_run: false,
-      trigger: "draft-dm",
+      trigger: "draft",
       updated_by: by,
     });
     return { message_id: id };
-  }, "Draft sent to your ClickUp DM — forward the second message to #running-austin-palmetto.");
+  }, "Draft sent to the drafts channel.");
+}
+
+/** The team post, as a reply in the store's thread for the month. Once per store and month. */
+export async function postRecognitionInThreadAction(input: {
+  awardMonth: string;
+  post: string;
+}): Promise<ActionAck<{ message_id: string }>> {
+  const denied = await actionDenied("postRecognitionInThreadAction");
+  if (denied) return denied;
+  return asAck(async () => {
+    assertMonth(input.awardMonth);
+    if (!input.post.trim()) throw new Error("Draft is empty.");
+    const channel = await requireChannel();
+    const store = await currentStore();
+    const automationId = `monthly-recognition-${input.awardMonth}`;
+    const sent = await listAutomationPosts(store, automationId);
+    if (sent.some((p) => p.trigger === "thread")) {
+      throw new Error("This month's post is already in the thread.");
+    }
+    const view = await loadRecognitionView(store, input.awardMonth, channel.id);
+    if (!view.thread) throw new Error("Start this month's thread first.");
+    const id = await postSlack(channel.id, toMrkdwn(input.post), view.thread.ts);
+    await insertAutomationPost({
+      store,
+      automation_id: automationId,
+      post_date_ct: chicagoToday(),
+      destination: "slack_channel",
+      channel_id: channel.id,
+      message_id: id,
+      content: input.post,
+      dry_run: false,
+      trigger: "thread",
+      updated_by: await operatorEmail(),
+    });
+    revalidatePath(PAGE);
+    return { message_id: id };
+  }, "Posted in the thread.");
 }
 
 /** Gemini rewrite of the whole post per the operator's instruction (no side effects). */
@@ -126,7 +235,8 @@ export async function reshapeRecognitionPostAction(input: {
     assertMonth(input.awardMonth);
     if (!input.instruction.trim()) throw new Error("Type how you want the message changed.");
     if (input.instruction.length > 1000) throw new Error("Instruction is too long.");
-    const view = await loadRecognitionView(DEFAULT_STORE, input.awardMonth);
+    const channel = await requireChannel();
+    const view = await loadRecognitionView(await currentStore(), input.awardMonth, channel.id);
     const post = await reshapePost({
       post: input.post,
       instruction: input.instruction,
@@ -146,26 +256,29 @@ export async function markGiftCardsIssuedAction(input: {
   if (denied) return denied;
   return asAck(async () => {
     assertMonth(input.awardMonth);
+    const store = await currentStore();
+    assertGiftCardStore(store);
+    await assertNotIssuedBefore(store, input.awardMonth);
     const by = await operatorEmail();
     let marked = 0;
     for (const r of input.recipients) {
-      if (!r.clickupUserId) throw new Error(`Pick the ClickUp member for ${r.displayName} first.`);
+      if (!r.recipientId) throw new Error(`Pick the Slack member for ${r.displayName} first.`);
       const cards = Math.max(1, Math.min(MAX_CARDS, Math.trunc(r.cards)));
       for (let i = 1; i <= cards; i++) {
-        const key = cardKey({ store: DEFAULT_STORE, awardMonth: input.awardMonth, clickupUserId: r.clickupUserId }, i);
+        const key = cardKey({ store, awardMonth: input.awardMonth, recipientId: r.recipientId }, i);
         if (await giftCardByKey(key)) continue;
         await insertPendingGiftCard({
-          store: DEFAULT_STORE,
+          store,
           award_month: input.awardMonth,
           idempotency_key: key,
-          clickup_user_id: r.clickupUserId,
+          recipient_id: r.recipientId,
           award: r.award,
           recipient_first: r.first.trim(),
           recipient_last: r.last.trim(),
           recipient_email: r.email.trim(),
           card_index: i,
           amount_cents: r.cardCents,
-          location_id: cfg().squareLocationId,
+          location_id: STORE_SQUARE_LOCATION[store],
           approved_by: by,
           status: "external",
         });
@@ -178,7 +291,7 @@ export async function markGiftCardsIssuedAction(input: {
 }
 
 export type ApproveRecipient = {
-  clickupUserId: string;
+  recipientId: string;
   award: "MVP" | "High Five";
   displayName: string;
   first: string;
@@ -220,11 +333,14 @@ async function issueAll(
   if (!FEATURES.recognitionGiftCards) {
     throw new Error("Gift cards are off (CONSOLE_RECOGNITION_GIFT_CARDS≠1) — no cards were created.");
   }
+  const store = await currentStore();
+  assertGiftCardStore(store);
+  await assertNotIssuedBefore(store, awardMonth);
   const by = await operatorEmail();
   const results: RecapLine[] = [];
   for (const r of recipients) {
     const res = await issueForRecipient(
-      { ...r, store: DEFAULT_STORE, awardMonth, locationId: cfg().squareLocationId, approvedBy: by },
+      { ...r, store, awardMonth, locationId: STORE_SQUARE_LOCATION[store], approvedBy: by },
       issueDeps(),
       { resume },
     );
@@ -232,7 +348,7 @@ async function issueAll(
   }
   let dmId: string | null = null;
   try {
-    dmId = await dmOperator(recapDm({ awardMonth, lines: results, isTest: awardMonth.startsWith("test-") }));
+    dmId = await toDrafts(store, recapDm({ awardMonth, lines: results, isTest: awardMonth.startsWith("test-") }));
   } catch (e) {
     console.error(`[recognition] BREADCRUMB step=dm month=${awardMonth} err=${e instanceof Error ? e.message : e}`);
   }
@@ -258,7 +374,7 @@ export async function approveRecognitionAction(input: {
       );
     }
     return out;
-  }, "Gift cards issued and emailed. Recap sent to your DM.");
+  }, "Gift cards issued and emailed. Recap sent to the drafts channel.");
 }
 
 /** One small real card to the signed-in operator — proves Square + Gmail end to end. */
@@ -272,13 +388,13 @@ export async function sendTestGiftCardAction(
       throw new Error("Test card must be $1–$5.");
     }
     const email = (await operatorEmail()).trim().toLowerCase();
-    const me = (await loadMembers(DEFAULT_WORKSPACE_ID)).find((m) => m.email?.toLowerCase() === email);
-    if (!me) throw new Error(`No ClickUp member with email ${email} — sync first.`);
+    const me = (await loadMembers(SLACK_CHAT[await currentStore()].teamId)).find((m) => m.email?.toLowerCase() === email);
+    if (!me) throw new Error(`No Slack member with email ${email} — sync first.`);
     const [first, ...rest] = me.username.split(/\s+/);
     const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
     const out = await issueAll(
       `test-${stamp}`,
-      [{ clickupUserId: me.userId, award: "Test", displayName: me.username, first, last: rest.join(" "), email, cards: 1, cardCents }],
+      [{ recipientId: me.userId, award: "Test", displayName: me.username, first, last: rest.join(" "), email, cards: 1, cardCents }],
       false,
     );
     if (out.results[0]?.error) throw new Error(out.results[0].error);

@@ -1,7 +1,7 @@
 """Operator Console query-cache versions from BigQuery's audit log.
 
 Every committed write to the `bhaga` dataset — nightly job, Slack command, console,
-manual `bq` fix, a future Square/ClickUp webhook — produces an audit-log entry. A log
+manual `bq` fix, a future Square webhook — produces an audit-log entry. A log
 sink sends those to Pub/Sub, which pushes them to bhaga-webhook `/cache/bq-write`; this
 module turns each entry into a version bump in Firestore `console_cache_versions/{table}`.
 The console keys every cached result on those versions, so a bump retires the old

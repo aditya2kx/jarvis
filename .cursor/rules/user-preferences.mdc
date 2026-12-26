@@ -96,7 +96,7 @@ Maintained by `skills/user_model/`. Source corpus (gitignored) at `skills/user_m
 | Google accounts | Palmetto (adi@mypalmetto.co) + personal | config.yaml accounts section |
 | Property | Primary residence: 1414 Crown Forest Dr, Missouri City TX (Fort Bend); rental: Brisbane CA | CHITRA tax data |
 | OS | macOS (Apple Silicon) | observed |
-| Tools | Cursor IDE with Playwright + multi Google MCPs + Slack MCP + ClickUp MCP + Chronosphere MCP | config.yaml mcps directory |
+| Tools | Cursor IDE with Playwright + multi Google MCPs + Slack MCP + Chronosphere MCP | config.yaml mcps directory |
 
 ## Decision history
 

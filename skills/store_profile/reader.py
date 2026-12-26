@@ -253,7 +253,7 @@ def load_full_profile(store: str = "palmetto") -> dict:
         },
         "google_sheets": pointer.get("google_sheets", {}),
         "google_drive": pointer.get("google_drive", {}),
-        "clickup": pointer.get("clickup", {}),
+        "slack": pointer.get("slack", {}),
         "square": pointer.get("square", {}),
         "adp_run": pointer.get("adp_run", {}),
         "employees": {

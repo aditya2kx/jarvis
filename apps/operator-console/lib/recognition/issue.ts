@@ -14,7 +14,7 @@ import type { Award } from "./parse";
 export type Recipient = {
   store: string;
   awardMonth: string; // 'YYYY-MM' or 'test-<stamp>'
-  clickupUserId: string;
+  recipientId: string;
   award: Award | "Test";
   first: string;
   last: string;
@@ -50,12 +50,20 @@ export const MAX_CARD_CENTS = 5000;
 export const MAX_CARDS = 4;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-export function cardKey(r: Pick<Recipient, "store" | "awardMonth" | "clickupUserId">, index: number): string {
-  return `rec-${r.store}-${r.awardMonth}-${r.clickupUserId}-${index}`;
+export function cardKey(r: Pick<Recipient, "store" | "awardMonth" | "recipientId">, index: number): string {
+  return `rec-${r.store}-${r.awardMonth}-${r.recipientId}-${index}`;
+}
+
+/**
+ * Ids from before Slack are not Slack user ids. A month with such a row was handled under the
+ * old system, and its card keys cannot be matched to a Slack member — never issue it again.
+ */
+export function issuedBeforeSlack(rows: { recipient_id: string }[]): boolean {
+  return rows.some((r) => !/^[UW][A-Z0-9]{6,}$/.test(r.recipient_id));
 }
 
 export function validateRecipient(r: Recipient): string | null {
-  if (!r.clickupUserId) return "missing ClickUp user";
+  if (!r.recipientId) return "missing Slack member";
   if (!r.first.trim()) return "missing first name";
   if (!EMAIL_RE.test(r.email.trim())) return `invalid email "${r.email}"`;
   if (!Number.isInteger(r.cards) || r.cards < 1 || r.cards > MAX_CARDS) return `cards must be 1–${MAX_CARDS}`;
@@ -72,7 +80,7 @@ function pendingRow(r: Recipient, index: number) {
     store: r.store,
     award_month: r.awardMonth,
     idempotency_key: cardKey(r, index),
-    clickup_user_id: r.clickupUserId,
+    recipient_id: r.recipientId,
     award: r.award,
     recipient_first: r.first.trim(),
     recipient_last: r.last.trim(),

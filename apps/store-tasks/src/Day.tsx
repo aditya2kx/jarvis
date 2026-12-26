@@ -1,4 +1,4 @@
-import { CalendarClock, Camera, Check, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, ClipboardList, CloudOff, FileText, Images, KeyRound, ListChecks, Lock, MessageSquare, Plus, Settings, Users, X } from "lucide-react";
+import { Camera, Check, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, ClipboardList, CloudOff, FileText, Images, KeyRound, ListChecks, Lock, MessageSquare, Plus, Settings, Users, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, isOffline, SHOP, type Bootstrap, type Day, type Session, type Task } from "./api";
 import { CountForm } from "./Count";
@@ -138,7 +138,7 @@ export function DayScreen({ boot, session, target, onLock, onManage }: Props) {
   useEffect(() => {
     setWhere({ screen: "List", date, shift: activeShift, task: openTask?.title, task_id: openTask?.id, source: openTask?.source });
   }, [date, activeShift, openTask?.id, openTask?.title, openTask?.source]);
-  // Counted the way ClickUp reports a list: tasks, not the steps inside them.
+  // Counted as tasks, not the steps inside them.
   const whole = tasks.filter((t) => !t.parent_id);
   const left = whole.filter((t) => t.status === "open").length;
 
@@ -241,7 +241,7 @@ export function DayScreen({ boot, session, target, onLock, onManage }: Props) {
   };
 
   const bulkDone = () => {
-    const chosen = tasks.filter((t) => picked.has(t.id) && t.status === "open" && !isPlanned(t));
+    const chosen = tasks.filter((t) => picked.has(t.id) && t.status === "open");
     const needWho = chosen.filter((t) => !t.assignee_id);
     const ready = chosen.filter((t) => t.assignee_id && !(t.needs_photo && !t.photos?.length));
     const needPhoto = chosen.length - needWho.length - ready.length;
@@ -263,7 +263,7 @@ export function DayScreen({ boot, session, target, onLock, onManage }: Props) {
   };
 
   const bulkReopen = () => {
-    const chosen = tasks.filter((t) => picked.has(t.id) && t.status === "done" && !isPlanned(t));
+    const chosen = tasks.filter((t) => picked.has(t.id) && t.status === "done");
     const allowed = chosen.filter((t) => isManager || t.completed_by === me || t.ticked_by === me);
     if (!allowed.length) {
       setError(chosen.length ? "Only the person who ticked it or a manager can undo it." : "Nothing selected to reopen.");
@@ -305,10 +305,9 @@ export function DayScreen({ boot, session, target, onLock, onManage }: Props) {
     );
   }
 
-  // Before cutover ClickUp runs the day; past days stay as ClickUp left them.
-  const clickupDay = !day.generated;
-  const readOnly = clickupDay && date < day.today;
-  /** Named people (not the bare shop identity) can add; on a ClickUp day the task stays here only. */
+  // Days before the store's cutover are history: shown as they ended, never changed.
+  const readOnly = !day.generated;
+  /** Named people (not the bare shop identity) can add. */
   const canAdd = !shop && !readOnly;
   const openAdd = () => activeShift && setForm({ title: "Add a task", initial: blankDraft(activeShift), once: true });
   const childrenOf = (id: string) => tasks.filter((t) => t.parent_id === id);
@@ -340,8 +339,7 @@ export function DayScreen({ boot, session, target, onLock, onManage }: Props) {
         .filter((s) => s.n > 0)
     : [];
   const top = tasks.filter((t) => !t.parent_id || !tasks.some((p) => p.id === t.parent_id));
-  const unassigned = tasks.filter((t) => !t.assignee_id && t.status === "open" && !isPlanned(t));
-  const hasPlanned = tasks.some(isPlanned);
+  const unassigned = tasks.filter((t) => !t.assignee_id && t.status === "open");
   const counts: Record<Filter, number> = { all: whole.length, mine: whole.filter((t) => t.assignee_id === me).length, unassigned: whole.filter((t) => !t.assignee_id).length };
   const openUnassigned = unassigned.filter((t) => !t.parent_id).length;
   const labels: Record<Filter, string> = { all: "All", mine: "Mine", unassigned: "Unassigned" };
@@ -362,8 +360,8 @@ export function DayScreen({ boot, session, target, onLock, onManage }: Props) {
       today={day!.today}
       selected={t.id === open}
       picked={picked.has(t.id)}
-      readOnly={readOnly || isPlanned(t)}
-      onPick={readOnly || isPlanned(t) ? undefined : () => flipPick(t.id)}
+      readOnly={readOnly}
+      onPick={readOnly ? undefined : () => flipPick(t.id)}
       onOpen={setOpen}
       onAssign={pickFor}
     />
@@ -376,7 +374,7 @@ export function DayScreen({ boot, session, target, onLock, onManage }: Props) {
       shift={day.shifts.find((s) => s.id === openTask.shift)}
       names={names}
       session={session}
-      readOnly={readOnly || isPlanned(openTask)}
+      readOnly={readOnly}
       onToggle={toggle}
       onAssign={pickFor}
       onAssignMe={(t) => assign([t.id], me)}
@@ -580,14 +578,9 @@ export function DayScreen({ boot, session, target, onLock, onManage }: Props) {
               {whole.length > 0 && `${left} left · ${overdue ? "was due" : "due"} ${time(shiftInfo?.due_at)}`}
             </p>
           )}
-          {clickupDay && (
+          {readOnly && (
             <div className="mb-2">
-              <Notice>
-                {readOnly
-                  ? "This day was done in ClickUp. It is shown here for reference."
-                  : "ClickUp still runs this day. Work done here stays; a tick or person set in ClickUp takes over. Tasks added here stay here, and shift summaries still read ClickUp."}
-                {hasPlanned && " Tasks marked Planned are on the schedule, but ClickUp adds each one only once its previous copy is due. They can be ticked from then on."}
-              </Notice>
+              <Notice>This day is history. It is shown here for reference.</Notice>
             </div>
           )}
           {error && (
@@ -627,14 +620,10 @@ export function DayScreen({ boot, session, target, onLock, onManage }: Props) {
                     <span className="block text-[16px] font-medium">Closing count</span>
                     <span className="block text-[13px] text-muted-foreground">
                       {readOnly
-                        ? "Sent in ClickUp. Open to see it."
-                        : clickupDay
-                          ? day.count_submitted
-                            ? "Sent here — ClickUp still owns inventory."
-                            : "Try it out. Inventory still reads ClickUp."
-                          : day.count_submitted
-                            ? "Sent. Open to view or correct it."
-                            : "Counts, who did it, and photos."}
+                        ? "Sent. Open to see it."
+                        : day.count_submitted
+                          ? "Sent. Open to view or correct it."
+                          : "Counts, who did it, and photos."}
                     </span>
                   </span>
                   <ChevronRight className="size-5 text-muted-foreground" />
@@ -786,7 +775,6 @@ export function DayScreen({ boot, session, target, onLock, onManage }: Props) {
           date={date}
           names={names}
           readOnly={readOnly}
-          tryout={clickupDay}
           onClose={() => {
             setCounting(false);
             refresh();
@@ -812,8 +800,6 @@ interface RowProps {
   onOpen: (id: string) => void;
   onAssign: (t: Task) => void;
 }
-
-const isPlanned = (t: Task) => t.source === "planned";
 
 function StoreRow({ task, sub, steps, expanded, onExpand, names, today, selected, picked, readOnly, onPick, onOpen, onAssign }: RowProps) {
   const done = task.status === "done";
@@ -850,12 +836,6 @@ function StoreRow({ task, sub, steps, expanded, onExpand, names, today, selected
       }
       meta={
         <>
-          {isPlanned(task) && (
-            <span className={cx(meta, "rounded-full bg-muted px-1.5 font-medium")}>
-              <CalendarClock className="size-3.5" />
-              Planned
-            </span>
-          )}
           {done && (
             <span className={cx(meta, "text-success")}>
               {[firstName(names.get(task.completed_by ?? "")), time(task.completed_at)].filter(Boolean).join(" · ")}

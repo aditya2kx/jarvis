@@ -24,7 +24,7 @@ MAX_NOTE = 4000
 MAX_ADDED = 100
 EDITABLE = ("title", "detail", "owners", "tags", "due", "repeat", "priority")
 STATUSES = ("open", "in_progress", "done")
-PRIORITIES = ("urgent", "high", "normal", "low")  # ClickUp's four; unset = no priority
+PRIORITIES = ("urgent", "high", "normal", "low")  # unset = no priority
 TZ = ZoneInfo("America/Chicago")  # a project belongs to no store; the leads all work in Texas
 DEFAULT_DUE_DAYS = 7  # an open task with no date is due a week out; no priority means Normal
 DEFAULT_PRIORITY = "normal"

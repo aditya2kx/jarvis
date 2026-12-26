@@ -41,7 +41,7 @@ Scheduler (bhaga-nightly, 21:30 CT)
         │  POST jobs/bhaga-daily-refresh:run  (OIDC)
         ▼
 Cloud Run Job  bhaga-daily-refresh  (image: bhaga-orchestrator)
-        │  scrapes ADP + Square + ClickUp reviews, builds the model sheet
+        │  scrapes ADP + Square, builds the model sheet
         │  state in Firestore  runs/<date>;  scrape cache in GCS bhaga-scrape-cache
         │  if a portal needs an OTP → writes Firestore otps/<portal>, then BLOCKS
         ▼
@@ -160,7 +160,6 @@ The script logs `first_date_covered` / `last_date_covered`. Earliest rows may be
 | `BHAGA_DM_CHANNEL` | `D0B67MW6J02` |
 | `BHAGA_HEADLESS` | `1` |
 | `SLACK_BOT_TOKEN` | secret → `slack-bot-token` |
-| `CLICKUP_PAT` | secret → `jarvis-clickup-palmetto-pat` |
 | `BHAGA_SESSION_PERSIST` | Defaults to `1` — persist/restore the ADP browser `storage_state` to/from `gs://bhaga-scrape-cache/_session/`. Set `0` only to force a cold login. (Square no longer uses a browser — it uses the REST API via `square_palmetto_oauth`. ADP still scrapes via Chromium.) |
 | `BHAGA_BROWSER_PROFILE` | Defaults to on off-cloud — keep a stable Chromium profile per portal so ADP's risk engine sees the same device. `0` forces the ephemeral profile. Ignored on Cloud Run. |
 | `BHAGA_BROWSER_PROFILE_DIR` | Override the profile root (default `~/.bhaga/browser-profiles`). |
@@ -211,8 +210,8 @@ Houston runs the **same image and job** as Austin with per-execution overrides; 
 - **Guard.** `daily_refresh` exits before any write when the env's dataset / collection / bucket
   don't match the profile: grep `BREADCRUMB store_target_mismatch`. `status --store houston` exits 2
   unless run with `BHAGA_BQ_DATASET=bhaga_houston`.
-- **Not wired for Houston yet** (skipped, not failed): Google reviews (no `clickup.review_channel`),
-  inventory closing counts (no `clickup.closing_list_id`), Sheets projections (no `google_sheets`).
+- **Not wired for Houston yet** (skipped, not failed): Google reviews and Sheets projections
+  (no `google_sheets` in the profile).
   The READY-handshake resume in the webhook only scans `runs`, so Houston relies on inline OTP.
 - **Pre-opening.** With zero Square sales before `opening_date`, materialize and model verify skip
   (`model_skipped_pre_opening`, `verify_skipped_pre_opening`); raw ADP shifts still land and feed
@@ -666,18 +665,27 @@ gcloud run jobs execute bhaga-daily-refresh --project jarvis-bhaga-prod --region
 
 ### Monthly recognition (Issue #369)
 
-Operator Console `/automations/monthly-recognition`. Pick a payroll cycle; the page shows the
-award month's MVP + High Five winners from the ClickUp **#monthly-recognition** results reply,
-each with first/last/email, card count and a "why" drafted by Gemini from **#monthly-recognition**
-nominations, **#running-austin-palmetto** and **Shift Coverage & Trades** (automation posts such as
-checklist shout-outs are excluded). **Reshape with a prompt** rewrites the whole post; a rewrite
-that drops an @mention is rejected. Nothing posts to the team — **DM me the post to forward**
-sends two ClickUp DMs to the operator (gift-card summary, then the clean post to forward).
+Operator Console `/automations/monthly-recognition`, per store (the header's store switcher).
 
-- **Data:** ClickUp chat is copied into BQ `clickup_chat_messages` / `clickup_members`
-  (migration 087) by **Sync now** or automatically when the page loads > 1 h after the last sync
-  (`clickup_sync_runs`). Page renders from BQ only.
-- **Gift cards** (flag `CONSOLE_RECOGNITION_GIFT_CARDS`, `docs/FEATURE_FLAGS.md`): Square digital
+- **One required setting:** the common Texas monthly-recognition Slack channel (**Recognition channel**
+  card; saved as `automations` row `texas` / `monthly-recognition` in `bhaga`). Invite the Palmetto bot
+  to the channel first. While it is unset nothing is read, drafted or posted, and the page says so.
+- **One thread per store per month** in that channel. **Start <Month> thread** posts
+  `🧵 <Store> · <Month> <Year> Recognition` unless that thread already exists (a hand-started
+  `🧵 … <Store> … <Month> Nominations` also counts). Nominations and results are replies, e.g.
+  `MVP → @Name` / `High Five → @Name + @Name`.
+- The page shows the winners, each with first/last/email, card count and a "why" drafted by Gemini from
+  the thread and the store's running and Shift Coverage channels (bot posts are excluded).
+  **Reshape with a prompt** rewrites the whole post; a rewrite that drops an @mention is rejected.
+- **Send draft to #palmetto-app-drafts** posts the gift-card summary, then the post, for review.
+  **Post in the <Store> thread** (with a confirm) replies in the thread, once per store and month.
+- **Data:** Slack is copied into BQ `chat_messages` / `chat_members` / `chat_sync_runs` (migration 110)
+  by **Sync now** or automatically when the page loads > 1 h after the last sync. Page renders from BQ.
+  The console reaches Slack through the `store-tasks-slack` bridge (`/internal/users`, `/internal/messages`,
+  `/internal/message`), so it needs `STORE_TASKS_SLACK_URL` and `STORE_TASKS_INTERNAL_TOKEN`.
+- **Months handled before Slack** keep their ledger rows; the console shows them and refuses to issue
+  or re-record that month (the recorded recipient ids are not Slack ids).
+- **Gift cards** (Austin only; flag `CONSOLE_RECOGNITION_GIFT_CARDS`, `docs/FEATURE_FLAGS.md`): Square digital
   cards at the store's location, activated with the comp instrument, verified by read-back,
   emailed per winner. Ledger `recognition_gift_cards` stores `gan_last4` only — the full GAN
   exists only in the outgoing email. A failed card shows **Retry failed**; never re-run by hand.
@@ -695,26 +703,28 @@ sends two ClickUp DMs to the operator (gift-card summary, then the clean post to
 
 ### Team pulse (Issue #216)
 
-Webhook image must include `agents/bhaga/scripts` + `skills/clickup_chat` + `core`
-(`cloud/webhook/Dockerfile`); Cloud Run mounts `CLICKUP_PAT` + `BHAGA_DATASTORE=bigquery`
+Webhook image must include `agents/bhaga/scripts` + `skills/slack_chat` + the store profiles + `core`
+(`cloud/webhook/Dockerfile`); Cloud Run mounts `PALMETTO_SLACK_BOT_TOKEN` + `BHAGA_DATASTORE=bigquery`
 (see `deploy.yml`). Auth header uses `sandbox-trigger-token` via `X-Team-Pulse-Token`
 (falls back from `TEAM_PULSE_TOKEN` / `SANDBOX_TRIGGER_TOKEN`).
 
-Daily ClickUp motivating leaderboard. Config lives in BQ `automations` (edited from
-Operator Console `/automations/team-pulse`). Scheduler fires every morning; the job
-no-ops unless enabled and today ∈ configured days. Default destination is a **DM**
-to the operator — promote to the group channel from the console when ready.
+Slack review-bonus leaderboard, posted by the Palmetto Texas Operator bot. Config lives in BQ
+`automations` (edited from Operator Console `/automations/team-pulse`). Scheduler fires every morning;
+the job no-ops unless enabled and today ∈ configured days. Destination: `slack_drafts` (default,
+`#palmetto-app-drafts`), `slack_dm` (the operator) or `slack_channel`
+(`#running-austin-mueller-palmetto`). Only `slack_channel` reaches the crew; saved values from before
+Slack (`dm`, `drafts`, `channel`) resolve to drafts, and a channel post with no bonuses is skipped.
 
 Leaderboard source for the **scheduled** morning job is the **open**
 `model_review_bonus_period` rollup (written by nightly `process_reviews`).
 Operator Console `/automations/team-pulse` Preview / Post once use a Payroll-style
 `?period=` filter (same period list as `/payroll`) so you can compose against a
-closed biweek and DM yourself; the morning schedule is unchanged. The console shows
+closed biweek and draft it first; the morning schedule is unchanged. The console shows
 the selected period’s dates + last `materialized_at_utc` so a missing “new” bonus
 is diagnosable as rollup lag, not a missing Automations card. Gemini may paraphrase
 greeting/closers only; multi-draft replies (`---` / repeated leaderboard) fall back
 to the template. **Post once** (console manual) has **no** once-per-day cap —
-you can Preview/Post repeatedly (e.g. try periods / DM yourself). The morning
+you can Preview/Post repeatedly (e.g. try periods in drafts). The morning
 **scheduler** still no-ops if a non-dry-run post already exists for that CT day.
 
 | Field | Value |
@@ -738,19 +748,19 @@ gcloud scheduler jobs create http bhaga-team-pulse \
 gcloud scheduler jobs pause  bhaga-team-pulse --location=us-central1
 gcloud scheduler jobs resume bhaga-team-pulse --location=us-central1
 
-# Manual dry-run (no ClickUp write)
+# Manual dry-run (no Slack post)
 curl -sS -X POST https://bhaga-webhook-4yl5izovxq-uc.a.run.app/team-pulse \
   -H "X-Team-Pulse-Token: $TOKEN" -H 'Content-Type: application/json' \
   -d '{"dry_run":true}'
 
 # Local CLI
 BHAGA_DATASTORE=bigquery python3 -m agents.bhaga.scripts.team_pulse --dry-run
-BHAGA_DATASTORE=bigquery python3 -m agents.bhaga.scripts.team_pulse --once   # force day gate; still DM-first
+BHAGA_DATASTORE=bigquery python3 -m agents.bhaga.scripts.team_pulse --once   # force day gate; uses the saved destination
 ```
 
 ### Unavailability reminder (Issues #381, #435)
 
-Drafts a ready-to-post ClickUp nudge to update ADP unavailability before the Friday publish. The
+Drafts a ready-to-post Slack nudge to update ADP unavailability before the Friday publish. The
 schedule runs `lead_weeks` ahead (default **4**, console **Weeks ahead**; migration 094): each Friday
 publishes through the Sunday of the `lead_weeks`-th week after this one (Fri Oct 30 → through Nov 29).
 First configured day (default **Wed**): the full reminder (`{through_date}` → `Nov 29`,
@@ -758,21 +768,13 @@ First configured day (default **Wed**): the full reminder (`{through_date}` → 
 later configured days (default **Thu**): a one-line follow-up for the same thread whose `{flagged}`
 tags every active hourly person (latest ADP People Directory, salaried / labor-excluded dropped) with
 a week from the week after next through the lead week that has **no** ADP unavailability (pending or
-approved) — the soft "hasn't updated" signal. Each becomes a ClickUp mention when exactly one member
-matches the name, else when `clickup_mention_aliases` maps the payroll canonical name to a ClickUp
-`user_id` (Issue #447; seeded Hillary → Linhchi; edit live via
-`/bhaga-cloud clickup-mention set "Last, First" <user_id>`), else plain `@First Last`.
+approved) — the soft "hasn't updated" signal. Each becomes a Slack @mention when exactly one member
+matches the name (`skills/slack_chat/match.py`), else plain `@First Last`.
 
-**Delivery** (`automations.destination`): `drafts` (default since 094) types the draft into the
-operator-only private channel **#jarvis-drafts** (`8cr6661-7217`) through the ClickUp web app
-(`skills/clickup_browser`), so `@everyone` and people are real chips that survive copy-paste into
-Shift Coverage & Trades (the REST API posts `@everyone` as plain text). A person outside
-#jarvis-drafts triggers ClickUp's "Add to this channel?" — the sender always clicks **Don't Add**. The
-webhook has no browser, so a due tick starts the `bhaga-daily-refresh` job with
-`BHAGA_UNAVAIL_REMINDER=scheduler` (console **Send draft now** → `once`); the job re-checks the gate
-and dedupe, restores the operator's ClickUp session from `gs://bhaga-scrape-cache/_session/clickup-palmetto.json`,
-sends, and writes the refreshed session back. Any browser failure (no/expired session, DOM change)
-falls back to the REST DM with a note. `dm` = REST DM only.
+**Delivery** (`automations.destination`): `slack_drafts` (copy-ready draft in `#palmetto-app-drafts`,
+the default, and what saved values from before Slack resolve to), `slack_dm` (draft to the operator) or
+`slack_channel` (straight to the store's Shift Coverage channel). Posted by the Palmetto Texas Operator
+bot, which must be a member of a private channel (else `channel_not_found`).
 
 Config is the `automations` row `unavailability-reminder` (on/off, days, hour/minute CT, lead weeks,
 `template`, `followup_template`), edited at Operator Console `/automations/unavailability-reminder`
@@ -780,12 +782,6 @@ Config is the `automations` row `unavailability-reminder` (on/off, days, hour/mi
 (`agents/bhaga/scripts/unavailability_reminder.py`) sends only on a configured day at/after the
 configured time, and at most once per CT day (`automation_posts`). Python and console compose and flag
 from the shared fixture `core/testdata/unavailability_reminder_golden.json`.
-
-**ClickUp session** (`cu_refresh` lasts ~1 year; the job refreshes it on each send). Re-seed after a
-`BREADCRUMB unavailability_reminder browser send failed … no ClickUp session` / expired sign-in: sign in
-to ClickUp as adi@mypalmetto.co (Google) in a Playwright browser, save `context.storage_state()` to
-`local/sessions/clickup-palmetto.json` (gitignored), then from an owner ADC surface:
-`gcloud storage cp local/sessions/clickup-palmetto.json gs://bhaga-scrape-cache/_session/clickup-palmetto.json`.
 
 | Field | Value |
 |---|---|
@@ -801,21 +797,17 @@ gcloud scheduler jobs create http bhaga-unavailability-reminder \
   --http-method=POST --headers=X-Team-Pulse-Token=TOKEN
 
 BHAGA_DATASTORE=bigquery python3 -m agents.bhaga.scripts.unavailability_reminder --dry-run --date 2026-10-29
-BHAGA_DATASTORE=bigquery python3 -m agents.bhaga.scripts.unavailability_reminder --once --in-browser-job   # laptop with a session
+BHAGA_DATASTORE=bigquery python3 -m agents.bhaga.scripts.unavailability_reminder --once
 ```
 
-**Houston (Slack).** A store whose profile has a `slack` block posts through `skills/slack_chat` as the
-Palmetto Texas Operator bot, not ClickUp: `slack_drafts` (copy-ready draft in `#palmetto-app-drafts`,
-the default), `slack_dm` (draft to the operator) or `slack_channel` (straight to
-`#shifts-coverage-trade-houston-heights`), picked on the console page with Houston selected. The webhook
-tick serves `bhaga` only, so Houston has its own job schedulers running the module with the store's
-dataset: `python3 -m agents.bhaga.scripts.provision_store --store houston --chat-only` creates
+**Houston.** Same code and destinations, with its own channels from `store-profiles/houston.json`. The
+webhook tick serves `bhaga` (Austin) only, so Houston has its own job schedulers running the module with
+the store's dataset: `python3 -m agents.bhaga.scripts.provision_store --store houston --chat-only` creates
 `bhaga-unavailability-reminder-houston` (`5 8-20 * * *`) and `bhaga-team-pulse-houston` (`0 8 * * *`;
 its config row stays off until Houston's Google reviews are wired). Same day/time gate and once-per-day
 dedupe as Austin.
-Logs: `unavailability_reminder result=` on `bhaga-webhook` (`status=queued` = job started);
-`[unavailability-reminder] mode=` and `unavailability_reminder: sent kind=… dest=… chips=` on the job;
-`BREADCRUMB unavailability_reminder failed` / `… browser send failed` / `… flags failed`.
+Logs: `unavailability_reminder result=` on `bhaga-webhook`; `[unavailability-reminder]` on the job;
+`BREADCRUMB unavailability_reminder failed` / `… flags failed`.
 
 > The `bhaga-daily-diff` scheduler + Cloud Run job have been **retired** (deleted 2026-05-29) and
 > the diff build/deploy steps were removed from `.github/workflows/deploy.yml`. `cloud/diff/` source
@@ -877,7 +869,6 @@ gcloud run services update bhaga-webhook \
 | `adp_palmetto_login` | refresh job (ADP scrape) | ADP RUN username + password (timecards / earnings) |
 | `square_palmetto_oauth` | refresh job (Square API) | Square OAuth 2.0 access + refresh tokens for production Square API |
 | `google_palmetto` | refresh job (Sheets/Drive) | Google OAuth creds for the `palmetto` account |
-| `jarvis-clickup-palmetto-pat` | refresh job (`CLICKUP_PAT`) | ClickUp PAT — read review channel + closing-form inventory ingest |
 | `operator-console-gemini-token` | operator-console (`GEMINI_TOKEN`) | Gemini API key (Generative Language API), restricted to that one API — restock photo parsing (`lib/restock/gemini.ts`). Wired via `--set-secrets` in `operator-console-deploy.yml`; default compute SA holds `secretAccessor` on it. |
 | `operator-console-server-actions-key` | operator-console build (`NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`) | 32-byte base64 key that keeps Server Action ids stable across deploys (Issue #401). Read by the deploy job (WIF SA, project-level `secretAccessor`) and passed as a builder-stage build arg. |
 | `plaid_client_id` | operator-console + bhaga-webhook (`PLAID_CLIENT_ID`) | Plaid dashboard client_id (Issue #158 Accounting). |
@@ -894,14 +885,12 @@ gcloud run services update bhaga-webhook \
 > **Local bootstrap (all providers):** If a secret is missing from your macOS Keychain on a fresh
 > clone, use:
 > ```bash
-> python3 -m skills.credentials.registry hydrate jarvis-clickup-palmetto-pat
+> python3 -m skills.credentials.registry hydrate square_palmetto_oauth
 > python3 -m skills.credentials.registry hydrate-all   # hydrate all missing secrets
 > python3 -m skills.credentials.registry audit          # shows fix command for each missing cred
 > ```
 > `hydrate` reads from GCP Secret Manager via ADC (no `gcloud` binary required) and writes to
-> Keychain without printing the value. Works for ClickUp, Google, Square, ADP, and Slack.
-| `clickup_palmetto_pat` | (legacy ClickUp PAT) | ClickUp PAT (older handle) |
-| `clickup` | (legacy ClickUp) | Legacy ClickUp credential |
+> Keychain without printing the value. Works for Google, Square, ADP, and Slack.
 
 Manual rotation (add a new version; the job/service read `:latest`). Prefer ADC so a missing
 `gcloud` binary is not a blocker — [docs/contributing/gcp-access.md](docs/contributing/gcp-access.md)
@@ -915,7 +904,7 @@ gcloud secrets versions add <name> --data-file=- --project jarvis-bhaga-prod
 ```
 
 > **CRITICAL — credential custody:** Secret Manager holds the *deployed copy*, but the **underlying
-> ADP / Square / Google / ClickUp / Slack credentials must be retained in a password manager that is
+> ADP / Square / Google / Slack credentials must be retained in a password manager that is
 > INDEPENDENT of this laptop's macOS Keychain.** Once the laptop is decommissioned, the Keychain is
 > gone; without an independent copy you cannot rotate a leaked/expired secret or recover a portal
 > login. Verify each of the above is recorded in the password manager BEFORE decommissioning.
@@ -1058,7 +1047,7 @@ Both modes add `BHAGA_IGNORE_HALT=1` (operator-driven backfill includes the fix)
 
 Parse errors (bad date, over-cap, unknown token) are still synchronous and appear inline.
 
-The same two-phase pattern applies to every `/bhaga-cloud` command: `status`, `config get/set`, `training set/rm`, `alias set`, `clickup-mention set/rm`, and `exclude set` all return an immediate ack and post their real result as an ephemeral `response_url` follow-up (operator-private).
+The same two-phase pattern applies to every `/bhaga-cloud` command: `status`, `config get/set`, `training set/rm`, `alias set`, and `exclude set` all return an immediate ack and post their real result as an ephemeral `response_url` follow-up (operator-private).
 
 ### `/bhaga-cloud restock` — register a restock delivery date + upload/reset actuals (Issue #137)
 
@@ -1195,7 +1184,7 @@ The laptop / non-cloud flow has been retired (2026-05-29):
 
 Before wiping the laptop, confirm ALL of the following are captured online / off-laptop:
 
-- [ ] **Credentials in an independent password manager** (ADP, Square, Google `palmetto`, ClickUp,
+- [ ] **Credentials in an independent password manager** (ADP, Square, Google `palmetto`,
       all Slack tokens) — NOT just the macOS Keychain. See §7.
 - [ ] You can authenticate `gcloud` from a fresh machine and see project `jarvis-bhaga-prod`.
 - [ ] `jarvis-agent-bot328` PAT is in Keychain (`security find-generic-password -s github-bot-pat -a jarvis-agent-bot328 -w`). This bot is a Write collaborator on the repo and is used for all agent pushes and PRs.
@@ -1541,8 +1530,9 @@ sheets. (Raw sheets are the source; the model is always reproducible from them.)
 
 ### Review pipeline mechanics (debugging "did we miss a review?")
 
-- `process_reviews.py` pulls reviews from ClickUp, then **rebuilds `review_bonus_period`
-  unconditionally** every run (the old gate that skipped the rebuild when no local `Earnings*.xlsx`
+- `process_reviews.py` takes new reviews from `review_source.py` (not connected yet,
+  `docs/google-reviews-source.md`). With none it writes nothing; with new ones (or `--rebuild`) it
+  **rebuilds `review_bonus_period`** from all stored reviews (the old gate that skipped the rebuild when no local `Earnings*.xlsx`
   was present was removed 2026-05-29, commit `4059604` — that file is never downloaded in the cloud).
 - Dedupe / "held-back" logic keys off review identity + a high-water timestamp, so reruns don't
   double-count and late-arriving reviews still land on the next run.
@@ -1755,7 +1745,7 @@ python3 -m agents.bhaga.scripts.sandbox_e2e --pr-number 0 --auto-window --keep
 > until `SANDBOX_E2E_ENABLED=true`). The **first feature PR that lands after you flip the flag** is the
 > real live-validation of the sandbox harness — link its evidence comment back to the bootstrap PR.
 
-> Reviews (ClickUp) are intentionally **out of scope** for the per-PR e2e (they need a live call). The
+> Reviews are intentionally **out of scope** for the per-PR e2e (they need a live call). The
 > e2e proves the sales / labor / tip / model core. Item-level operations are picked up automatically if
 > `backfill_item_lines_from_cache` lands on main.
 
@@ -2192,8 +2182,8 @@ Every change made from Coverage waits in one sticky **Changes to ADP** tray (loc
   to changes** stages the suggested shifts ADP doesn't have (`shift-add`; open shifts as one
   `open-add` per day and hours, with a count) and the assigned ADP drafts (`shift-publish`) of every
   week ticked in the sheet's week list (this week by default; the card says when later weeks have
-  suggestions too), so 3–4 weeks go out in one Apply (which sends the operator's ClickUp draft by
-  itself). Its **Send ClickUp message** is the only other action — re-send the draft or post to the team. (Issue #434 retired the card's Save-as-drafts and
+  suggestions too), so 3–4 weeks go out in one Apply (which sends the operator's Slack draft by
+  itself). Its **Send schedule message** is the only other action — re-send the draft or post to the team. (Issue #434 retired the card's Save-as-drafts and
   Publish-week buttons.)
 - **Update weeks** (same card), **Re-plan** (default): drafts every upcoming week as if ADP had no shifts
   from tomorrow on, under the current rules, and stages only the difference for the picked weeks —
@@ -2267,8 +2257,8 @@ already live → `skipped`; its add failing says `removed <name>'s draft but cou
 `adp_shift_events` / `adp_unavailability_events` (append-only). The job ends by re-reading the touched weeks
 (`refresh_schedule`); the tray polls the batch and keeps any change that didn't land. When any change other
 than a delete landed, that re-read starts at this week and the job then sends the operator the **Send me a
-draft** note (`notify_published`, `#jarvis-drafts`) for the weeks those changes are in, so an Apply that
-publishes shifts always leaves a ready-to-post ClickUp note. A Clear (deletes only) sends none, and posting
+draft** note (`notify_published`, `#palmetto-app-drafts`) for the weeks those changes are in, so an Apply that
+publishes shifts always leaves a ready-to-post Slack note. A Clear (deletes only) sends none, and posting
 to the team stays the console's **Post to Shift Coverage**.
 `BREADCRUMB adp_apply batch_id=… change_id=… kind=… error=…` on each failure.
 Dry run (walks each wizard / pane to its commit button and backs out; BQ untouched):
@@ -2315,11 +2305,11 @@ the grid and accept the publish when no row is left `drafted` (else `PublishUnco
 `drafted`). A week ADP shows with 0 drafts while BQ still has `drafted` rows (an earlier publish ADP
 completed but the job could not confirm) is marked `published` and gets the DM. A console publish then re-reads ADP from
 this week through the published week (`refresh_open_shift_window`, so shifts claimed since the last
-sync drop off) and DMs the operator in ClickUp (`notify_published`, team_pulse's DM user) a
+sync drop off) and posts the operator a draft in `#palmetto-app-drafts` (`notify_published`), a
 ready-to-post Shift Coverage & Trades note (Issue #381): `@everyone` + the published week, then every
 ADP open shift from **tomorrow** through that week's Sunday, numbered by date with the slots nested.
-Publish itself never posts to the team (`BREADCRUMB adp_publish_dm` if the DM fails). If the re-read fails the
-DM still goes out from the last sync and says "open shifts are as of <time>". **Send ClickUp message** (suggested-week card, Issue #450) sends **one** note for every week
+Publish itself never posts to the team (`BREADCRUMB adp_publish_dm` if the draft fails). If the re-read fails the
+draft still goes out from the last sync and says "open shifts are as of <time>". **Send schedule message** (suggested-week card, Issue #450) sends **one** note for every week
 ticked in its week list — by default the weeks just added from the same card, so a 3-week batch
 is announced in one thread (`BHAGA_ADP_SCHEDULE_WRITE=dm`, `BHAGA_SCHEDULE_WEEKS=<Mon,Mon,…>`, at
 most 6). It re-reads ADP from this week through the last picked week, then writes: the weeks
@@ -2327,19 +2317,13 @@ most 6). It re-reads ADP from this week through the last picked week, then write
 **Open shifts: N** with a per-week split when it spans several weeks, then each open shift from
 **tomorrow** on; and "No unavailability marked in ADP — please double-check your shifts:" with one
 line per active hourly person (`unavailability_reminder.unmarked_mentions`, pending + approved ADP
-unavailability) naming the picked weeks they left empty. **Send me a draft** types it, with a
-"copy and post" header, into the operator's private `#jarvis-drafts` channel (the reminder's
-`DRAFTS_CHANNEL_ID`); **Post to Shift Coverage** (`BHAGA_SCHEDULE_MESSAGE_TO=channel`) types
-`team_post` only — from `@everyone`, no header — into `clickup.shift_coverage_channel`. A store whose
-profile has a `slack` block (Houston; Austin since 2026-12-15, whose crew chat moved to Slack) posts both
-through the Palmetto Slack bot instead: the team note to `slack.shift_coverage_channel`, the draft to
-`slack.drafts_channel`, `<@id>` tags from the Slack roster; a Slack failure logs
-`BREADCRUMB adp_publish_dm … error=…` and the console shows the send as failed (the bot must be a member of a
-private channel, else `channel_not_found`). Otherwise both go
-through the ClickUp web app (`skills/clickup_browser`, the reminder's stored session) so `@everyone`
-and people are real mentions (the API stores them as text, Issue #435); if the browser fails the API
-sends the same text — the draft as a DM to team_pulse's DM user — with
-`BREADCRUMB adp_publish_browser … sent by the API instead`. A failed tag lookup still sends the note
+unavailability) naming the picked weeks they left empty. **Send me a draft** posts it, with a
+"copy and post" header, to `#palmetto-app-drafts`; **Post to Shift Coverage**
+(`BHAGA_SCHEDULE_MESSAGE_TO=channel`) posts `team_post` only — from `@everyone`, no header — to
+`slack.shift_coverage_channel`, both through the Palmetto Slack bot with `<@id>` tags from the Slack
+roster. A Slack failure logs `BREADCRUMB adp_publish_dm … error=…` and the console shows the send as
+failed (the bot must be a member of a private channel, else `channel_not_found`).
+A failed tag lookup still sends the note
 untagged (`BREADCRUMB adp_publish_tags`). A stale ADP read is sent as a draft with the "as of" note,
 but never posted to the team (`BREADCRUMB adp_publish_channel … not posted to the team`; the job
 exits 1). Laptop equivalent: `BHAGA_DATASTORE=bigquery python3 -m agents.bhaga.scripts.adp_schedule_write
@@ -3446,9 +3430,9 @@ curl -sS -X POST "$URL/telemetry" -H "X-Garage-Token: $GARAGE_ADMIN_TOKEN" \
 ```
 
 
-## Store Tasks (shift checklists, replaces ClickUp tasks)
+## Store Tasks (shift checklists)
 
-Design, access rules, ClickUp cutover and Slack setup: [`cloud/store_tasks/README.md`](cloud/store_tasks/README.md).
+Design, access rules, history days and Slack setup: [`cloud/store_tasks/README.md`](cloud/store_tasks/README.md).
 Day-list select/bulk and the Done filter (incl. manager `POST /v1/tasks/photo-rule`) are documented there.
 Store days and project lists (`/p/<id>`) share one Done filter: open work always shows; done work by Hide / 1 / 3 / 7 days / date range / All.
 
@@ -3507,13 +3491,12 @@ gcloud logging read 'resource.labels.service_name="store-tasks-api" AND textPayl
   response: `linked`, `unlinked`) and never guesses between two. The API reads members through the
   bridge (`STORE_TASKS_SLACK_URL`, set in `store-tasks-deploy.yml`); when that fails it logs
   `store-tasks fail reason=slack_people`.
-- **Closing counts missing from inventory:** the nightly reads them when the store profile has
-  `"closing_source": "store_tasks"` and the job has `STORE_TASKS_API_URL` and
-  `STORE_TASKS_INTERNAL_TOKEN`; otherwise it still reads the ClickUp form. Houston reads Store Tasks
-  since 2026-12-01; `deploy.yml` sets both on `bhaga-daily-refresh` (the token from secret
-  `store-tasks-internal-token`, readable by `bhaga-orchestrator@` through its project-level
-  `secretAccessor`). Backfill: `python3 -m agents.bhaga.scripts.ingest_inventory --store houston
-  --backfill-from <date>`. A count sent after midnight stays on the day it counts (`business_date`).
+- **Closing counts missing from inventory:** the nightly reads them from Store Tasks, so
+  `bhaga-daily-refresh` needs `STORE_TASKS_API_URL` and `STORE_TASKS_INTERNAL_TOKEN` (`deploy.yml` sets
+  both; the token from secret `store-tasks-internal-token`, readable by `bhaga-orchestrator@` through its
+  project-level `secretAccessor`). Backfill: `python3 -m agents.bhaga.scripts.ingest_inventory
+  --store houston --backfill-from <date>`. A count sent after midnight stays on the day it counts
+  (`business_date`).
 - **Closing count fields (units / quantities):** Manage → Counts picks the unit
   (`tubs + %`, `boxes + stacks`, …). Staff only type numbers; units stay on the field.
   Blank units fall back to section defaults (Bases → tubs + %, Bowls → boxes + stacks, …).
@@ -3526,15 +3509,9 @@ gcloud logging read 'resource.labels.service_name="store-tasks-api" AND textPayl
   open sheet (photo required / recurring / delete). Named people add a task from the day list
   (**Add** in the header, **Add task** bottom-right on a phone, or **Add a task** at the end of the
   list); the bare shop identity cannot. `PATCH /v1/tasks/<id>` updates a one-day task (manager or creator).
-- **Austin (cut over 2026-12-07):** ClickUp tasks and messaging are off; Austin days from
-  `cutover_date` are built and ticked here, people come from the hourly ADP directory sync (a
-  ClickUp nickname stays linked through `adp_name`). Closing counts feed inventory because the
-  Austin profile has `"closing_source": "store_tasks"` and the `bhaga-daily-refresh` job carries
-  `STORE_TASKS_API_URL` + `STORE_TASKS_INTERNAL_TOKEN` (set in `deploy.yml`). The feed also returns
-  counts mirrored from ClickUp (under their ClickUp task id) — without that, Austin's 2026-12-07
-  count (sent in ClickUp) was fetched as 0 tasks and had to be backfilled (#599). Austin's
-  Slack posts need its channel in `store-tasks-slack-channels` (`{"houston": "...", "palmetto": "..."}`).
-  Earlier ClickUp days stay read-only history.
+- **History days:** days before the store's `cutover_date` (Austin 2026-12-07) stay viewable and are
+  read-only; stored records are never rewritten. Austin's Slack posts need its channel in
+  `store-tasks-slack-channels` (`{"houston": "...", "palmetto": "..."}`).
 - **Rotating the internal token:** add a secret version, redeploy (the workflow re-reads it and
   updates the scheduler job header).
 

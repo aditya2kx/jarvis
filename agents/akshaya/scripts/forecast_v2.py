@@ -36,7 +36,7 @@ WORKSPACE = Path(__file__).resolve().parent.parent.parent.parent
 KB = WORKSPACE / "agents" / "akshaya" / "knowledge-base"
 GET_OPEN = WORKSPACE.parent / "get open"
 
-# --- Day-1 reference inventory (3/23 first ClickUp channel message) ---
+# --- Day-1 reference inventory (3/23 first closing message) ---
 #
 # REPURPOSED 2026-05-12 (v1.6): no longer the primary anchor for B28:B36. The
 # new model anchors Initial Inventory to the closing report at "window_start − 1"
@@ -75,10 +75,10 @@ GROWTH_WINDOW_WEEKS_DEFAULT = 3
 
 
 # --- Closing-report data corrections (v1.10, 2026-05-12) ---
-# Manual data-entry errors in the ClickUp closing reports. Truck day is 4/30
+# Manual data-entry errors in the closing reports. Truck day is 4/30
 # for all items; any other "restock" is a counter wobble or a typo. Overlay
 # applied in load_inventory_timeseries() right after parse, leaves source
-# (ClickUp tasks) untouched. To revert a correction, delete the entry. To add
+# (the closing counts) untouched. To revert a correction, delete the entry. To add
 # one, append (YYYY-MM-DD, item) -> corrected_value. value=None deletes.
 CLOSING_REPORT_CORRECTIONS = {
     ('2026-04-28', 'Açaí'):    13.20,   # was 14.60; +1.10 wobble
@@ -119,7 +119,7 @@ CLOSING_REPORT_CORRECTIONS = {
 
 
 def parse_inv(raw):
-    """Parse ClickUp inventory free-text like '23+60%' or '3 boxes+30%'.
+    """Parse closing-count free-text like '23+60%' or '3 boxes+30%'.
 
     Convention: '<whole_units>+<fraction_pct>%'. The '%' is sometimes mistyped
     (e.g. '15+98^' — shift-6 instead of shift-5). Any number that appears AFTER
@@ -148,23 +148,22 @@ def parse_inv(raw):
 
 
 def load_inventory_timeseries():
-    """Load ClickUp closing reports into a {date: {item: float}} map.
+    """Load closing reports into a {date: {item: float}} map.
 
     REWRITE 2026-05-12: now reads ONLY the freshly-refreshed snapshot. Per the
-    fresh-fetch invariant (refresh-procedure.md § 0), `clickup-inventory-latest.json`
-    is overwritten on every refresh with the full window from `search_tasks`,
-    so a separate `clickup-inventory-raw.json` merge is no longer needed.
+    fresh-fetch invariant (refresh-procedure.md § 0), `closing-inventory-latest.json`
+    is overwritten on every refresh with the full window of closing counts,
+    so no merge with older snapshots is needed.
 
-    If you're refreshing data, run the ClickUp MCP search FIRST and overwrite
-    the file; don't read this without doing so or you'll be working with stale
-    data from the prior session.
+    If you're refreshing data, export the closing counts (BigQuery
+    `inventory_closing_daily`) and overwrite the file first; don't work from
+    a prior session's copy.
     """
-    path = KB / 'clickup-inventory-latest.json'
+    path = KB / 'closing-inventory-latest.json'
     if not path.exists():
         raise FileNotFoundError(
-            f"Missing {path}. Refresh first: call user-clickup search_tasks with "
-            f"tag='closing submission' and overwrite this file. See "
-            f"agents/akshaya/knowledge-base/refresh-procedure.md § 0."
+            f"Missing {path}. Refresh first: export the closing counts from "
+            f"BigQuery inventory_closing_daily into this file."
         )
     with open(path) as f:
         data = json.load(f)
@@ -224,7 +223,7 @@ def compute_per_item_consumption(inventory, rate_window_days=14,
     """Per-item avg daily consumption via DOWNWARD-ONLY moves in a recent window.
 
     REWRITE 2026-05-12: the prior "(initial − current) / days_elapsed" estimator
-    assumed no restocks since opening day. ClickUp data through 5/11 confirmed
+    assumed no restocks since opening day. Closing reports through 5/11 confirmed
     that's broken for every base — at least one HQ shipment landed for each
     item between 4/22 and 5/11, with several items getting multiple restocks.
 
@@ -485,7 +484,7 @@ def compute_window_start_anchor_date(weekly, n_weeks=GROWTH_WINDOW_WEEKS_DEFAULT
     With N=3 and last full week starting Mon 2026-05-04, the window covers
     weeks starting 4/20, 4/27, 5/04 (Mondays). Window start = Monday 4/20.
     Anchor = the day before = Sunday 4/19. We use this date to look up
-    per-item stock from the ClickUp closing report — that becomes the new
+    per-item stock from the closing report — that becomes the new
     "Initial Inventory" baseline (B28:B36 on the sheet).
 
     Returns date string 'YYYY-MM-DD' or None if no full weeks exist.
@@ -502,7 +501,7 @@ def compute_window_start_anchor_date(weekly, n_weeks=GROWTH_WINDOW_WEEKS_DEFAULT
 def resolve_inventory_at_anchor(inventory, anchor_date, items=None):
     """Look up the per-item stock at or BEFORE the anchor date.
 
-    The ClickUp closing report cadence isn't perfectly daily — some days are
+    The closing report cadence isn't perfectly daily — some days are
     missing. If we don't have a report exactly at anchor_date, fall back to the
     most recent earlier date with data. Returns:
         ({item: stock}, actual_date_used | None)

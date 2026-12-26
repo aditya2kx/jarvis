@@ -26,7 +26,7 @@ const NO_NOTES: Record<string, string> = {};
 /**
  * Dual-date reco table with Order Tubs click → batch estimate drawer (Issue #225)
  * and Current Qty click → batch override Sheet (Issue #240; an override lasts
- * until the next ClickUp closing, Issue #438).
+ * until the next closing count, Issue #438).
  * Client-owned so cell renderers / click handlers stay on this side of the RSC boundary.
  */
 export function OrderRecoTable({
@@ -44,7 +44,7 @@ export function OrderRecoTable({
   dates: string[];
   estimatedDates: string[];
   rows: OrderRecoPivotedRow[];
-  /** Bases whose Current Qty is an override not yet replaced by a ClickUp closing. */
+  /** Bases whose Current Qty is an override not yet replaced by a closing count. */
   manualQtyItems?: string[];
   maxTubs?: number;
   writable: boolean;
@@ -131,7 +131,7 @@ export function OrderRecoTable({
             <Badge
               variant="outline"
               className="text-[10px] font-normal leading-tight"
-              title="Manual count — replaced by the next ClickUp closing"
+              title="Manual count — replaced by the next closing count"
             >
               Manual
             </Badge>
@@ -155,7 +155,7 @@ export function OrderRecoTable({
               aria-label={`Edit Current Qty (all bases)`}
               title={
                 isManual
-                  ? "Manual count — replaced by the next ClickUp closing"
+                  ? "Manual count — replaced by the next closing count"
                   : "Edit Current Qty"
               }
             >

@@ -11,8 +11,6 @@ from __future__ import annotations
 
 import collections
 import datetime
-import re
-import unicodedata
 
 from cloud.store_tasks import events as ev, model, service as svc, store as st
 
@@ -26,7 +24,7 @@ LEFT_LISTED = 5
 def shift_tasks(tasks: svc.Tasks, cfg: model.StoreConfig, day: datetime.date) -> dict[str, list[dict]]:
     """Each shift's top-level tasks as stored. Never builds the list: a day nobody opened (closed) has none."""
     out: dict[str, list[dict]] = {s.id: [] for s in cfg.shifts}
-    for t in svc.clickup_only(cfg, day, tasks._stored(cfg, day)):
+    for t in tasks._stored(cfg, day):
         if not t.get("parent_id") and t["shift"] in out:
             out[t["shift"]].append(t)
     return out
@@ -140,38 +138,3 @@ def publish_due(tasks: svc.Tasks, store_id: str) -> list[str]:
         else:
             tasks.docs.delete(st.POSTS, pid)
     return sent
-
-
-def _key(name: str) -> str:
-    """ClickUp's posts and its field names disagree on accents (Açai / Açaí)."""
-    return "".join(c for c in unicodedata.normalize("NFKD", name) if not unicodedata.combining(c)).casefold().strip()
-
-
-_HEADING = re.compile(r"^\*\*(.+?)\*\*\s*$")
-_ITEM = re.compile(r"^\*\s+(.+?):\s*(.*)$")
-
-
-def sections_from_update(cfg: model.StoreConfig, count: dict, text: str) -> tuple[dict, ...]:
-    """Closing-count fields in the ClickUp form's order, each with its section, read from one of
-    ClickUp's "Daily Closing Update" posts. Two fields can share a name (Mango is a base and a
-    fruit), so a line is matched by name and the value that day's count holds."""
-    items = count.get("items") or {}
-    unplaced = list(cfg.count_items)
-    out: list[dict] = []
-    section = None
-    for line in text.splitlines():
-        line = line.strip()
-        h = _HEADING.match(line)
-        if h:
-            section = h.group(1).strip().title()
-            continue
-        m = _ITEM.match(line)
-        if not (m and section):
-            continue
-        name, value = m.group(1).strip(), m.group(2).strip()
-        same = [i for i in unplaced if _key(i["name"]) == _key(name)]
-        pick = next((i for i in same if items.get(i["id"], "").strip() == value), same[0] if len(same) == 1 else None)
-        if pick:
-            unplaced.remove(pick)
-            out.append({**pick, "section": section})
-    return tuple(out + unplaced)

@@ -36,7 +36,7 @@ Read these first, derive proposals from them, cite what you used.
 | **tesla-aladdin-garage** | Geofence Dhanno → open Big Peach (Aladdin) | Cloud Run, always-on, max instances = 1 | `cloud/tesla_aladdin_garage/README.md` + `RUNBOOK.md` § Tesla Aladdin garage |
 | **pup-watch** | Email when the pup is let out alone in the daycare yard | Cloud Run, scale-to-zero + Cloud Scheduler tick | `cloud/pup_watch/README.md` + `RUNBOOK.md` § pup-watch |
 | **jarvis-dev-gateway** | Start / check Jarvis dev tasks from Siri, Grok (MCP) or HTTP | Cloud Run, scale-to-zero, bearer auth | `cloud/jarvis_dev_gateway/README.md` |
-| **store-tasks** | Shift checklists, closing count and deep-clean photos for the stores (replaces ClickUp tasks): Tasks API + staff iPad app + Slack bridge | Cloud Run, scale-to-zero, own Firestore database `storetasks` + one Cloud Scheduler tick | `cloud/store_tasks/README.md` + `RUNBOOK.md` § Store Tasks |
+| **store-tasks** | Shift checklists, closing count and deep-clean photos for the stores (the stores' task app): Tasks API + staff iPad app + Slack bridge | Cloud Run, scale-to-zero, own Firestore database `storetasks` + one Cloud Scheduler tick | `cloud/store_tasks/README.md` + `RUNBOOK.md` § Store Tasks |
 
 ### Personal apps (not Palmetto, not BHAGA)
 
@@ -86,7 +86,7 @@ Self-contained; they share no code, config, data, CI or deploy path with the Ope
 | Track work in flight / check phase state | `python3 scripts/phase_state.py report` |
 | Run local CI mirror | `python3 scripts/verify.py --full` |
 | See project state / decisions | `PROGRESS.md` |
-| Missing a cloud secret locally (ClickUp, Google, Square, ADP, Slack) | `python3 -m skills.credentials.registry audit` (shows exact fix) then `hydrate <name>` |
+| Missing a cloud secret locally (Google, Square, ADP, Slack) | `python3 -m skills.credentials.registry audit` (shows exact fix) then `hydrate <name>` |
 | Talk to GCP (`gcloud`, Secret Manager write, Cloud Run mutate) | [docs/contributing/gcp-access.md](docs/contributing/gcp-access.md) — always `python3 scripts/gcp_access_probe.py` first. Cloud Agents have no ADC. |
 | Develop from Cursor mobile / a Cloud Agent (preview, `/prod-read`, `/prod-ops`, Siri/Grok) | [docs/contributing/dev-anywhere.md](docs/contributing/dev-anywhere.md) |
 

@@ -1,11 +1,11 @@
 // Pure "Why" panel builder for Monthly recognition (Issue #369): collects the
 // nomination replies and auxiliary-channel messages that explain each award.
-// Inputs are the BQ copy of ClickUp chat (clickup_chat_messages) + adp_shifts
+// Inputs are the BQ copy of Slack chat (chat_messages) + adp_shifts
 // aggregates; no IO here.
 
 import { mentionIds, stripMentions, type Award, type MemberMatch } from "./parse";
 
-export const CLICKUP_WORKSPACE = "9017956545";
+export const SLACK_WORKSPACE_URL = "https://palmettosuperfoods.slack.com";
 
 export type ChannelRole = "recognition" | "running" | "coverage";
 
@@ -37,9 +37,6 @@ export type WhyItem = {
 
 export type WhyPanel = {
   items: WhyItem[];
-  checklistShoutouts: number;
-  checklistTasks: number;
-  shiftNotes: number;
   shiftsInMonth: ShiftAgg | null;
   shiftsAfterMonth: ShiftAgg | null;
   flags: string[];
@@ -54,12 +51,10 @@ export type Winner = {
 };
 
 export function messageUrl(row: Pick<ChatRow, "channel_id" | "message_id" | "parent_message_id">): string {
-  const thread = row.parent_message_id ?? row.message_id;
-  return `https://app.clickup.com/${CLICKUP_WORKSPACE}/chat/r/${row.channel_id}/t/${thread}`;
+  const link = `${SLACK_WORKSPACE_URL}/archives/${row.channel_id}/p${row.message_id.replace(".", "")}`;
+  return row.parent_message_id ? `${link}?thread_ts=${row.parent_message_id}&cid=${row.channel_id}` : link;
 }
 
-const CHECKLIST_RE = /Checklist:\s*\d+\/\d+/;
-const FORM_RE = /^Submitted by:\s*(.+?)\s*\|?\s*$/m;
 const MIN_AUTHORED_CHARS = 40;
 const MAX_AUX_ITEMS = 30;
 
@@ -76,27 +71,17 @@ function nameTokens(w: Winner): string[] {
   return [...tokens];
 }
 
-function mentionsWinner(content: string, w: Winner, tokens: string[]): boolean {
-  if (w.match.userId && mentionIds(content).some((m) => m.id === w.match.userId)) return true;
-  const plain = stripMentions(content);
+function mentionsWinner(content: string, w: Winner, tokens: string[], names: Record<string, string>): boolean {
+  if (w.match.userId && mentionIds(content).includes(w.match.userId)) return true;
+  const plain = stripMentions(content, names);
   return tokens.some((t) => new RegExp(`\\b${escapeRe(t)}\\b`, "i").test(plain));
 }
 
-/** "@Dolce Johnson – 10" shoutout count for this winner in a checklist post, else 0. */
-function checklistTasksFor(content: string, w: Winner): number {
-  if (!w.match.userId) return 0;
-  const re = new RegExp(
-    `\\[@[^\\]]+\\]\\(#user_mention#${escapeRe(w.match.userId)}\\)\\s*[–-]\\s*(\\d+)`,
-  );
-  const m = content.match(re);
-  return m ? Number(m[1]) : 0;
-}
-
-function cleanText(content: string): string {
-  return stripMentions(content)
-    .replace(/!\[[^\]]*\]\([^)]+\)/g, "[image]")
-    .replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, "$1")
-    .replace(/\\([*_~-])/g, "$1")
+function cleanText(content: string, names: Record<string, string>): string {
+  return stripMentions(content, names)
+    .replace(/<!(here|channel)>/g, "@$1")
+    .replace(/<(https?:[^>|]+)\|([^>]+)>/g, "$2")
+    .replace(/<(https?:[^>]+)>/g, "$1")
     .trim();
 }
 
@@ -113,52 +98,37 @@ export function buildWhyPanel(input: {
 }): WhyPanel {
   const w = input.winner;
   const tokens = nameTokens(w);
-  const author = (id: string | null) => (id && input.memberNames[id]) || "Automation";
+  const names = input.memberNames;
+  const author = (id: string | null) => (id && names[id]) || "Automation";
   const items: WhyItem[] = [];
 
   for (const r of input.nominationReplies) {
     if (input.resultsMessageIds.includes(r.message_id)) continue;
     const content = r.content ?? "";
-    if (!mentionsWinner(content, w, tokens)) continue;
+    // Bot posts carry no user; only people's words are evidence.
+    if (!r.user_id || !mentionsWinner(content, w, tokens, names)) continue;
     items.push({
       source: "nomination",
       at: r.posted_at,
       author: author(r.user_id),
-      text: cleanText(content),
+      text: cleanText(content, names),
       url: messageUrl(r),
     });
   }
 
-  let checklistShoutouts = 0;
-  let checklistTasks = 0;
-  let shiftNotes = 0;
   const aux: WhyItem[] = [];
   for (const r of input.auxMessages) {
     if (r.posted_at < input.windowStartIso || r.posted_at > input.windowEndIso) continue;
+    if (!r.user_id) continue;
     const content = r.content ?? "";
-    if (CHECKLIST_RE.test(content)) {
-      const n = checklistTasksFor(content, w);
-      if (n > 0) {
-        checklistShoutouts += 1;
-        checklistTasks += n;
-      }
-      continue;
-    }
-    const form = content.match(FORM_RE);
-    if (form) {
-      const submitter = stripMentions(form[1]).trim().toLowerCase();
-      const full = `${w.match.first} ${w.match.last}`.trim().toLowerCase();
-      if (full && submitter === full) shiftNotes += 1;
-      continue;
-    }
     const byWinner = Boolean(w.match.userId) && r.user_id === w.match.userId;
-    const mentioned = mentionsWinner(content, w, tokens);
-    if (!mentioned && !(byWinner && cleanText(content).length >= MIN_AUTHORED_CHARS)) continue;
+    const mentioned = mentionsWinner(content, w, tokens, names);
+    if (!mentioned && !(byWinner && cleanText(content, names).length >= MIN_AUTHORED_CHARS)) continue;
     aux.push({
       source: r.role === "coverage" ? "coverage" : "running",
       at: r.posted_at,
       author: author(r.user_id),
-      text: cleanText(content),
+      text: cleanText(content, names),
       url: messageUrl(r),
     });
   }
@@ -167,11 +137,11 @@ export function buildWhyPanel(input: {
 
   const flags: string[] = [];
   if (w.match.how === "prefix") {
-    flags.push(`"${w.resultName}" matched ClickUp member "${w.match.first} ${w.match.last}" by prefix — confirm`);
+    flags.push(`"${w.resultName}" matched Slack member "${w.match.first} ${w.match.last}" by prefix — confirm`);
   }
-  if (w.match.how === "ambiguous") flags.push(`"${w.resultName}" matches more than one ClickUp member — pick one`);
-  if (w.match.how === "none") flags.push(`"${w.resultName}" not found in ClickUp members — enter name and email`);
-  if (w.match.userId && !w.match.email) flags.push("No email on the ClickUp member — enter one");
+  if (w.match.how === "ambiguous") flags.push(`"${w.resultName}" matches more than one Slack member — pick one`);
+  if (w.match.how === "none") flags.push(`"${w.resultName}" not found in Slack members — enter name and email`);
+  if (w.match.userId && !w.match.email) flags.push("No email on the Slack member — enter one");
   if (w.rosterHow === "last-name") {
     flags.push(`Payroll name "${w.rosterName}" matched by last name only — confirm same person`);
   }
@@ -187,9 +157,6 @@ export function buildWhyPanel(input: {
 
   return {
     items,
-    checklistShoutouts,
-    checklistTasks,
-    shiftNotes,
     shiftsInMonth: input.shiftsInMonth,
     shiftsAfterMonth: input.shiftsAfterMonth,
     flags,

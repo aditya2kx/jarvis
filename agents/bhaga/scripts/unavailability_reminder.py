@@ -1,24 +1,19 @@
 #!/usr/bin/env python3
-"""Unavailability reminder — ClickUp drafts before the Friday publish (Issues #381, #435).
+"""Unavailability reminder — Slack drafts before the Friday publish (Issues #381, #435).
 
-On the first configured day (default Wed) the operator gets a ready-to-post
-"update your ADP unavailability" reminder; on later configured days (default
-Thu) a one-line follow-up for the same thread that tags everyone with a week in
-the publish horizon and no ADP unavailability marked. The schedule runs
-``lead_weeks`` (default 4) ahead: each Friday publishes through the end of the
-``lead_weeks``-th week after this one.
+On the first configured day the operator gets a ready-to-post "update your ADP
+unavailability" reminder; on later configured days a one-line follow-up for the same
+thread that tags everyone with a week in the publish horizon and no ADP
+unavailability marked. The schedule runs ``lead_weeks`` (default 4) ahead: each
+Friday publishes through the end of the ``lead_weeks``-th week after this one.
 
-Delivery (``automations.destination``):
-  * ``drafts`` — typed into the operator's private ClickUp channel through the
-    web app (``skills/clickup_browser``) so ``@everyone`` and people are real
-    chips that survive copy-paste. Needs a browser, so the webhook tick starts
-    the Cloud Run job (``BHAGA_UNAVAIL_REMINDER``); a browser failure falls back
-    to the REST DM.
-  * ``dm`` — REST API DM to the operator.
+Delivery (``automations.destination``): ``slack_drafts`` (default, and any value
+saved before the move to Slack), ``slack_dm``, or ``slack_channel`` (Shift Coverage,
+only when the operator picks it). See ``team_pulse.resolve_target_channel``.
 
 Config (on/off, days, time, lead weeks, both texts) is the ``automations`` row
 edited on the Operator Console ``/automations/unavailability-reminder``. Sends at
-most one draft per CT day; a tick before the configured time or on another day
+most one message per CT day; a tick before the configured time or on another day
 does nothing.
 
 CLI:
@@ -33,14 +28,11 @@ import argparse
 import datetime as dt
 import json
 import logging
-import os
-import pathlib
-import re
-import tempfile
-from typing import Any, Callable
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from agents.bhaga.scripts import team_pulse as tp
+from skills.slack_chat.match import mention_for
 
 logger = logging.getLogger(__name__)
 
@@ -50,9 +42,6 @@ DEFAULT_HOUR = 10
 DEFAULT_LEAD_WEEKS = 4
 MIN_LEAD_WEEKS, MAX_LEAD_WEEKS = 2, 8
 PUBLISH_WEEKDAY = 4  # Friday
-DRAFTS_CHANNEL_ID = "8cr6661-7217"  # private #jarvis-drafts, operator only
-SESSION_PORTAL = "clickup"
-LOCAL_SESSION_DIR = pathlib.Path(__file__).resolve().parents[3] / "local" / "sessions"
 
 DEFAULT_TEMPLATE = (
     "@everyone Friendly reminder to update unavailability on ADP. Schedules through {through_date} "
@@ -162,75 +151,6 @@ def unmarked(roster: list[str], rows: list[dict], weeks: list[dt.date]) -> list[
     return list(unmarked_weeks(roster, rows, weeks))
 
 
-def _name_parts(canonical: str) -> tuple[str, str]:
-    """('first', 'last') from payroll 'Last, First M' (or 'First Last')."""
-    raw = canonical.strip().lower()
-    if "," in raw:
-        last, first = (s.strip() for s in raw.split(",", 1))
-        return (first.split() or [""])[0], last
-    parts = raw.split()
-    return (parts[0] if parts else ""), (parts[-1] if len(parts) > 1 else "")
-
-
-def match_member(canonical: str, members: list[dict]) -> dict | None:
-    """The one ClickUp member for a payroll name: full name, then first+last words, then a unique first name."""
-    first, last = _name_parts(canonical)
-    if not first:
-        return None
-    words = [(m, (m.get("username") or "").lower().split()) for m in members]
-    for test in (
-        lambda w: w == [first, last] if last else w == [first],
-        lambda w: first in w and (not last or last in w),
-        lambda w: bool(w) and w[0] == first,
-    ):
-        hits = [m for m, w in words if test(w)]
-        if len(hits) == 1:
-            return hits[0]
-        if len(hits) > 1:
-            return None
-    return None
-
-
-def load_mention_aliases(store: str) -> dict[str, str]:
-    """Payroll canonical_name → ClickUp user_id from ``clickup_mention_aliases`` (#447)."""
-    from core.datastore import fq, read_query
-
-    s = tp._escape(store)
-    rows = read_query(
-        f"SELECT canonical_name, clickup_user_id FROM {fq('clickup_mention_aliases')}"
-        f" WHERE store = '{s}'"
-    )
-    out: dict[str, str] = {}
-    for r in rows:
-        name = str(r.get("canonical_name") or "").strip()
-        uid = str(r.get("clickup_user_id") or "").strip()
-        if name and uid:
-            out[name] = uid
-    return out
-
-
-def mention(
-    canonical: str,
-    members: list[dict],
-    aliases: dict[str, str] | None = None,
-) -> str:
-    """A ``[@Name](#user_mention#id)`` token, or plain ``@First Last`` when no single member matches.
-
-    Prefer an explicit ``clickup_mention_aliases`` row (Issue #447) when fuzzy
-    username match fails — e.g. payroll Hillary vs ClickUp Linhchi.
-    """
-    m = match_member(canonical, members)
-    if m:
-        return f"[@{m['username']}](#user_mention#{m['id']})"
-    uid = (aliases or {}).get(canonical)
-    if uid:
-        by_id = {str(x.get("id")): x for x in members}
-        hit = by_id.get(str(uid))
-        label = (hit.get("username") if hit else None) or tp.display_name(canonical)
-        return f"[@{label}](#user_mention#{uid})"
-    return f"@{tp.display_name(canonical)}"
-
-
 def load_roster(store: str) -> list[str]:
     """Active hourly staff from the latest ADP People Directory snapshot (console ``adpDirectoryRoster``)."""
     from core.datastore import fq, read_query
@@ -293,22 +213,9 @@ def _as_date(v: Any) -> dt.date | None:
     return dt.date.fromisoformat(str(v)[:10])
 
 
-def slack_mention(canonical: str, members: list[dict]) -> str:
-    """``<@id>`` for the one Slack member; falls back to a unique last name (Elizabeth Orourke → Liz O'Rourke)."""
-    m = match_member(canonical, members)
-    if not m:
-        last = re.sub(r"[^a-z]", "", _name_parts(canonical)[1])
-        hits = [x for x in members
-                if last and re.sub(r"[^a-z]", "", ((x.get("username") or "").lower().split() or [""])[-1]) == last]
-        m = hits[0] if len(hits) == 1 else None
-    return f"<@{m['id']}>" if m else f"@{tp.display_name(canonical)}"
-
-
-def unmarked_mentions(store: str, weeks: list[dt.date], workspace_id: str,
-                      *, slack: bool = False) -> list[tuple[str, list[dt.date]]]:
+def unmarked_mentions(store: str, weeks: list[dt.date]) -> list[tuple[str, list[dt.date]]]:
     """(mention token, weeks with no unavailability) for each active person who has such a week."""
-    from skills.clickup_chat import list_members
-    from skills.slack_chat import list_members as slack_members
+    from skills.slack_chat import list_members
 
     if not weeks:
         return []
@@ -317,18 +224,12 @@ def unmarked_mentions(store: str, weeks: list[dt.date], workspace_id: str,
     names = unmarked_weeks(load_roster(store), rows, weeks)
     logger.info("unavailability_reminder: flagged %d of the roster for weeks %s",
                 len(names), [w.isoformat() for w in weeks])
-    if slack:
-        members = slack_members()
-        return [(slack_mention(n, members), empty) for n, empty in names.items()]
-    members = list_members(workspace_id)
-    aliases = load_mention_aliases(store)
-    return [(mention(n, members, aliases), empty) for n, empty in names.items()]
+    members = list_members()
+    return [(mention_for(n, members), empty) for n, empty in names.items()]
 
 
-def flagged_mentions(store: str, today: dt.date, lead_weeks: int, workspace_id: str,
-                     *, slack: bool = False) -> list[str]:
-    weeks = check_weeks(today, lead_weeks)
-    return [m for m, _weeks in unmarked_mentions(store, weeks, workspace_id, slack=slack)]
+def flagged_mentions(store: str, today: dt.date, lead_weeks: int) -> list[str]:
+    return [m for m, _weeks in unmarked_mentions(store, check_weeks(today, lead_weeks))]
 
 
 def ensure_default_config(store: str, *, updated_by: str) -> dict:
@@ -348,12 +249,7 @@ def ensure_default_config(store: str, *, updated_by: str) -> dict:
         "hour_local": DEFAULT_HOUR,
         "minute_local": 0,
         "timezone": tp.DEFAULT_TZ,
-        **(tp.chat_defaults(store, "shift_coverage_channel") if tp.slack_profile(store) else {
-            "destination": "drafts",
-            "channel_id": DRAFTS_CHANNEL_ID,
-            "dm_user_id": tp.DEFAULT_DM_USER_ID,
-            "workspace_id": tp.DEFAULT_WORKSPACE_ID,
-        }),
+        **tp.chat_defaults(store, "shift_coverage_channel"),
         "template": DEFAULT_TEMPLATE,
         "followup_template": DEFAULT_FOLLOWUP,
         "lead_weeks": DEFAULT_LEAD_WEEKS,
@@ -368,26 +264,6 @@ def ensure_default_config(store: str, *, updated_by: str) -> dict:
     return row
 
 
-def browser_send(store: str, channel_id: str, content: str, workspace_id: str) -> dict:
-    """Type ``content`` into ``channel_id`` through the ClickUp web app; persist the refreshed session."""
-    from agents.bhaga.scripts import gcs_cache
-    from skills._browser_runtime.runtime import on_cloud_run
-    from skills.clickup_browser import send
-
-    if on_cloud_run():
-        path = pathlib.Path(tempfile.mkdtemp()) / f"{SESSION_PORTAL}-{store}.json"
-        if not gcs_cache.download_session(path, portal=SESSION_PORTAL, store=store):
-            raise RuntimeError(f"no ClickUp session at _session/{SESSION_PORTAL}-{store}.json")
-    else:
-        path = LOCAL_SESSION_DIR / f"{SESSION_PORTAL}-{store}.json"
-        if not path.exists():
-            raise RuntimeError(f"no ClickUp session at {path}")
-    res = send(channel_id, content, team_id=workspace_id, storage_state=str(path))
-    if on_cloud_run():
-        gcs_cache.upload_session(path, portal=SESSION_PORTAL, store=store)
-    return {"everyone": res.everyone, "users": res.users, "plain": res.plain}
-
-
 def run_reminder(
     *,
     store: str = tp.DEFAULT_STORE,
@@ -396,14 +272,8 @@ def run_reminder(
     trigger: str = "scheduler",
     updated_by: str = "unavailability_reminder",
     now: dt.datetime | None = None,
-    in_browser_job: bool = False,
-    start_browser_job: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
-    """One tick. ``force`` (``--once``) skips the day/time/enabled gate, never the daily dedupe.
-
-    A ``drafts`` config outside the browser job only starts the job (``start_browser_job``);
-    the job re-runs this with ``in_browser_job=True`` and does the gate, dedupe and send.
-    """
+    """One tick. ``force`` (``--once``) skips the day/time/enabled gate, never the daily dedupe."""
     cfg = ensure_default_config(store, updated_by=updated_by)
     tz = str(cfg.get("timezone") or tp.DEFAULT_TZ)
     now = (now or dt.datetime.now(ZoneInfo(tz))).astimezone(ZoneInfo(tz))
@@ -412,8 +282,6 @@ def run_reminder(
     hour = int(cfg.get("hour_local") if cfg.get("hour_local") is not None else DEFAULT_HOUR)
     minute = int(cfg.get("minute_local") or 0)
     enabled = bool(cfg.get("enabled"))
-    dest = str(cfg.get("destination") or "dm").strip().lower()
-    workspace = str(cfg.get("workspace_id") or tp.DEFAULT_WORKSPACE_ID)
     base = {"post_date_ct": today.isoformat()}
 
     if not force and not is_due(now, days=days, hour=hour, minute=minute, enabled=enabled):
@@ -421,12 +289,6 @@ def run_reminder(
         return {"status": "skipped", "reason": reason, **base}
     if not dry_run and tp.already_posted(store, AUTOMATION_ID, today):
         return {"status": "skipped", "reason": f"skip: already sent for {today}", **base}
-    if dest == "drafts" and not dry_run and not in_browser_job:
-        if start_browser_job is None:
-            raise RuntimeError("drafts delivery needs the browser job; pass start_browser_job")
-        started = start_browser_job()
-        return {"status": "queued" if started else "skipped",
-                "reason": "browser job started" if started else "skip: job busy, next tick retries", **base}
 
     lead = lead_weeks_of(cfg)
     kind = kind_for(today, days)
@@ -435,38 +297,25 @@ def run_reminder(
     flagged: list[str] = []
     if "{flagged}" in (template if kind == "reminder" else followup):
         try:
-            flagged = flagged_mentions(store, today, lead, workspace, slack=dest.startswith("slack_"))
+            flagged = flagged_mentions(store, today, lead)
         except Exception as exc:  # noqa: BLE001 — the reminder still goes out untagged
             logger.error("BREADCRUMB unavailability_reminder flags failed store=%s date=%s: %s", store, today, exc)
     kind, content = compose(today, days, template, followup, lead_weeks=lead, flagged=flagged)
     if dry_run:
         return {"status": "dry_run", "kind": kind, "content": content, "flagged": flagged, **base}
 
-    sent: dict[str, Any] = {}
-    message_id = ""
-    if dest == "drafts":
-        channel_id = str(cfg.get("channel_id") or DRAFTS_CHANNEL_ID)
-        try:
-            sent = browser_send(store, channel_id, content, workspace)
-        except Exception as exc:  # noqa: BLE001 — the operator still gets the draft, chips or not
-            logger.error("BREADCRUMB unavailability_reminder browser send failed store=%s date=%s: %s — "
-                         "falling back to the REST DM", store, today, exc)
-            dest = "dm"
-            content += f"\n\n(Sent by the API because the browser send failed: {str(exc)[:160]})"
-    if dest != "drafts":
-        dest, channel_id = tp.resolve_target_channel({**cfg, "destination": dest}, store)
-        if dest == "slack_channel":
-            content = content.split(DRAFT_SEPARATOR, 1)[-1]
-        message_id = tp.send(dest, channel_id, content, workspace)
+    dest, channel_id = tp.resolve_target_channel(cfg, store, "shift_coverage_channel")
+    if dest == "slack_channel":
+        content = content.split(DRAFT_SEPARATOR, 1)[-1]
+    message_id = tp.send(channel_id, content)
     tp.record_post(
         store=store, post_date_ct=today, destination=dest, channel_id=channel_id,
         message_id=message_id or None, content=content, dry_run=False, trigger=trigger,
         updated_by=updated_by, automation_id=AUTOMATION_ID,
     )
-    logger.info("unavailability_reminder: sent kind=%s dest=%s message_id=%s chips=%s",
-                kind, dest, message_id, sent)
+    logger.info("unavailability_reminder: sent kind=%s dest=%s message_id=%s", kind, dest, message_id)
     return {"status": "posted", "kind": kind, "destination": dest, "message_id": message_id,
-            "content": content, "flagged": flagged, "chips": sent, **base}
+            "content": content, "flagged": flagged, **base}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -476,9 +325,6 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--once", action="store_true", help="ignore the day/time gate (still once per CT day)")
     p.add_argument("--date", type=dt.date.fromisoformat, help="compose as if today were this date (with --dry-run)")
-    p.add_argument("--in-browser-job", action="store_true",
-                   default=bool(os.environ.get("BHAGA_UNAVAIL_REMINDER")),
-                   help="send drafts through the browser here (the Cloud Run job, or a laptop with a session)")
     a = p.parse_args(argv)
     now = None
     if a.date:
@@ -488,7 +334,7 @@ def main(argv: list[str] | None = None) -> int:
     result = run_reminder(
         store=a.store, dry_run=a.dry_run, force=a.once or bool(a.date),
         trigger="once" if a.once else ("preview" if a.dry_run else "scheduler"),
-        updated_by="cli", now=now, in_browser_job=a.in_browser_job,
+        updated_by="cli", now=now,
     )
     print(json.dumps({k: v for k, v in result.items() if k != "content"}, default=str))
     if result.get("content"):

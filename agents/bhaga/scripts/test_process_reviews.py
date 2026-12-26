@@ -22,7 +22,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 
 from agents.bhaga.scripts.process_reviews import (
     _resolve_data_window_end,
-    count_held_back,
+    drop_stored,
+    review_from_record,
     rebuild_review_bonus_period,
 )
 
@@ -208,12 +209,11 @@ class TestBqPrimaryReviews(unittest.TestCase):
             "review_url": "https://example.com/rev-001",
         }
 
-    def test_rec_to_bq_shape_excludes_clickup_message_id(self):
-        """_rec_to_bq_shape must produce a BQ row without clickup_message_id."""
+    def test_rec_to_bq_shape_excludes_sheet_only_column(self):
+        """_rec_to_bq_shape must produce a BQ row without the Sheet-only source_message_id."""
         from agents.bhaga.scripts.process_reviews import _rec_to_bq_shape
-        rec = self._make_parsed_review()
-        bq_row = _rec_to_bq_shape(rec)
-        self.assertNotIn("clickup_message_id", bq_row)
+        bq_row = _rec_to_bq_shape(self._make_parsed_review())
+        self.assertNotIn("source_message_id", bq_row)
         self.assertEqual(bq_row["review_id"], "rev-001")
 
     def test_rec_to_bq_shape_strips_apostrophes(self):
@@ -266,31 +266,6 @@ class TestBqPrimaryReviews(unittest.TestCase):
         self.assertEqual(result[0]["review_id"], "rev-001")
         self.assertIn("allocations", result[0])
         self.assertIn("named", result[0])
-
-    def test_ensure_review_raw_tabs_does_not_create_reviews_tab(self):
-        """_ensure_review_raw_tabs must only create unparseable tab, not reviews tab."""
-        import unittest.mock as mock
-        from agents.bhaga.scripts.process_reviews import _ensure_review_raw_tabs
-
-        created_tabs: list[str] = []
-
-        def fake_add_sheet(sid, token, tab_name, column_count=10):
-            created_tabs.append(tab_name)
-            return 1
-
-        def fake_tab_has_data(sid, token, tab):
-            return True  # pretend tab has data so we skip the seed-header call
-
-        with mock.patch("agents.bhaga.scripts.process_reviews.add_sheet_if_missing", fake_add_sheet), \
-             mock.patch("agents.bhaga.scripts.process_reviews._tab_has_any_data", fake_tab_has_data):
-            _ensure_review_raw_tabs("fake-sid", "fake-token")
-
-        self.assertNotIn("reviews", created_tabs,
-                         "reviews tab should NOT be created (rendered from BQ instead)")
-        self.assertIn("unparseable", created_tabs)
-
-
-# ── New tests for pool bonus (2026-06-08) ────────────────────────────────────
 
 
 class SplitPoolEquallyTests(unittest.TestCase):
@@ -541,7 +516,6 @@ class BuildReviewRowPoolTests(unittest.TestCase):
             "total_bonus_dollars": sum(allocations.values()),
             "ingested_at_utc": "2026-06-08T19:00:00+00:00",
             "review_url": "https://example.com",
-            "clickup_message_id": "msg-001",
         }
 
     def test_pool_review_named_credit_is_blank(self):
@@ -792,141 +766,53 @@ class ProcessReviewsMainDerivedWindowTests(unittest.TestCase):
                          "resolve_data_window_end must NOT be called when --until is provided")
 
 
-class IsHeldBackReviewTests(unittest.TestCase):
-    """Regression guard for the 2026-06-25 incident.
-
-    The `running-austin-palmetto` ClickUp channel is a general ops channel.
-    On both 2026-06-24 and 2026-06-25, 11 non-review messages (duty checklists,
-    team chatter, package photos) were posted after data_window_end, causing the
-    nightly to report HELD-BACK: 11 when 0 actual reviews were deferred.
-
-    Fix: _is_review_message filter runs BEFORE the window cap, so only genuine
-    review-bot posts can increment held_back.  _is_held_back_review encapsulates
-    the combined predicate and is the direct test target.
-    """
-
-    # Real sample strings from the 6/24-6/25 ClickUp channel
-    _CHATTER = [
-        "Opening Duties \u2013 crushed it this morning \U0001f389 Checklist: 26/26 Opening tasks done today",
-        "Closing Duties \u2013 \U0001f389 all wrapped up strong tonight! Checklist: 42/42 Closing tasks done today",
-        "Shift Change Duties \u2013 crushed it this afternoon \U0001f389 Checklist: 16/16 Shift Change tasks done",
-        "I didn\u2019t place anything yesterday but today before I leave I\u2019m going to place a produce order",
-        "Hey Team, am observing considerably less orders in past few days.",
-        "Good morning! What\u2019s the Spotify login ?",
-        "running a few mins late",
-        "Package received ![image_picker_foo.jpg](https://private/...)",
-        "can ube be shut off online? we just ran out",
-        "Will be a couple mins late my uber cancelled \U0001f972",
-        "Submitted by: Myles Guerrero Submission task: Form Submission - #2026-06-25T19:37",
-    ]
-
-    _REVIEW_HEADER = (
-        "### Google Review\n\n"
-        "*   **Time of Comment:** June 17, 2026 9:23 PM CT\n"
-        "*   **Rating:** 5\n"
-        "*   **Commented By:** Natalia Farias\n"
-        "*   **Comment:** Great smoothie!\n"
-        "*   **Google Reviews Page:** https://maps.google.com/...\n"
-    )
-
-    # Window: messages after this are "post-window"
-    _WINDOW_END_MS = 1_750_809_599_000   # 2026-06-25 23:59:59.999 CT
-    _BEFORE_MS     = 1_750_000_000_000   # 2026-06-15 — well inside window
-    _AFTER_MS      = 1_750_900_000_000   # 2026-06-26 — after window
-
-    def _check(self, content, ts_ms, window_end_ms):
-        from agents.bhaga.scripts.process_reviews import _is_held_back_review
-        return _is_held_back_review(content, ts_ms, window_end_ms)
-
-    def test_review_after_window_is_held_back(self):
-        """A genuine review-bot post after data_window_end must count as held back."""
-        self.assertTrue(self._check(self._REVIEW_HEADER, self._AFTER_MS, self._WINDOW_END_MS))
-
-    def test_review_inside_window_is_not_held_back(self):
-        """A genuine review inside the window must NOT be held back (it proceeds to parse)."""
-        self.assertFalse(self._check(self._REVIEW_HEADER, self._BEFORE_MS, self._WINDOW_END_MS))
-
-    def test_chatter_after_window_never_held_back(self):
-        """Operational chatter after data_window_end must NOT increment held_back.
-
-        This is the direct regression guard for the 2026-06-25 incident (11 chatter
-        messages produced HELD-BACK: 11 when 0 actual reviews were deferred).
-        """
-        for msg in self._CHATTER:
-            with self.subTest(msg=msg[:60]):
-                self.assertFalse(
-                    self._check(msg, self._AFTER_MS, self._WINDOW_END_MS),
-                    f"Chatter should not count as held-back: {msg[:60]!r}",
-                )
-
-    def test_empty_content_not_held_back(self):
-        """Empty and whitespace-only messages must never count as held-back."""
-        for content in ("", "   ", "\n\n"):
-            self.assertFalse(self._check(content, self._AFTER_MS, self._WINDOW_END_MS))
+_RECORD = {
+    "posted_at": "2026-11-03T19:27:00-06:00",
+    "rating": 5,
+    "reviewer": "Jane D",
+    "comment": "Great bowls, thanks Sam!",
+    "review_url": "https://example.com/r",
+}
 
 
-class HeldBackLoopRegressionTests(unittest.TestCase):
-    """Loop-level regression guard for the 2026-06-25 incident.
+class ReviewRecordTests(unittest.TestCase):
+    def test_record_is_normalised_to_ct_with_a_stable_id(self):
+        utc = review_from_record({**_RECORD, "posted_at": "2026-11-04T01:27:00Z"})
+        local = review_from_record(_RECORD)
+        self.assertEqual(utc["review_id"], local["review_id"])
+        self.assertEqual(local["post_date_ct"], datetime.date(2026, 11, 3))
 
-    Exercises count_held_back(), which runs the same guard-ordering logic
-    (including _is_held_back_review) as the production message loop in main().
-    This tests the actual fixed code path — not a parallel predicate — and would
-    catch a re-swap of the two if-blocks at the original bug site.
+    def test_missing_fields_are_rejected(self):
+        for bad in ({"posted_at": "2026-11-03T19:27:00"}, {"rating": 0}, {"reviewer": ""}, {"posted_at": "soon"}):
+            self.assertIsNone(review_from_record({**_RECORD, **bad}), bad)
 
-    On 2026-06-24 and 2026-06-25: 11 chatter messages posted after
-    data_window_end, 0 genuine reviews → held_back should be 0.
-    """
+    def test_backfill_skips_reviews_already_stored_at_a_different_time(self):
+        review = review_from_record(_RECORD)
+        stored = [{"review_id": "old", "post_date_ct": datetime.date(2026, 11, 4),
+                   "reviewer": "jane d", "comment": "Great bowls, thanks Sam!"}]
+        self.assertEqual(drop_stored([review], stored), [])
+        self.assertEqual(drop_stored([review], []), [review])
 
-    _CHATTER = [
-        {"id": f"c{i}", "date": 1_750_900_000_000, "content": c}
-        for i, c in enumerate([
-            "Opening Duties \u2013 crushed it this morning \U0001f389 Checklist: 26/26 Opening tasks done today",
-            "Closing Duties \u2013 \U0001f389 all wrapped up strong tonight! Checklist: 42/42 Closing tasks done today",
-            "Shift Change Duties \u2013 crushed it this afternoon \U0001f389 Checklist: 16/16 Shift Change tasks done",
-            "I didn\u2019t place anything yesterday but today before I leave I\u2019m going to place a produce order",
-            "Hey Team, am observing considerably less orders in past few days.",
-            "Good morning! What\u2019s the Spotify login ?",
-            "running a few mins late",
-            "Package received ![image_picker_foo.jpg](https://private/...)",
-            "can ube be shut off online? we just ran out",
-            "Will be a couple mins late my uber cancelled \U0001f972",
-            "Submitted by: Myles Guerrero Submission task: Form Submission - #2026-06-25T19:37",
-        ])
-    ]
 
-    _REVIEW_POST_WINDOW = {
-        "id": "rev1",
-        "date": 1_750_900_000_000,  # post-window
-        "content": (
-            "### Google Review\n\n"
-            "*   **Time of Comment:** June 17, 2026 9:23 PM CT\n"
-            "*   **Rating:** 5\n"
-            "*   **Commented By:** Natalia Farias\n"
-            "*   **Comment:** Great smoothie!\n"
-            "*   **Google Reviews Page:** https://maps.google.com/...\n"
-        ),
-    }
+class NoNewReviewsWritesNothingTests(unittest.TestCase):
+    """A nightly with no new reviews must leave stored reviews and past bonuses alone."""
 
-    _WINDOW_END_MS = 1_750_809_599_000  # 2026-06-25 23:59:59.999 CT
-
-    def test_11_chatter_held_back_zero(self):
-        """11 real 6/24-6/25 chatter messages post-window → count_held_back == 0.
-
-        This is the direct regression for the incident: before the fix,
-        the loop incremented held_back before _is_review_message, so all 11
-        chatter posts were counted. The fix (guard reorder + _is_held_back_review
-        wired into the loop) must produce 0 here.
-        """
-        self.assertEqual(count_held_back(self._CHATTER, self._WINDOW_END_MS), 0)
-
-    def test_genuine_review_post_window_held_back_one(self):
-        """A genuine post-window review → count_held_back == 1."""
-        self.assertEqual(count_held_back([self._REVIEW_POST_WINDOW], self._WINDOW_END_MS), 1)
-
-    def test_chatter_plus_review_post_window_held_back_one(self):
-        """11 chatter + 1 genuine post-window review → count_held_back == 1 (not 12)."""
-        msgs = list(self._CHATTER) + [self._REVIEW_POST_WINDOW]
-        self.assertEqual(count_held_back(msgs, self._WINDOW_END_MS), 1)
+    def test_no_reviews_means_no_writes_and_exit_zero(self):
+        import agents.bhaga.scripts.process_reviews as pr
+        patch = unittest.mock.patch
+        patches, _ = _patch_main_dependencies(self, resolve_returns="2026-11-30")
+        forbidden = AssertionError("must not write")
+        with patch.object(pr, "load_rows", side_effect=forbidden), \
+             patch.object(pr, "rebuild_review_bonus_period", side_effect=forbidden), \
+             patch.object(pr, "refresh_access_token", side_effect=forbidden), \
+             patch.object(pr, "success_heartbeat", side_effect=forbidden), \
+             patch.object(pr, "info_ping", side_effect=forbidden), \
+             patch.object(sys, "argv", ["process_reviews", "--store", "palmetto"]):
+            import contextlib
+            with contextlib.ExitStack() as stack:
+                for p in patches:
+                    stack.enter_context(p)
+                self.assertEqual(pr.main(), 0)
 
 
 if __name__ == "__main__":

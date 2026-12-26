@@ -11,10 +11,9 @@ const reviewBonusLeaderboardForPeriod = vi.fn();
 const listPayPeriodsWithPaidStatus = vi.fn();
 const upsertAutomation = vi.fn();
 const insertAutomationPost = vi.fn();
-const postChatMessage = vi.fn();
-const ensureDmChannel = vi.fn();
 const varyMotivationalCopy = vi.fn();
 const operatorEmail = vi.fn();
+const postSlack = vi.fn();
 
 vi.mock("@/lib/auth/identity", () => ({
   operatorEmail: (...a: unknown[]) => operatorEmail(...a),
@@ -35,10 +34,9 @@ vi.mock("@/lib/bq/writes", () => ({
   upsertAutomation: (...a: unknown[]) => upsertAutomation(...a),
 }));
 
-vi.mock("@/lib/automations/clickup", () => ({
-  ensureDmChannel: (...a: unknown[]) => ensureDmChannel(...a),
-  postChatMessage: (...a: unknown[]) => postChatMessage(...a),
-  DEFAULT_WORKSPACE_ID: "ws",
+vi.mock("@/lib/slack/api", () => ({
+  postSlack: (...a: unknown[]) => postSlack(...a),
+  slackUsers: async () => [{ id: "U0FAKE0001", username: "Alex Example", email: "" }],
 }));
 
 vi.mock("@/lib/automations/varyCopy", () => ({
@@ -57,8 +55,6 @@ describe("postTeamPulseOnceAction manual (Issue #245)", () => {
       enabled: true,
       template: "Hi\n\n{leaderboard}\n\nBye",
       destination: "dm",
-      channel_id: "ch",
-      dm_user_id: "198109189",
     });
     reviewBonusLeaderboardForPeriod.mockResolvedValue([
       {
@@ -81,28 +77,34 @@ describe("postTeamPulseOnceAction manual (Issue #245)", () => {
       text: "Hi\n\n*   **Alex Example** leading with $40.\n\nBye",
       varied: false,
     });
-    ensureDmChannel.mockResolvedValue({ id: "dm-1" });
-    postChatMessage.mockResolvedValue({ id: "msg-1" });
+    postSlack.mockResolvedValue("1.1");
   });
 
   it("loads leaderboard for the selected period and posts", async () => {
     const ack = await postTeamPulseOnceAction(PERIOD);
     expect(ack.ok).toBe(true);
     expect(reviewBonusLeaderboardForPeriod).toHaveBeenCalledWith(PERIOD);
-    expect(postChatMessage).toHaveBeenCalledTimes(1);
+    expect(postSlack).toHaveBeenCalledTimes(1);
     expect(insertAutomationPost).toHaveBeenCalledTimes(1);
   });
 
   it("allows multiple manual posts the same CT day", async () => {
-    postChatMessage
-      .mockResolvedValueOnce({ id: "msg-1" })
-      .mockResolvedValueOnce({ id: "msg-2" });
+    postSlack.mockResolvedValueOnce("1.1").mockResolvedValueOnce("1.2");
     const first = await postTeamPulseOnceAction(PERIOD);
     const second = await postTeamPulseOnceAction(PERIOD);
     expect(first.ok).toBe(true);
     expect(second.ok).toBe(true);
-    expect(postChatMessage).toHaveBeenCalledTimes(2);
+    expect(postSlack).toHaveBeenCalledTimes(2);
     expect(insertAutomationPost).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends a saved destination from before Slack to drafts, never to a crew channel", async () => {
+    for (const destination of ["dm", "drafts", "channel", undefined]) {
+      getAutomation.mockResolvedValue({ template: "{leaderboard}", destination, channel_id: "8cr-old" });
+      await postTeamPulseOnceAction(PERIOD);
+      expect(postSlack).toHaveBeenLastCalledWith("C0CLX9XK396", expect.any(String));
+      expect(varyMotivationalCopy).toHaveBeenLastCalledWith(expect.stringContaining("<@U0FAKE0001>"), expect.any(String));
+    }
   });
 
   it("rejects invalid period", async () => {

@@ -87,7 +87,7 @@ class AcceptVariedCopyTests(unittest.TestCase):
 
 
     def test_rejects_recorded_2026_08_08_multi_draft_structure(self):
-        """Scrubbed mirror of ClickUp message_id 80170041046292 (3 drafts + ---)."""
+        """Scrubbed mirror of a recorded reply (3 drafts + ---)."""
         lb = (
             "*   **Alex Example** and **Sam Sample** leading with $70 each.\n"
             "*   **Pat Placeholder** at $30.\n"
@@ -141,21 +141,51 @@ class StoreChatTests(unittest.TestCase):
         })
         self.assertEqual(tp.chat_defaults("houston", "shift_coverage_channel")["channel_id"], "C0CKZG0DLJJ")
 
-    def test_send_routes_by_destination(self):
+    def test_send_posts_to_slack(self):
         from unittest import mock
 
-        with mock.patch("skills.slack_chat.post_message", return_value={"id": "1.2"}) as slack, \
-             mock.patch("skills.clickup_chat.post_message", return_value={"id": "m1"}) as clickup:
-            self.assertEqual(tp.send("slack_channel", "C1", "hi", "TC5MS0JEA"), "1.2")
-            self.assertEqual(tp.send("dm", "dm1", "hi", "9017956545"), "m1")
+        with mock.patch("skills.slack_chat.post_message", return_value={"id": "1.2"}) as slack:
+            self.assertEqual(tp.send("C1", "hi"), "1.2")
         slack.assert_called_once_with("C1", "hi")
-        clickup.assert_called_once_with("dm1", "hi", team_id="9017956545")
 
-    def test_slack_channel_needs_no_lookup(self):
-        self.assertEqual(tp.resolve_target_channel({"destination": "slack_channel", "channel_id": "C1"}),
-                         ("slack_channel", "C1"))
-        self.assertEqual(tp.resolve_target_channel({"destination": "slack_drafts", "channel_id": "C1"}, "houston"),
-                         ("slack_drafts", "C0CLX9XK396"))
+    def test_rows_saved_before_slack_resolve_to_the_drafts_channel(self):
+        for legacy in ("dm", "drafts", "channel", "", None, "anything"):
+            cfg = {"destination": legacy, "channel_id": "old-channel", "dm_user_id": "12345"}
+            for store in ("palmetto", "houston"):
+                self.assertEqual(tp.resolve_target_channel(cfg, store), ("slack_drafts", "C0CLX9XK396"), legacy)
+
+    def test_crew_channel_comes_from_the_profile_not_the_row(self):
+        cfg = {"destination": "slack_channel", "channel_id": "somewhere-else"}
+        self.assertEqual(tp.resolve_target_channel(cfg), ("slack_channel", "C0CMU7EC3JQ"))
+        self.assertEqual(tp.resolve_target_channel(cfg, "houston"), ("slack_channel", "C0CLVRS97NC"))
+
+    def test_dm_needs_a_slack_user_id(self):
+        from unittest import mock
+
+        with mock.patch("skills.slack_chat.open_dm", return_value="D1") as open_dm:
+            self.assertEqual(tp.resolve_target_channel({"destination": "slack_dm", "dm_user_id": "U0FAKE0001"}),
+                             ("slack_dm", "D1"))
+            self.assertEqual(tp.resolve_target_channel({"destination": "slack_dm", "dm_user_id": "12345"}),
+                             ("slack_drafts", "C0CLX9XK396"))
+        open_dm.assert_called_once_with("U0FAKE0001")
+
+
+class CrewChannelGuardTests(unittest.TestCase):
+    def test_no_bonuses_never_posts_to_the_crew_channel(self):
+        from unittest import mock
+
+        cfg = {"enabled": True, "days_of_week": "[0]", "destination": "slack_channel"}
+        with mock.patch.object(tp, "ensure_default_config", return_value=cfg), \
+             mock.patch.object(tp, "already_posted", return_value=False), \
+             mock.patch.object(tp, "fetch_open_leaderboard", return_value=[]), \
+             mock.patch("skills.slack_chat.post_message") as slack:
+            result = tp.run_team_pulse(force=True)
+        self.assertEqual(result["status"], "skipped")
+        slack.assert_not_called()
+
+    def test_leaderboard_tags_people(self):
+        md = tp.format_leaderboard([{"employee": "Lee, Dana", "total_bonus": 20}], lambda _n: "<@U1>")
+        self.assertIn("<@U1> leading with $20", md)
 
 
 if __name__ == "__main__":

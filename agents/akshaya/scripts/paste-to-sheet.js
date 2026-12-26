@@ -34,7 +34,7 @@ Roasted Coffee\tGranola\t3.7\t0.10\t38\t32\t9.6\t5.9
 \t\t\t\t\t\t\t
 NOTES\t\t\t\t\t\t\t
 \u2022 Stock units = packs/bags. "23.6" means 23 full packs + one at 60%.\t\t\t\t\t\t\t
-\u2022 Avg Use/Day = net daily consumption from 22 days of ClickUp closing reports.\t\t\t\t\t\t\t
+\u2022 Avg Use/Day = net daily consumption from 22 days of closing reports.\t\t\t\t\t\t\t
 \u2022 Order Qty = how much to order to reach your buffer target.\t\t\t\t\t\t\t
 \u2022 Change B5 (growth %) and B6 (buffer months) to adjust the forecast.\t\t\t\t\t\t\t
 \u2022 Phase 2: Add recipe decomposition to sharpen per-ingredient consumption rates.\t\t\t\t\t\t\t`;

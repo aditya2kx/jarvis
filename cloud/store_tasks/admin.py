@@ -7,11 +7,7 @@
     python3 -m cloud.store_tasks.admin account --store houston --email a@b.com --staff "First Last"  # a@b.com already in palmetto: adds houston to its switcher
     python3 -m cloud.store_tasks.admin copy-templates --from palmetto --store houston
     python3 -m cloud.store_tasks.admin cutover --store palmetto --date 2026-12-01
-    python3 -m cloud.store_tasks.admin due-times --store palmetto [--apply]
     python3 -m cloud.store_tasks.admin due-times --store houston --from palmetto [--apply]
-    python3 -m cloud.store_tasks.admin photo-rules --store palmetto [--apply]
-    python3 -m cloud.store_tasks.admin count-sections --store palmetto --channel 8cr6661-737
-    python3 -m cloud.store_tasks.admin link-templates --store palmetto
     python3 -m cloud.store_tasks.admin project-defaults --id leadership [--apply]
     python3 -m cloud.store_tasks.admin project --id leadership --name Leadership \
         --admin "First Last=a@b.com" --member "First Last=c@d.com" --tag Austin --tag Houston
@@ -28,21 +24,20 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
 
-from skills.clickup_chat import runner as clickup_chat
 from skills.google_signin import access
 
-from cloud.store_tasks import auth, clickup_import, model, service as svc, store as st, summaries, tracker as tr
+from cloud.store_tasks import auth, model, service as svc, store as st, tracker as tr
 
 SIGNIN_SERVICE = "store-tasks-app"
 STORES_DIR = pathlib.Path(__file__).parent / "stores"
 
 
 def set_cutover(tasks: svc.Tasks, store_id: str, day: str | None) -> int:
-    """Set the first day generated here. Days before it belong to ClickUp, so generated lists for
-    those days are removed when the date moves later. One-day tasks added in the app stay."""
+    """Set the first day built here. Days before it are read-only history, so lists already built
+    here for those days are removed when the date moves later. Tasks added for one day stay."""
     tasks.put_store(dataclasses.replace(tasks.store(store_id), cutover_date=day))
-    stale = [t for t in tasks.docs.query(st.TASKS, store=store_id)
-             if t.get("source") != "clickup" and t.get("template_id") and (day is None or t["date"] < day)]
+    stale = [t for t in tasks.docs.query(st.TASKS, store=store_id, source="generated")
+             if day and t["date"] < day]
     for t in stale:
         tasks.docs.delete(st.TASKS, t["id"])
     return len(stale)
@@ -82,31 +77,19 @@ def copy_templates(tasks: svc.Tasks, src: str, store_id: str) -> int:
     return len(ids)
 
 
-def due_times(tasks: svc.Tasks, store_id: str, src: str | None = None) -> list[dict]:
-    """Each recurring task's own due time, where it differs from what is set now: the last one ClickUp
-    had for it, or (``src``) the same task's in another store, moved by the gap between the two
-    stores' shift due times (Austin prep due 4 h after opening is due 4 h after opening here too)."""
+def due_times(tasks: svc.Tasks, store_id: str, src: str) -> list[dict]:
+    """Each recurring task's due time copied from the same task in ``src``, moved by the gap between
+    the two stores' shift due times (Austin prep due 4 h after opening is due 4 h after opening here too)."""
     cfg = tasks.store(store_id)
     mine = [t for t in tasks.templates(store_id) if t.active]
     found: dict[str, int] = {}
-    if src:
-        other = tasks.store(src)
-        theirs = {(t.shift, t.title.strip().lower()): t for t in tasks.templates(src) if t.active and t.due}
-        for t in mine:
-            twin = theirs.get((t.shift, t.title.strip().lower()))
-            if twin:
-                gap = model.minutes(cfg.shift(t.shift).due) - model.minutes(other.shift(t.shift).due)
-                found[t.id] = model.minutes(twin.due) + gap
-    else:
-        shifts = {t.id: t.shift for t in mine}
-        last: dict[str, dict] = {}
-        for task in tasks.docs.query(st.TASKS, store=store_id, source="clickup"):
-            tid = task.get("template_id")
-            if tid in shifts and task["shift"] == shifts[tid] and task.get("due_at") and task["date"] > last.get(tid, {}).get("date", ""):
-                last[tid] = task
-        for tid, task in last.items():
-            at = datetime.datetime.fromisoformat(task["due_at"]).astimezone(ZoneInfo(cfg.tz))
-            found[tid] = at.hour * 60 + at.minute
+    other = tasks.store(src)
+    theirs = {(t.shift, t.title.strip().lower()): t for t in tasks.templates(src) if t.active and t.due}
+    for t in mine:
+        twin = theirs.get((t.shift, t.title.strip().lower()))
+        if twin:
+            gap = model.minutes(cfg.shift(t.shift).due) - model.minutes(other.shift(t.shift).due)
+            found[t.id] = model.minutes(twin.due) + gap
     out = []
     for t in mine:
         m = found.get(t.id)
@@ -120,7 +103,7 @@ def due_times(tasks: svc.Tasks, store_id: str, src: str | None = None) -> list[d
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("seed", "manager", "account", "cutover", "photo-rules", "count-sections", "link-templates",
+    for name in ("seed", "manager", "account", "cutover",
                  "photo-sizes", "project", "project-defaults", "copy-templates", "due-times"):
         sp = sub.add_parser(name)
         if name == "project-defaults":
@@ -141,7 +124,7 @@ def main(argv: list[str] | None = None) -> int:
         if name == "copy-templates":
             sp.add_argument("--from", dest="src", required=True, help="the store whose tasks are copied")
         if name == "due-times":
-            sp.add_argument("--from", dest="src", help="copy from this store by task title; omit to read ClickUp history")
+            sp.add_argument("--from", dest="src", required=True, help="copy from this store by task title")
             sp.add_argument("--apply", action="store_true", help="save them; without it, only list them")
         if name == "account":
             sp.add_argument("--email", required=True, help="Google account allowed to sign in")
@@ -149,10 +132,6 @@ def main(argv: list[str] | None = None) -> int:
             sp.add_argument("--label", default="")
         if name == "cutover":
             sp.add_argument("--date", required=True, help="first day generated here; 'none' to clear")
-        if name == "count-sections":
-            sp.add_argument("--channel", required=True, help="ClickUp chat channel ClickUp's closing updates go to")
-        if name == "photo-rules":
-            sp.add_argument("--apply", action="store_true", help="turn on 'needs a photo' for the listed tasks")
     args = ap.parse_args(argv)
     tasks = svc.from_env()
 
@@ -190,34 +169,8 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "cutover":
         day = None if args.date == "none" else datetime.date.fromisoformat(args.date).isoformat()
         removed = set_cutover(tasks, args.store, day)
-        print(f"store {args.store}: cutover {day}; removed {removed} generated tasks from ClickUp-owned days"
+        print(f"store {args.store}: cutover {day}; removed {removed} generated tasks from days before it"
               f" (one-day tasks kept)")
-    elif args.cmd == "count-sections":
-        cfg = tasks.store(args.store)
-        since = int((tasks.now() - datetime.timedelta(days=3)).timestamp() * 1000)
-        updates = [m for m in clickup_chat.fetch_messages(args.channel, since_ts_ms=since)
-                   if "Submission task:" in (m.get("content") or "")]
-        tz = ZoneInfo(cfg.tz)
-        for m in reversed(updates):
-            day = datetime.datetime.fromtimestamp(m["date"] / 1000, tz).date()
-            count = tasks.count(args.store, day)
-            if count:
-                items = summaries.sections_from_update(cfg, count, m["content"])
-                tasks.put_store(dataclasses.replace(cfg, count_items=items))
-                print(f"{sum(1 for i in items if i.get('section'))}/{len(items)} fields placed, from {day}:")
-                for i in items:
-                    print(f"  {i.get('section') or '-':<16} {i['name']}")
-                break
-        else:
-            print("no closing update with a stored count in the last 3 days", file=sys.stderr)
-            return 1
-    elif args.cmd == "photo-rules":
-        for r in clickup_import.photo_rules(tasks, args.store):
-            why = "asks for one" if r["asks"] else f"photos on {r['photo_days']} days, last {r['last_photo']}"
-            print(f"{'on ' if r['needs_photo'] else 'off'} {r['shift']:<12} {r['title'][:60]:<60} {why}")
-            if args.apply and not r["needs_photo"]:
-                cur = tasks.docs.get(st.TEMPLATES, r["id"])
-                tasks.save_template(args.store, {**cur, "needs_photo": True}, "photo-rules")
     elif args.cmd == "due-times":
         rows = due_times(tasks, args.store, args.src)
         for r in rows:
@@ -226,12 +179,6 @@ def main(argv: list[str] | None = None) -> int:
                 cur = tasks.docs.get(st.TEMPLATES, r["id"])
                 tasks.save_template(args.store, {**cur, "due": r["due"]}, "due-times")
         print(f"{'set' if args.apply else 'would set'} {len(rows)} due times in {args.store}")
-    elif args.cmd == "link-templates":
-        # Each ClickUp task points at its recurring definition (how-to, examples), and each definition
-        # gets the latest photos ClickUp holds for it ("photos from earlier days").
-        cfg = tasks.store(args.store)
-        print(f"linked {clickup_import.link_templates(tasks, cfg)} tasks; "
-              f"earlier photos on {clickup_import.seed_recent_photos(tasks, cfg)} definitions")
     elif args.cmd == "project":
         people = [dict(zip(("name", "email"), x.rsplit("=", 1))) for x in args.admin + args.member]
         known = {e: m["id"] for m in (tasks.docs.get(st.TRACKERS, args.id) or {}).get("members", []) for e in m["emails"]}

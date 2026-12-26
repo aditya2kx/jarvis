@@ -53,14 +53,14 @@ SUMMARY = {"type": "shift.summary", "store": "palmetto", "shift": "closing", "la
                                                            {"name": "Jojo", "adp_name": "Hart, Jordan T", "done": 16}]}
 
 
-def test_summary_and_count_post_but_ticks_do_not(client):
-    assert push(client, {"type": "task.completed", "store": "palmetto"}).status_code == 200
+def test_only_summaries_post(client):
+    for event in ({"type": "task.completed"}, {"type": "count.submitted", "date": "2026-11-19", "items": 39, "notes": {"out": "Cups"}},
+                  {"type": "task.created", "date": "2026-11-19", "shift": "opening", "title": "Mop"}, {"type": "shift.incomplete"}):
+        assert push(client, {**event, "store": "palmetto"}).status_code == 200  # acked, so never retried
     assert client.calls["posts"] == []
     push(client, SUMMARY)
-    push(client, {"type": "count.submitted", "store": "palmetto", "date": "2026-11-19", "items": 39,
-                  "notes": {"out": "Water bottles", "low": "", "shift": ""}})
-    (ch, summary, _), (_, count, _) = client.calls["posts"]
-    assert ch == "C1" and "39 items" in count and "Out of:* Water bottles" in count and "Running low" not in count
+    [(ch, summary, _)] = client.calls["posts"]
+    assert ch == "C1"
     lines = summary.splitlines()
     assert lines[0].startswith("🌙 *Closing Duties: ") and lines[1] == "✅ Checklist: 40/40 done today, 0 left."
     assert lines[2].startswith("👏 Shoutouts: <@U1> 24, <@U2> 16. ") and len(lines) == 3  # tagged by name or ADP name

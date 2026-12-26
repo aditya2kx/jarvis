@@ -1,6 +1,6 @@
 """Slack ↔ Store Tasks bridge. The Tasks API knows nothing about Slack; this service does.
 
-    Tasks → Slack   POST /events             Pub/Sub push of task events → a post in the store channel
+    Tasks → Slack   POST /events             Pub/Sub push; a duty summary → a post in the store channel
     Slack → Tasks   POST /slack/commands     /task [shift:] text         → a one-off task for today
                     POST /slack/interactions message shortcut "Make this a task"
 
@@ -190,27 +190,15 @@ def create_task(store: str, title: str, shift: str | None, source: str, key: str
 
 
 def format_event(event: dict) -> str | None:
-    """Slack text for an event, or None for events that should not post (every tick would be noise)."""
-    link = os.environ.get("STORE_TASKS_APP_URL", "")
-    more = f"\n<{link}|Open tasks>" if link else ""
-    kind = event.get("type")
-    if kind == "shift.summary":
-        try:
-            members = slack_members()
-        except Exception as e:  # names instead of tags; the summary still goes out
-            log.error("store-tasks-slack fail reason=members err=%r", e)
-            members = []
-        return format_summary(event, members, link)
-    if kind == "count.submitted":
-        notes = event.get("notes") or {}
-        lines = [f":clipboard: *Closing count sent* for {event['date']} — {event['items']} items."]
-        for key, label in (("out", "Out of"), ("low", "Running low"), ("shift", "Shift notes")):
-            if (notes.get(key) or "").strip():
-                lines.append(f"*{label}:* {notes[key].strip()}")
-        return "\n".join(lines)
-    if kind == "task.created" and event.get("source") != "slack":
-        return f":heavy_plus_sign: New task for {event['date']} ({event['shift'].replace('_', ' ')}): *{event['title']}*{more}"
-    return None
+    """Slack text for an event. Only duty summaries post; every other event would be noise in the crew's channel."""
+    if event.get("type") != "shift.summary":
+        return None
+    try:
+        members = slack_members()
+    except Exception as e:  # names instead of tags; the summary still goes out
+        log.error("store-tasks-slack fail reason=members err=%r", e)
+        members = []
+    return format_summary(event, members, os.environ.get("STORE_TASKS_APP_URL", ""))
 
 
 def split_shift(text: str, shift_ids: tuple[str, ...] = ("opening", "shift_change", "closing")) -> tuple[str | None, str]:

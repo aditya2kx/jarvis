@@ -328,11 +328,11 @@ Houston's BHAGA automations (`skills/slack_chat`).
 | In Slack | Result |
 |---|---|
 | 30 minutes after a shift's last task is due | The duty summary (above) |
-| The closing count is sent | One post with the notes (out of, running low, shift notes) |
 | `/task closing: wipe the front door` | A one-off task on today's closing list |
 | Message → ⋯ → "Make this a task" | The message becomes a task; a reply in the thread confirms |
 
-An event older than an hour is dropped rather than posted late. An error a retry cannot fix (the bot
+Nothing else posts on its own: closing counts and new tasks are still published as events, but the
+bridge ignores them (`format_event`). An event older than an hour is dropped rather than posted late. An error a retry cannot fix (the bot
 is not in the channel) is logged once as `store-tasks-slack fail reason=post` and not retried.
 
 ## Cost

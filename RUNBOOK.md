@@ -2665,7 +2665,7 @@ See `agents/bhaga/grafana/README.md`.
 
 Migrations in `core/migrations/*.sql` are applied automatically:
 
-1. **On merge to `main`** — `.github/workflows/deploy.yml` and operator-console deploy run `ensure_schema()` after image deploy.
+1. **On merge to `main`** — `.github/workflows/deploy.yml` and operator-console deploy run `ensure_schema()` before rollout, once per store dataset (`bq_dataset` in each store profile).
 2. **On every Cloud Run nightly / manual job** — `daily_refresh` calls `ensure_schema()` at startup when `BHAGA_SECRETS_BACKEND=gcp`.
 
 Manual apply (one-off / laptop sandbox only):
@@ -2868,8 +2868,7 @@ fallback while the BQ table is being seeded. After seeding, Sheet config becomes
 > drops the 5 and the 4). Migration 106 is a `-- jarvis:script` file (the UDF body has semicolons). Houston's
 > `store_config` has `usage_count_whole_tubs = true` (a flat day is real zero use, and use is measured
 > across a skipped miscount) and `supplies_store = palmetto` (runs to Austin are not Houston use).
-> Migrations run on deploy for the Austin dataset only — apply them to `bhaga_houston` with
-> `BHAGA_BQ_DATASET=bhaga_houston` and the same `ensure_schema` call.
+> Deploys apply migrations to every store's dataset (see § Running SQL migrations).
 
 > **`order_reco_max_tubs` (default `120`, Issue #137)** — the freezer capacity ceiling for the
 > dual-date Order Recommendation (Grafana panels 81/82). Change it with

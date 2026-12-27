@@ -59,8 +59,13 @@ jobs:
       - name: Apply BQ schema migrations
         run: |
           pip install --quiet google-cloud-bigquery google-auth
-          BHAGA_DATASTORE=bigquery python3 -c \
-            "from core.datastore import ensure_schema; applied = ensure_schema(); print('applied:', applied or 'none')"
+          # Every store has its own dataset with the same schema (Issue #652).
+          datasets=$(jq -r '.bq_dataset // empty' agents/bhaga/knowledge-base/store-profiles/*.json)
+          test -n "$datasets"
+          for ds in $datasets; do
+            BHAGA_DATASTORE=bigquery BHAGA_BQ_DATASET="$ds" python3 -c \
+              "from core.datastore import ensure_schema; applied = ensure_schema(); print('$ds applied:', applied or 'none')"
+          done
 
       # Recompute dual-date order reco so /inventory numbers update on this
       # revision (migration 041 delivery_date bind) — do not wait for nightly.

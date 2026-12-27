@@ -103,7 +103,7 @@ function memberNamed(name: string, names: Record<string, string>): string | null
 function spoken(r: ChatRow, names: Record<string, string>) {
   const { from, text } = unrelay(r.content ?? "");
   const userId = from ? memberNamed(from, names) : r.user_id;
-  return { userId, text, author: (userId && names[userId]) || from || "Automation" };
+  return { userId, text, relayed: from !== null, author: (userId && names[userId]) || from || "Automation" };
 }
 
 function mentionsWinner(content: string, w: Winner, tokens: string[], names: Record<string, string>): boolean {
@@ -138,9 +138,9 @@ export function buildWhyPanel(input: {
 
   for (const r of input.nominationReplies) {
     if (input.resultsMessageIds.includes(r.message_id)) continue;
-    const { text: content, author } = spoken(r, names);
-    // Bot posts carry no user; only people's words are evidence.
-    if (!r.user_id || !nominates(content, w, tokens, names)) continue;
+    const { text: content, author, relayed } = spoken(r, names);
+    // Only people's words are evidence: a bot post carries no user unless it says who it is "From".
+    if ((!r.user_id && !relayed) || !nominates(content, w, tokens, names)) continue;
     items.push({
       source: "nomination",
       at: r.posted_at,

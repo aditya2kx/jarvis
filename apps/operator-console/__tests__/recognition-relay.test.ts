@@ -97,3 +97,20 @@ describe("gift-card wording", () => {
     expect(claimsCardsEmailed("reach out to your shift lead to collect your gift cards")).toBe(false);
   });
 });
+
+describe("nomination replies posted by the bot", () => {
+  const match = { name: "Alex", userId: null, first: "Alex", last: "", email: null, how: "none" as const };
+  const reply = (message_id: string, content: string) => ({
+    channel_id: "C0FAKE", message_id, parent_message_id: "1.0", user_id: null, posted_at: "2026-11-15T00:00:00Z", content,
+  });
+
+  it("counts the ones that say who they are from, and no other bot post", () => {
+    const panel = buildWhyPanel({
+      winner: { award: "MVP", resultName: "Alex", match, rosterName: null, rosterHow: "none" },
+      nominationReplies: [reply("2.0", "From Sam: Alex for covering a sick day"), reply("3.0", "Alex, your card is on the way")],
+      auxMessages: [], memberNames: {}, windowStartIso: "2026-11-01T00:00:00Z", windowEndIso: "2026-12-01T00:00:00Z",
+      shiftsInMonth: null, shiftsAfterMonth: null, resultsMessageIds: [],
+    });
+    expect(panel.items.map((i) => [i.author, i.text])).toEqual([["Sam", "Alex for covering a sick day"]]);
+  });
+});

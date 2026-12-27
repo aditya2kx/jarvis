@@ -678,7 +678,8 @@ Operator Console `/automations/monthly-recognition`, per store (the header's sto
   `🧵 <Store> · <Month> <Year> Recognition` unless that thread already exists (a hand-started
   `🧵 … <Store> … <Month> Nominations` also counts, and one that names no store is Austin's).
   Each nomination is its own reply, and so are results, e.g. `MVP → @Name` / `High Five → @Name + @Name`.
-- **Relayed replies:** a trailing `*Sent using* …` is ignored, `From <name>:` makes that person the
+- **Relayed replies:** a bot-posted nomination counts only when it opens `From <name>:`. A trailing
+  `*Sent using* …` is ignored, `From <name>:` makes that person the
   nominator, and a reply opening `Alex for …` / `Alex: …` is about Alex only.
 - **Gift-card line:** the post says cards were emailed only when every winner's ledger cards are
   `emailed`; otherwise it asks them to collect from their shift lead. Drafting or posting text that

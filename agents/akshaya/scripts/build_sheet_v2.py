@@ -132,7 +132,7 @@ def build_cells():
     note_lines = [
         '• Max Cap = soft opening inventory (3/23 channel message) — what we know fits in current storage.',
         '• Target = Max Cap × 95%. Order Qty = Target − Current Stock.',
-        '• Avg Use/Day: positive-delta mean from ClickUp closing reports (restocks excluded).',
+        '• Avg Use/Day: positive-delta mean from closing reports (restocks excluded).',
         '• Days of Supply: simulates daily consumption with 5% WoW growth + 50% event lift from 5/4.',
         '• ⚠ Items with DoS ≤ 3 (Coconut, Blade, GF Maple Hemp-Flax): max capacity likely under-stated OR need more frequent orders.',
         '• Phase 2: integrate Square recipes to sharpen per-item consumption; add Square API so order data refreshes automatically.',

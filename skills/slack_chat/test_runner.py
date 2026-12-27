@@ -1,4 +1,4 @@
-"""Slack staff-workspace client: ClickUp-markdown → mrkdwn and the user list shape."""
+"""Slack staff-workspace client: template markdown → mrkdwn and the user list shape."""
 
 from unittest import mock
 

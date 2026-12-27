@@ -6,7 +6,7 @@
 
 ## What AKSHAYA Does
 
-- Pulls manual inventory counts from ClickUp (#running-austin-palmetto)
+- Reads the stores' closing counts (entered in Store Tasks, copied to BigQuery)
 - Extracts order history and recipe/ingredient data from Square (POS)
 - Cross-references with HQ-supplied items (centrally controlled by franchise)
 - Projects future demand based on order trends and seasonality
@@ -33,10 +33,9 @@ Located at `agents/akshaya/knowledge-base/`:
 
 ## Data Sources
 
-### ClickUp: #running-austin-palmetto
-- Manual inventory reporting by store staff
-- Daily/shift-level counts of ingredients on hand
-- MCP: `user-clickup`
+### Closing counts
+- Daily closing inventory counts entered by store staff in Store Tasks (`cloud/store_tasks/`)
+- Read from BigQuery `inventory_closing_daily`
 
 ### Square POS
 - All orders with item-level detail, modifiers, Build Your Own customizations
@@ -57,7 +56,7 @@ Located at `agents/akshaya/knowledge-base/`:
 
 ## Skills Used
 
-- **clickup** — Extract inventory reports and task data from ClickUp spaces
+- **bigquery** — Read closing counts
 - **browser** — Navigate Square dashboard for order history and recipe data (Playwright)
 - **google_sheets** — Read vendor data, write forecasting output sheets
 - **google_drive** — Search and read operational documents

@@ -516,7 +516,7 @@ class RunApply(unittest.TestCase):
         self.refresh.assert_called_once_with(mock.ANY, "palmetto", datetime.date(2026, 10, 26), weeks=2)
         self.notify.assert_called_once_with("palmetto", [datetime.date(2026, 11, 2)], fresh=True)
 
-    def test_an_apply_that_adds_shifts_sends_the_operator_one_clickup_draft(self):
+    def test_an_apply_that_adds_shifts_sends_the_operator_one_draft(self):
         fq = FakeApplyQuery([
             _change("add", "shift-add", employee="Doe, Alex"),
             _change("add2", "shift-add", employee="Lee, Kim", date=datetime.date(2026, 11, 24)),
@@ -531,7 +531,7 @@ class RunApply(unittest.TestCase):
         self.assertEqual(self._run(fq, FakeApplyAdp(), goto=mock.MagicMock(side_effect=[None, RuntimeError("x")])), 0)
         self.notify.assert_called_once_with("palmetto", [datetime.date(2026, 11, 2)], fresh=False)
 
-    def test_deletes_only_send_no_clickup_draft(self):
+    def test_deletes_only_send_no_draft(self):
         fq = FakeApplyQuery([_change("del", "shift-delete", employee="Lee, Kim"), _change("odel", "open-delete")])
         adp = FakeApplyAdp(assigned={("Lee, Kim", "2026-11-03", 540, 900)}, open_shifts={self.SLOT: 1})
         self.assertEqual(self._run(fq, adp), 0)
@@ -1166,19 +1166,21 @@ class PublishMessage(unittest.TestCase):
         self.assertEqual(w.open_shift_window(D(2026, 10, 19), D(2026, 10, 9)), (D(2026, 10, 10), D(2026, 10, 25)))
 
 
-BROWSER_SEND = "agents.bhaga.scripts.unavailability_reminder.browser_send"
 UNMARKED = "agents.bhaga.scripts.unavailability_reminder.unmarked_mentions"
 SHIFT_ROWS = [{"date": D(2026, 10, 13), "shift_range": "3:00 PM - 8:30 PM", "scraped_at_utc": "2026-10-09T17:58:30+00:00"}]
+SLACK_PROFILE = {
+    "team_id": "T1",
+    "shift_coverage_channel": {"id": "CCOVER", "name": "shifts-coverage"},
+    "drafts_channel": {"id": "CDRAFTS", "name": "drafts"},
+}
 
 
-class _NotifyBase(unittest.TestCase):
+class NotifyPublished(unittest.TestCase):
     def setUp(self):
-        self.browser = self._patch(BROWSER_SEND)
-        self.unmarked = self._patch(UNMARKED, return_value=[("[@Dana Lee](#user_mention#11)", [D(2026, 10, 19)])])
-        self.dm = self._patch("skills.clickup_chat.ensure_dm_channel", return_value={"id": "dm1"})
-        self.post = self._patch("skills.clickup_chat.post_message")
+        self.unmarked = self._patch(UNMARKED, return_value=[("<@U9>", [D(2026, 10, 19)])])
+        self.slack = self._patch("skills.slack_chat.post_message")
         self._patch("core.datastore.fq", lambda t: t)
-        self._patch("agents.bhaga.scripts.team_pulse.slack_profile", return_value=None)
+        self._patch("agents.bhaga.scripts.team_pulse.slack_profile", return_value=SLACK_PROFILE)
         p = mock.patch.object(w, "_today_ct", return_value=D(2026, 10, 9))
         p.start()
         self.addCleanup(p.stop)
@@ -1200,47 +1202,35 @@ class _NotifyBase(unittest.TestCase):
             ok = w.notify_published("palmetto", list(weeks), **kw)
         return ok, calls
 
-
-class NotifyPublished(_NotifyBase):
-    def test_draft_is_typed_into_the_drafts_channel_with_tags(self):
-        from agents.bhaga.scripts.unavailability_reminder import DRAFTS_CHANNEL_ID
-
+    def test_draft_goes_to_the_drafts_channel_with_tags(self):
         ok, calls = self._notify()
         self.assertTrue(ok)
         self.assertEqual(calls, [{"lo": D(2026, 10, 10), "hi": D(2026, 10, 25)}])
-        store, ch, content, _team = self.browser.call_args[0]
-        self.assertEqual((store, ch), ("palmetto", DRAFTS_CHANNEL_ID))
+        channel, content = self.slack.call_args[0]
+        self.assertEqual(channel, "CDRAFTS")
         self.assertTrue(content.startswith("Published **Oct 19–25** in ADP."))
         self.assertIn("1. Oct 13 (Tuesday)\n    1. 3:00 PM → 8:30 PM", content)
-        self.assertIn("[@Dana Lee](#user_mention#11) Oct 19–25", content)
-        self.post.assert_not_called()
+        self.assertIn("<@U9> Oct 19–25", content)
 
     def test_several_weeks_read_through_the_last_and_send_once(self):
         weeks = (D(2026, 11, 23), D(2026, 11, 9), D(2026, 11, 16))
         _ok, calls = self._notify(weeks)
         self.assertEqual(calls, [{"lo": D(2026, 10, 10), "hi": D(2026, 11, 29)}])
         self.assertEqual(self.unmarked.call_args[0][1], sorted(weeks))
-        self.assertEqual(self.browser.call_count, 1)
-        self.assertIn("**Nov 9–29**", self.browser.call_args[0][2])
+        self.assertEqual(self.slack.call_count, 1)
+        self.assertIn("**Nov 9–29**", self.slack.call_args[0][1])
 
     def test_failed_re_read_says_when_the_data_is_from(self):
         self._notify(fresh=False)
-        self.assertIn("as of Oct 9 12:58 PM CT", self.browser.call_args[0][2])
+        self.assertIn("as of Oct 9 12:58 PM CT", self.slack.call_args[0][1])
 
     def test_tag_lookup_failure_still_sends_untagged(self):
         self.unmarked.side_effect = RuntimeError("bq down")
         with mock.patch("builtins.print") as out:
             ok, _calls = self._notify()
         self.assertTrue(ok)
-        self.assertNotIn("No unavailability marked", self.browser.call_args[0][2])
+        self.assertNotIn("No unavailability marked", self.slack.call_args[0][1])
         self.assertIn("BREADCRUMB adp_publish_tags", out.call_args_list[0][0][0])
-
-    def test_browser_failure_falls_back_to_the_api_dm(self):
-        self.browser.side_effect = RuntimeError("no ClickUp session")
-        with mock.patch("builtins.print") as out:
-            self.assertTrue(self._notify()[0])
-        self.assertEqual(self.post.call_args[0][0], "dm1")
-        self.assertIn("BREADCRUMB adp_publish_browser", out.call_args_list[0][0][0])
 
     def test_failure_leaves_a_breadcrumb(self):
         with mock.patch.object(w, "_query", side_effect=RuntimeError("bq down")), \
@@ -1248,88 +1238,25 @@ class NotifyPublished(_NotifyBase):
             self.assertFalse(w.notify_published("palmetto", [D(2026, 10, 19)]))
         self.assertIn("BREADCRUMB adp_publish_dm", out.call_args[0][0])
 
-    def test_channel_post_is_typed_in_shift_coverage_from_everyone(self):
-        ok, _calls = self._notify(to="channel")
-        self.assertTrue(ok)
-        team_id, channel_id = w.shift_coverage_target("palmetto")
-        store, ch, content, team = self.browser.call_args[0]
-        self.assertEqual((store, ch, team), ("palmetto", channel_id, team_id))
-        self.assertTrue(content.startswith("@everyone"))
-        self.assertNotIn("copy and post", content)
-        self.assertIn("[@Dana Lee](#user_mention#11)", content)
-        self.post.assert_not_called()
-
-    def test_channel_browser_failure_posts_by_the_api(self):
-        self.browser.side_effect = RuntimeError("no ClickUp session")
+    def test_channel_post_goes_to_shift_coverage_from_everyone(self):
         with mock.patch("builtins.print"):
             self.assertTrue(self._notify(to="channel")[0])
-        _team_id, channel_id = w.shift_coverage_target("palmetto")
-        self.assertEqual(self.post.call_args[0][0], channel_id)
-        self.dm.assert_not_called()
-
-    def test_stale_read_is_not_posted_to_the_team(self):
-        with mock.patch("builtins.print") as out:
-            self.assertFalse(w.notify_published("palmetto", [D(2026, 10, 19)], fresh=False, to="channel"))
-        self.browser.assert_not_called()
-        self.post.assert_not_called()
-        self.assertIn("not posted to the team", out.call_args[0][0])
-
-
-SLACK_PROFILE = {
-    "team_id": "T1", "operator_user_id": "UOP",
-    "shift_coverage_channel": {"id": "CCOVER", "name": "shifts-coverage"},
-    "drafts_channel": {"id": "CDRAFTS", "name": "drafts"},
-}
-
-
-class NotifyPublishedSlack(_NotifyBase):
-    """A store whose profile has a ``slack`` block posts through the Slack bot, never the ClickUp browser."""
-
-    def setUp(self):
-        super().setUp()
-        self._patch("agents.bhaga.scripts.team_pulse.slack_profile", return_value=SLACK_PROFILE)
-        self.slack = self._patch("skills.slack_chat.post_message")
-        self.unmarked.return_value = [("<@U9>", [D(2026, 10, 19)])]
-
-    def test_channel_post_goes_to_the_slack_shift_coverage_channel(self):
-        with mock.patch("builtins.print") as out:
-            ok, _calls = self._notify(to="channel")
-        self.assertTrue(ok)
         channel, content = self.slack.call_args[0]
         self.assertEqual(channel, "CCOVER")
         self.assertTrue(content.startswith("@everyone"))
-        self.assertIn("<@U9> Oct 19–25", content)
-        self.assertEqual(self.unmarked.call_args[0][2], "T1")
-        self.assertTrue(self.unmarked.call_args[1]["slack"])
-        self.assertIn("chat=slack channel=CCOVER", out.call_args[0][0])
-        self.browser.assert_not_called()
-        self.post.assert_not_called()
-
-    def test_draft_goes_to_the_slack_drafts_channel(self):
-        self.assertTrue(self._notify()[0])
-        channel, content = self.slack.call_args[0]
-        self.assertEqual(channel, "CDRAFTS")
-        self.assertTrue(content.startswith("Published **Oct 19–25** in ADP."))
-        self.browser.assert_not_called()
-
-    def test_draft_without_a_drafts_channel_dms_the_operator(self):
-        self._patch("agents.bhaga.scripts.team_pulse.slack_profile",
-                    return_value={k: v for k, v in SLACK_PROFILE.items() if k != "drafts_channel"})
-        open_dm = self._patch("skills.slack_chat.open_dm", return_value="DMOP")
-        self.assertTrue(self._notify()[0])
-        open_dm.assert_called_once_with("UOP")
-        self.assertEqual(self.slack.call_args[0][0], "DMOP")
+        self.assertNotIn("copy and post", content)
 
     def test_slack_failure_returns_false_with_a_breadcrumb(self):
         self.slack.side_effect = RuntimeError("Slack chat.postMessage failed: channel_not_found")
         with mock.patch("builtins.print") as out:
             self.assertFalse(self._notify(to="channel")[0])
         self.assertIn("channel_not_found", out.call_args[0][0])
-        self.assertIn("BREADCRUMB adp_publish_dm", out.call_args[0][0])
 
-    def test_stale_read_is_still_not_posted_to_the_team(self):
-        self.assertFalse(w.notify_published("palmetto", [D(2026, 10, 19)], fresh=False, to="channel"))
+    def test_stale_read_is_not_posted_to_the_team(self):
+        with mock.patch("builtins.print") as out:
+            self.assertFalse(w.notify_published("palmetto", [D(2026, 10, 19)], fresh=False, to="channel"))
         self.slack.assert_not_called()
+        self.assertIn("not posted to the team", out.call_args[0][0])
 
 
 class RefreshWindow(unittest.TestCase):

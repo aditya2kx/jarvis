@@ -400,7 +400,7 @@ def map_forecast_daily(rec: dict) -> dict:
 def map_google_review(rec: dict) -> dict:
     """Map a Sheet reviews row to the BQ google_reviews schema.
 
-    clickup_message_id is Sheet-only — not written to BQ.
+    source_message_id is Sheet-only — not written to BQ.
     """
     d = _parse_date(rec.get("post_date_ct"))
     return {

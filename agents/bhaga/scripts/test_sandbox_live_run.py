@@ -195,8 +195,8 @@ _PROD_JOB_KRM = {
                 {"name": "STORE", "value": "palmetto"},
                 {"name": "SLACK_BOT_TOKEN", "valueFrom": {
                     "secretKeyRef": {"name": "slack-bot-token", "key": "latest"}}},
-                {"name": "CLICKUP_PAT", "valueFrom": {
-                    "secretKeyRef": {"name": "jarvis-clickup-palmetto-pat", "key": "2"}}},
+                {"name": "STORE_TASKS_INTERNAL_TOKEN", "valueFrom": {
+                    "secretKeyRef": {"name": "store-tasks-internal-token", "key": "2"}}},
             ],
         }],
     }}}}},
@@ -209,7 +209,7 @@ class TestSecretInheritanceV2:
         assert flags[0] == "--set-secrets"
         assert "SQUARE_PW=square-password:latest" in flags[1]
         assert "ADP_PW=adp-password:3" in flags[1]
-        assert "STORE" not in flags[1]  # plain env not mirrored as a secret
+        assert "STORE=" not in flags[1]  # plain env not mirrored as a secret
 
     def test_parses_v2_service_account(self):
         assert slr.parse_service_account(_PROD_JOB_V2) == (
@@ -222,8 +222,8 @@ class TestSecretInheritanceKRM:
         flags = slr.parse_secret_flags(_PROD_JOB_KRM)
         assert flags[0] == "--set-secrets"
         assert "SLACK_BOT_TOKEN=slack-bot-token:latest" in flags[1]
-        assert "CLICKUP_PAT=jarvis-clickup-palmetto-pat:2" in flags[1]
-        assert "STORE" not in flags[1]
+        assert "STORE_TASKS_INTERNAL_TOKEN=store-tasks-internal-token:2" in flags[1]
+        assert "STORE=" not in flags[1]
 
     def test_parses_krm_service_account(self):
         assert slr.parse_service_account(_PROD_JOB_KRM) == (
@@ -347,7 +347,7 @@ class TestPlainEnvInheritance:
         assert base["STORE"] == "palmetto"
         # ...secret-sourced env vars are NOT (they ride via --set-secrets)
         assert "SLACK_BOT_TOKEN" not in base
-        assert "CLICKUP_PAT" not in base
+        assert "STORE_TASKS_INTERNAL_TOKEN" not in base
 
     def test_real_prod_keys_inherited(self):
         # mirrors the actual prod job: the loader needs BHAGA_SECRETS_BACKEND=gcp

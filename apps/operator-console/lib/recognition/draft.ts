@@ -1,13 +1,12 @@
-// Pure message composers for Monthly recognition (Issue #369): the team-channel
-// post (style of the August 2026 #running-austin-palmetto recognition post), the
-// gift-card email, and the operator DMs.
+// Pure message composers for Monthly recognition (Issue #369): the team post (a reply
+// in the store's thread), the gift-card email, and the operator's draft and recap.
 
 import type { Award } from "./parse";
 import { monthName } from "./month";
 
 export type DraftWinner = {
   award: Award;
-  clickupUserId: string | null;
+  userId: string | null;
   displayName: string; // "Jacob Garcia"
   first: string;
   blurb: string; // 1–3 sentences on why
@@ -23,15 +22,33 @@ export const DEFAULT_PRIZES: Record<Award, Prize> = {
 
 const AWARD_LINE: Record<Award, string> = { MVP: "🏆 MVP", "High Five": "🙌 High Five" };
 
-export function mention(w: Pick<DraftWinner, "clickupUserId" | "displayName">): string {
-  return w.clickupUserId ? `[@${w.displayName}](#user_mention#${w.clickupUserId})` : `@${w.displayName}`;
+export function mention(w: Pick<DraftWinner, "userId" | "displayName">): string {
+  return w.userId ? `<@${w.userId}>` : `@${w.displayName}`;
+}
+
+/**
+ * True only when the ledger shows a card emailed to every winner and none still unsent or issued
+ * by hand — the one case where the team post may say cards were emailed.
+ */
+export function giftCardsAllEmailed(cards: { recipient_id: string; status: string }[], winners: number): boolean {
+  return (
+    winners > 0 &&
+    cards.every((c) => c.status === "emailed") &&
+    new Set(cards.map((c) => c.recipient_id)).size >= winners
+  );
+}
+
+/** Whether a post's wording says gift cards went out by email. */
+export function claimsCardsEmailed(post: string): boolean {
+  return /gift ?cards?[^.!?\n]*\b(e-?mailed|in your (e-?mail|inbox))|\b(e-?mailed)\b[^.!?\n]*gift ?cards?/i.test(post);
 }
 
 /** Fixed template; Gemini may only rewrite the per-winner blurbs. */
 export function channelPost(input: {
   awardMonth: string;
   winners: DraftWinner[];
-  giftCardsEmailed: boolean;
+  /** null = the store issues no gift cards, so the post does not mention them. */
+  giftCardsEmailed: boolean | null;
   leadMention: string | null;
 }): string {
   const month = monthName(input.awardMonth);
@@ -39,12 +56,14 @@ export function channelPost(input: {
   const count = n === 1 ? "one person" : n === 2 ? "two people" : `${n} people`;
   const ordered = [...input.winners].sort((a, b) => (a.award === b.award ? 0 : a.award === "MVP" ? -1 : 1));
   const blocks = ordered.map((w) => `${AWARD_LINE[w.award]} — ${mention(w)}\n${w.blurb.trim()}`);
-  const prizeLine = input.giftCardsEmailed
+  const prizeLine = input.giftCardsEmailed === null
+    ? "Your bonuses have been added to payroll! 🎁"
+    : input.giftCardsEmailed
     ? "Your bonuses have been added to payroll, and your Palmetto gift cards have been emailed to you to share with friends and family! 🎁"
     : `Your bonuses have been added to payroll — please reach out to ${input.leadMention ?? "your shift lead"} to collect your additional Palmetto gift cards to share with friends and family! 🎁`;
   const congrats = n === 2 ? "them both" : n === 1 ? "them" : "them all";
   return [
-    `[@followers](#task_user_group_mention#followers_tag) 🍓 ${month} Recognition! 🎉`,
+    `🍓 ${month} Recognition! 🎉`,
     "",
     `A big thank you to everyone who stepped up and supported each other throughout ${month}! This month, we’re recognizing ${count} who really showed what it means to be there for the team.`,
     "",
@@ -121,9 +140,9 @@ export function recapDm(input: { awardMonth: string; lines: RecapLine[]; isTest:
   return [head, "", ...body, "", `Total loaded: ${dollars(total)}`].join("\n");
 }
 
-export function draftDm(input: { awardMonth: string; giftCardSummary: string[] }): string {
+export function draftDm(input: { storeName: string; awardMonth: string; giftCardSummary: string[] }): string {
   return [
-    `**${monthName(input.awardMonth)} recognition draft** — the next message is the post; forward it to #running-austin-palmetto.`,
+    `**${input.storeName} · ${monthName(input.awardMonth)} recognition draft** — the next message is the post; it is not in the recognition thread yet.`,
     "",
     ...input.giftCardSummary.map((s) => `*   ${s}`),
   ].join("\n");

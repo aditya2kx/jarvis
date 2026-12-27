@@ -1,6 +1,6 @@
-"""Ingest ClickUp closing-form inventory data into bhaga.inventory_closing_daily.
+"""Ingest closing counts from Store Tasks into bhaga.inventory_closing_daily.
 
-Fetches tasks from the "Closing" ClickUp list, parses per-field inventory
+Fetches the closing counts from the Store Tasks API, parses per-field inventory
 quantities via skills/inventory_parse/parse.py, and upserts rows into
 bhaga.inventory_closing_daily (idempotent MERGE on natural key).
 
@@ -39,29 +39,12 @@ import uuid
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3]))
 
-from skills.clickup_tasks.runner import list_tasks
 from skills.inventory_parse.parse import FIELD_REGISTRY, parse_qty
 from core.datastore import load_rows, get_client
 
-_STORE_PROFILES = (pathlib.Path(__file__).resolve().parents[1]
-                   / "knowledge-base" / "store-profiles")
-
-
-def _closing_list_id(store: str) -> str:
-    """The store's ClickUp closing-form list (profile ``clickup.closing_list_id``), or ""."""
-    profile = json.loads((_STORE_PROFILES / f"{store}.json").read_text())
-    return (profile.get("clickup") or {}).get("closing_list_id", "")
-
-
-
-def _closing_source(store: str) -> str:
-    """Where closing counts come from: ``clickup`` (default) or ``store_tasks`` (profile key)."""
-    profile = json.loads((_STORE_PROFILES / f"{store}.json").read_text())
-    return profile.get("closing_source", "clickup")
-
-
 def _store_tasks_counts(store: str, since_ts_ms: int | None) -> list[dict]:
-    """Closing counts from the Store Tasks API, already in the ClickUp form-task shape."""
+    """Closing counts from the Store Tasks API: one record per submission (``id``, ``name``,
+    ``business_date``, ``custom_fields``)."""
     base = os.environ["STORE_TASKS_API_URL"].rstrip("/")
     query = ""
     if since_ts_ms is not None:
@@ -105,7 +88,7 @@ def _parse_submitted_ts(task_name: str) -> datetime.datetime | None:
 
 
 def rows_from_task(task: dict, store: str, *, run_id: str) -> list[dict]:
-    """Extract inventory rows from a single ClickUp closing-form task.
+    """Extract inventory rows from a single closing-count submission.
 
     Returns one row per registered FIELD_REGISTRY entry found in the task.
     Duplicate display-name fields (e.g. two 'Mango' fields) are kept as
@@ -116,7 +99,7 @@ def rows_from_task(task: dict, store: str, *, run_id: str) -> list[dict]:
     appear by adding to FIELD_REGISTRY, no code change here).
 
     Args:
-        task: ClickUp task dict with 'custom_fields', 'id', 'name'.
+        task: submission dict with 'custom_fields', 'id', 'name'.
         store: e.g. 'palmetto'.
         run_id: Pipeline run lineage string.
 
@@ -154,7 +137,7 @@ def rows_from_task(task: dict, store: str, *, run_id: str) -> list[dict]:
         field_id = field.get("id") or field_name  # fallback to name if id absent
 
         raw_value = field.get("value")
-        # ClickUp returns number fields as numeric, text fields as string
+        # Number fields arrive as numeric, text fields as string
         if raw_value is None:
             raw_text = None
             qty = None
@@ -231,7 +214,7 @@ def ingest(
     dry_run: bool = False,
     run_id: str | None = None,
 ) -> int:
-    """Fetch ClickUp closing-form tasks and upsert into inventory_closing_daily.
+    """Fetch closing counts and upsert into inventory_closing_daily.
 
     Args:
         store: Store identifier (default 'palmetto').
@@ -248,7 +231,7 @@ def ingest(
     if run_id is None:
         run_id = os.environ.get("BHAGA_RUN_ID") or uuid.uuid4().hex
 
-    # Determine since_ts_ms for ClickUp API filter
+    # Determine since_ts_ms for the Store Tasks filter
     since_ts_ms: int | None = None
     if only_date is not None:
         # Fetch tasks created on or after midnight CT of only_date
@@ -274,16 +257,8 @@ def ingest(
     print(f"[ingest_inventory] store={store} since_ts_ms={since_ts_ms} "
           f"dry_run={dry_run} run_id={run_id[:8]}...")
 
-    source = _closing_source(store)
-    if source == "store_tasks":
-        tasks = _store_tasks_counts(store, since_ts_ms)
-    else:
-        list_id = _closing_list_id(store)
-        if not list_id:
-            print(f"[ingest_inventory] SKIPPED — store={store} has no clickup.closing_list_id")
-            return 0
-        tasks = list_tasks(list_id, since_ts_ms=since_ts_ms)
-    print(f"[ingest_inventory] Fetched {len(tasks)} task(s) from {source}.")
+    tasks = _store_tasks_counts(store, since_ts_ms)
+    print(f"[ingest_inventory] Fetched {len(tasks)} closing count(s) from Store Tasks.")
 
     all_rows: list[dict] = []
     skipped = 0

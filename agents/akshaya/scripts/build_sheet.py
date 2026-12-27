@@ -56,7 +56,7 @@ def load_data():
         weeks[week_key].append(qty)
 
     # Inventory
-    with open(KB / "clickup-inventory-raw.json") as f:
+    with open(KB / "closing-inventory-raw.json") as f:
         data = json.load(f)
 
     inventory = {}
@@ -189,7 +189,7 @@ def build_cells():
     legend_row = data_row + 2
     cells.append((f'Sheet1!A{legend_row}', 'NOTES'))
     cells.append((f'Sheet1!A{legend_row + 1}', '• Stock units = packs/bags. "23.6" means 23 full packs + one at 60%.'))
-    cells.append((f'Sheet1!A{legend_row + 2}', '• Avg Use/Day = net daily consumption from 22 days of ClickUp closing reports.'))
+    cells.append((f'Sheet1!A{legend_row + 2}', '• Avg Use/Day = net daily consumption from 22 days of closing reports.'))
     cells.append((f'Sheet1!A{legend_row + 3}', '• Order Qty = how much to order to reach your buffer target.'))
     cells.append((f'Sheet1!A{legend_row + 4}', '• Change B5 (growth %) and B6 (buffer months) to adjust the forecast.'))
     cells.append((f'Sheet1!A{legend_row + 5}', '• Phase 2: Add recipe decomposition to sharpen per-ingredient consumption rates.'))

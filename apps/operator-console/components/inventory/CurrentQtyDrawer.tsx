@@ -140,7 +140,7 @@ export function CurrentQtyDrawer({
           <SheetDescription>
             Override on-hand for each base, then Apply once. Saves rematerialize order reco so
             On hand, Order tubs, Days left, and Base runway update. Each value applies until
-            the next ClickUp closing for that base replaces it.
+            the next closing count for that base replaces it.
           </SheetDescription>
         </SheetHeader>
 
@@ -194,7 +194,7 @@ export function CurrentQtyDrawer({
             disabled={isPending || !bases.length}
             onClick={() => void handleResetAll()}
           >
-            Reset all to ClickUp
+            Reset all to closing counts
           </Button>
           <div className="flex gap-2">
             <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isPending}>

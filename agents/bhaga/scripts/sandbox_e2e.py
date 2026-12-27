@@ -22,12 +22,12 @@ This runner composes ONLY downstream replay code:
     backfill_from_downloads.main         (pure parsers -> sandbox RAW sheets)
     update_model_sheet.main              (sandbox RAW -> sandbox MODEL)
 
-It never imports or invokes any Square / ADP / ClickUp scrape or login module,
+It never imports or invokes any Square / ADP scrape or login module,
 so it can never launch a browser or trigger an OTP. ``test_sandbox_e2e_no_otp``
 enforces this by importing this module in an isolated interpreter and asserting
 no scrape/login module is present in ``sys.modules``.
 
-Reviews are intentionally out of scope (they need a live ClickUp call); the e2e
+Reviews are intentionally out of scope (no review source is connected); the e2e
 proves the sales/labor/tip/model core. Item-level operations are picked up
 automatically if/when ``backfill_item_lines_from_cache`` lands on main.
 
@@ -110,7 +110,6 @@ PROD_RAW_VERIFY_MIN_ROWS: dict[str, int] = {
 FORBIDDEN_MODULES: tuple[str, ...] = (
     "skills.square_tips.runner",
     "skills.adp_run_automation.runner",
-    "skills.clickup_chat",
     "skills.slack.listener",
     "patchright",
     "playwright",

@@ -22,7 +22,8 @@ BHAGA serves Palmetto's shops — Austin TX (`palmetto`) and, from 2026-11-23, H
 each with its own store profile, BigQuery dataset, Firestore collection and GCS bucket (RUNBOOK §4
 "Houston nightly"); one Square account (one location each) and one ADP login (one company each). Each shop sells through
 **Square** (POS + KDS), pays staff through **ADP RUN** (time clock + payroll), and collects **Google
-reviews** funneled into **ClickUp**. Every night BHAGA pulls these three sources, and produces: (a) a
+reviews** (the review source is being moved to Google Business Profile —
+`docs/google-reviews-source.md`). Every night BHAGA pulls these three sources, and produces: (a) a
 **fair tip allocation** (each day's card-tip pool split by hours worked that day), (b) a **labor
 model** (labor cost vs sales, throughput, saturation), (c) a **forecast / staffing plan**, and (d)
 **review bonuses**. Money is handed to payroll; BHAGA never writes back to ADP automatically.
@@ -49,7 +50,7 @@ buckets**, not ADP employment classes — there are no salaried employees in the
 | **Square** transactions | `skills/square_api/` (REST API, OAuth 2.0) | Square returns UTC timestamps; `export.py` converts to `America/Chicago`. Register orders use `closed_at`; Kiosk/3rd-party use `created_at` for **place-time** (`created_at_*`). **Scheduled** fulfillments also store `pickup_at`/`deliver_at`/… + derived `ops_at_*` (migration 056 — `skills/square_api/fulfillment.py`); Sales Hour Aggregation buckets on ops clock, not place-time. Gift-card purchases excluded from gross sales. Split-tender orders are aggregated to one row per `order_id`. |
 | **Square** KDS / items | `skills/square_api/kds_reporting.py` (Reporting API / Cube.js KDS cube) | `display_on_kds_at` is used as "Time Created" for completion-time math. Naive UTC timestamps from the Reporting API are explicitly treated as UTC before shop-local conversion. `time_due` enables late-ticket stats. |
 | **ADP RUN** timecards + earnings | `skills/adp_run_automation/` (Playwright) | **Times are already shop-local — no conversion.** **Open shifts (no clock-out) are silently omitted** from the export → always scrape after close; the Timecards month view still shows them, so they land in `adp_timecard_gaps` for the `/labor` Punches table (Issue #356). **Name formats differ between reports** ("LastName FirstName" in timecards vs "LastName, FirstName" in earnings) → `employee_aliases` normalizes to one canonical name or employees double-count. |
-| **Google reviews** | ClickUp (`CLICKUP_PAT`) → `process_reviews.py` | Reviews are markdown messages prefixed `### Google Review`; parsed for post time, rating, reviewer, comment, and any named staff. |
+| **Google reviews** | `agents/bhaga/scripts/review_source.py` → `process_reviews.py` | **Not connected** since 2026-10-30 (`docs/google-reviews-source.md`). One record per review: post time, rating, reviewer, comment, link. Named staff are read from the comment. |
 
 All dates/timestamps in reports are **Central time** (`America/Chicago`). A day is "complete" only
 after the shop closes; the nightly fires 21:30 CT.
@@ -234,10 +235,10 @@ mixed into bank money-in/out. PFC columns remain for debug only.
 | `late_tickets` / `due_tickets` | late count / total tickets with a due time |
 | `per_item_times_json` | item-weighted per-item-seconds list (pooled for EXACT weekly/period percentiles) |
 
-### C. `bhaga_review_raw` — Google reviews source of truth (from ClickUp)
+### C. `bhaga_review_raw` — Google reviews spreadsheet (history)
 
-Reviews arrive as ClickUp messages prefixed `### Google Review`. **No `config` tab** here. Built by
-`process_reviews.py`.
+The stored reviews are in BigQuery (`google_reviews`), which `process_reviews.py` reads and writes.
+These tabs are kept as history and are no longer written. **No `config` tab** here.
 
 **`reviews`** — one row per parsed review. Key: `review_id` (hash of post-time + reviewer +
 comment-prefix).
@@ -259,10 +260,10 @@ comment-prefix).
 | `base_credit_each` | $ per shift member (base mode) |
 | `total_bonus` | total $ this review generated |
 | `review_url` | link to the Google review |
-| `clickup_message_id` | source ClickUp message |
+| `source_message_id` | id of the message the review was read from |
 
 **`unparseable`** — reviews that couldn't be parsed (for manual follow-up). Fields:
-`clickup_message_id`, `post_ts_ms`, `post_dt_ct`, `content_preview`, `ingested_at_utc`.
+`source_message_id`, `post_ts_ms`, `post_dt_ct`, `content_preview`, `ingested_at_utc`.
 
 ### D. `bhaga_model` — derived, human-facing
 
@@ -528,7 +529,9 @@ It is NOT a `store_config` tunable; `set_config()` raises `ValueError` if you tr
 Reviews with `post_date_ct` after `data_window_end` are held back until the next run that has
 Square data through that date. If reviews are unexpectedly held back, check `bhaga.store_config`
 for a stale `data_window_end` row (see RUNBOOK.md §16 troubleshooting).
-**`HELD-BACK: N` in the Slack summary counts only genuine review-bot posts** (messages matching the `### Google Review` header); operational chatter in the ClickUp channel (duty checklists, package photos, team messages) is excluded before the window cap check so it never inflates the counter (2026-06-25 incident, fixed).
+**`HELD-BACK: N` in the Slack summary** counts fetched reviews that land after `data_window_end`.
+**No new reviews** (the source is not connected, or returned none): `process_reviews.py` says so and
+writes nothing — stored reviews, `review_bonus_period` and past bonuses stay exactly as they are.
 - `review_pool_dollars` (default `20`) — total pool per qualifying review.
 
 The rebuild is idempotent and runs every night.
@@ -594,8 +597,8 @@ or `process_reviews.py`). Every raw scrape also has a 1:1 raw BQ table (mirrored
 
 | BQ table / view | Grain | Key columns | Purpose |
 |---|---|---|---|
-| `inventory_closing_daily` | one row per (store, task, field) | `store`, `submitted_date` (DATE CT), `submitted_ts` (UTC TIMESTAMP), `source_task_id`, `category`, `item`, `field_id` (natural key deduplicator), `raw_text`, `quantity_units` (FLOAT64 normalized), `unit`, `parse_ok` (BOOL), `run_id`, `scraped_at_utc` | ClickUp "Closing" list inventory readings. Natural merge key: `(store, source_task_id, field_id)`. Partitioned by `submitted_date`. Populated by `ingest_inventory.py` (nightly non-fatal step). |
-| `vw_inventory_base_latest_daily` | one row per (store, submitted_date, item) | `store`, `submitted_date`, `item`, `quantity_units`, `raw_text`, `submitted_ts`, `parse_ok` | Latest closing-form reading per base per day (`ROW_NUMBER` dedup, `category='base'`). Migration **042**: when two same-name fields share a timestamp (ClickUp dual "Mango" tubs vs boxes/cases), prefer the non-packaging `raw_text`. Backs Grafana "8. Order Assistant" panel 78 (timeseries). |
+| `inventory_closing_daily` | one row per (store, task, field) | `store`, `submitted_date` (DATE CT), `submitted_ts` (UTC TIMESTAMP), `source_task_id`, `category`, `item`, `field_id` (natural key deduplicator), `raw_text`, `quantity_units` (FLOAT64 normalized), `unit`, `parse_ok` (BOOL), `run_id`, `scraped_at_utc` | Closing-count inventory readings (Store Tasks). Natural merge key: `(store, source_task_id, field_id)`. Partitioned by `submitted_date`. Populated by `ingest_inventory.py` (nightly non-fatal step). |
+| `vw_inventory_base_latest_daily` | one row per (store, submitted_date, item) | `store`, `submitted_date`, `item`, `quantity_units`, `raw_text`, `submitted_ts`, `parse_ok` | Latest closing-form reading per base per day (`ROW_NUMBER` dedup, `category='base'`). Migration **042**: when two same-name fields share a timestamp (two "Mango" fields: tubs vs boxes/cases), prefer the non-packaging `raw_text`. Backs Grafana "8. Order Assistant" panel 78 (timeseries). |
 
 **Migration 028 additions** (`core/migrations/028_inventory_order_assistant.sql`):
 

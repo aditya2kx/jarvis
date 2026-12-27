@@ -134,7 +134,7 @@ class TestPartial:
         _reset_summary(refresh_date=_REF_DATE, store="palmetto", dry_run=False)
         with patch.object(dr, "_adapter_record_step_failure"), \
                 patch.object(dr, "evidence_prefix", return_value=None):
-            dr._record_failure(_REF_DATE, "ingest_inventory", RuntimeError("clickup 503"))
+            dr._record_failure(_REF_DATE, "ingest_inventory", RuntimeError("store tasks 503"))
         dr._note_partial("plaid_sync", "item expired")
         row = self._record(monkeypatch)
         assert row["status"] == "partial"

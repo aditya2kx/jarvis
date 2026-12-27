@@ -100,12 +100,12 @@ export async function reshapePost(input: {
     )
     .join("\n\n");
   const prompt =
-    `You edit a ClickUp team-chat recognition post for a smoothie shop.\n` +
+    `You edit a Slack team-chat recognition post for a smoothie shop.\n` +
     `Operator instruction: ${input.instruction.trim()}\n\n` +
     `Rules:\n` +
-    `1. Keep every mention token like [@Name](#user_mention#123) and [@followers](#task_user_group_mention#followers_tag) exactly as written.\n` +
+    `1. Keep every mention token like <@U123ABC> exactly as written.\n` +
     `2. Only add facts found in the evidence; never invent events, numbers, or names. ${NO_AUTOMATION_RULE}\n` +
-    `3. Keep ClickUp markdown and emoji style. Return exactly one full post, nothing else.\n\n` +
+    `3. Keep the plain-text and emoji style. Return exactly one full post, nothing else.\n\n` +
     `CURRENT POST:\n${input.post}\n\nEVIDENCE:\n${evidence}`;
   const text = await gemini(prompt, 0.5);
   if (!text) throw new Error("Gemini unavailable (GEMINI_TOKEN missing or request failed).");

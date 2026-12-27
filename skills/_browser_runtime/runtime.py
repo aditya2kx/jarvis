@@ -4,7 +4,7 @@ Centralizes:
     - **Ephemeral browser context launch** (no persistent profile). Every run
       starts from a fresh cookie jar — all auth happens via the keychain-
       backed login flows in each portal's runner. This matches what we
-      already do for Google (OAuth refresh token) and ClickUp (PAT), and
+      already do for Google (OAuth refresh token), and
       eliminates the multi-profile mess we used to have.
     - **Timezone-locked context**: every browser context is created with
       ``timezone_id="America/Chicago"`` and ``locale="en-US"``, regardless

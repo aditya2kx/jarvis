@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import { acceptReshape, mentionTokens, previewSegments } from "@/lib/recognition/reshape";
 
-const avery = "[@Avery Stone](#user_mention#111)";
-const blake = "[@Blake Rivera](#user_mention#222)";
-const followers = "[@followers](#task_user_group_mention#followers_tag)";
+const avery = "<@U111>";
+const blake = "<@U222>";
+const followers = "<!here>";
 const original = `${followers} 🎉 MVP: ${avery} — great month.\nHigh Five: ${blake} — covered shifts.`;
 
 describe("acceptReshape", () => {
@@ -28,7 +28,7 @@ describe("acceptReshape", () => {
 
 describe("previewSegments", () => {
   it("renders mention markup as @Name and keeps the text around it", () => {
-    const segs = previewSegments(`Hi ${avery}!`);
+    const segs = previewSegments(`Hi ${avery}!`, { U111: "Avery Stone" });
     expect(segs).toEqual([
       { text: "Hi ", mention: false },
       { text: "@Avery Stone", mention: true },

@@ -8,7 +8,7 @@ import { formatDateTime } from "@/lib/format";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { getAutomation, listAutomationPosts } from "@/lib/bq/queries";
 import { currentStore } from "@/lib/config/current-store";
-import { SLACK_CHAT, storeDisplayName } from "@/lib/config/stores";
+import { DEFAULT_STORE_ID, SLACK_CHAT, storeDisplayName } from "@/lib/config/stores";
 import { parseSlackDestination, slackDestinationLabel } from "@/lib/automations/slackDestination";
 import {
   AUTOMATION_ID,
@@ -28,8 +28,7 @@ export default async function AutomationsPage() {
   if (denied) return denied;
   const can = await sectionAccess("automations");
   const store = await currentStore();
-  const slack = SLACK_CHAT[store] ?? null;
-  const chat = slack ? "Slack" : "ClickUp";
+  const slack = SLACK_CHAT[store];
   let error: string | undefined;
   let cfg = null;
   let lastPost: string | null = null;
@@ -62,7 +61,7 @@ export default async function AutomationsPage() {
     cfg?.timezone ?? "America/Chicago",
   );
   const enabled = cfg?.enabled === true || (cfg?.enabled as unknown) === "true";
-  const dest = cfg?.destination ?? "dm";
+  const dest = parseSlackDestination(cfg?.destination);
 
   return (
     <div className="flex flex-col gap-4">
@@ -76,7 +75,7 @@ export default async function AutomationsPage() {
         <p className="text-sm text-muted-foreground">
           Data unavailable: {error}. Apply migration 054 if tables are missing.
         </p>
-      ) : !can("team-pulse") ? null : slack ? (
+      ) : !can("team-pulse") ? null : store !== DEFAULT_STORE_ID ? (
         <NotYetCard
           title="Team pulse (Slack)"
           blurb="Review-bonus leaderboard + motivating closer → Slack"
@@ -90,9 +89,9 @@ export default async function AutomationsPage() {
           <Card className="transition-colors hover:bg-muted/40">
             <CardHeader className="flex flex-row items-start justify-between gap-2 space-y-0">
               <div>
-                <CardTitle className="text-base">Team pulse (ClickUp)</CardTitle>
+                <CardTitle className="text-base">Team pulse (Slack)</CardTitle>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  Review-bonus leaderboard + motivating closer → ClickUp chat
+                  Review-bonus leaderboard + motivating closer → Slack
                 </p>
               </div>
               <Badge variant={enabled ? "outline" : "secondary"} className={enabled ? OK_BADGE_CLASS : undefined}>
@@ -104,7 +103,7 @@ export default async function AutomationsPage() {
               <p>
                 Destination:{" "}
                 <span className="text-foreground">
-                  {dest === "channel" ? "Group channel" : "DM (test)"}
+                  {slackDestinationLabel(dest, slack, "running")}
                 </span>
               </p>
               <p>
@@ -141,7 +140,7 @@ export default async function AutomationsPage() {
           <Card className="transition-colors hover:bg-muted/40">
             <CardHeader className="flex flex-row items-start justify-between gap-2 space-y-0">
               <div>
-                <CardTitle className="text-base">Unavailability reminder ({chat})</CardTitle>
+                <CardTitle className="text-base">Unavailability reminder (Slack)</CardTitle>
                 <p className="mt-1 text-sm text-muted-foreground">
                   Drafts a ready-to-post nudge for you to update ADP unavailability before the Friday publish
                 </p>
@@ -152,14 +151,12 @@ export default async function AutomationsPage() {
             </CardHeader>
             <CardContent className="flex flex-col gap-1 text-sm text-muted-foreground">
               <p>{reminderCadence}</p>
-              {slack && (
-                <p>
-                  Destination:{" "}
-                  <span className="text-foreground">
-                    {slackDestinationLabel(parseSlackDestination(reminder?.destination), slack, "coverage")}
-                  </span>
-                </p>
-              )}
+              <p>
+                Destination:{" "}
+                <span className="text-foreground">
+                  {slackDestinationLabel(parseSlackDestination(reminder?.destination), slack, "coverage")}
+                </span>
+              </p>
               <p>
                 Last sent: <span className="text-foreground">{reminderLast ? formatDateTime(reminderLast) : "—"}</span>
               </p>
@@ -168,13 +165,7 @@ export default async function AutomationsPage() {
         </Link>
       )}
 
-      {!can("monthly-recognition") ? null : slack ? (
-        <NotYetCard
-          title="Monthly recognition"
-          blurb="MVP + High Five winners → Square gift cards, email, and the team post"
-          reason={`Reads winners from ClickUp today; ${storeDisplayName(store)}'s Slack source comes with its first award month.`}
-        />
-      ) : (
+      {can("monthly-recognition") && (
         <Link
           href="/automations/monthly-recognition"
           className="block rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -182,9 +173,9 @@ export default async function AutomationsPage() {
           <Card className="transition-colors hover:bg-muted/40">
             <CardHeader className="flex flex-row items-start justify-between gap-2 space-y-0">
               <div>
-                <CardTitle className="text-base">Monthly recognition</CardTitle>
+                <CardTitle className="text-base">Monthly recognition (Slack)</CardTitle>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  MVP + High Five winners from #monthly-recognition → Square gift cards, email, and the team post
+                  One {storeDisplayName(store)} thread a month in the Texas recognition channel: nominations, winners and the team post
                 </p>
               </div>
               <Badge variant="secondary">On demand</Badge>

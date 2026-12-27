@@ -1,12 +1,11 @@
 import "server-only";
 
-import { DEFAULT_WORKSPACE_ID } from "@/lib/automations/clickup";
-import { RECOGNITION } from "@/lib/config/stores";
+import { SLACK_CHAT, storeDisplayName, type StoreId } from "@/lib/config/stores";
 import { buildWhyPanel, messageUrl, type ChatRow, type WhyPanel } from "@/lib/recognition/context";
 import { DEFAULT_PRIZES, fallbackBlurb, type Prize } from "@/lib/recognition/draft";
 import { monthBounds, monthLabel } from "@/lib/recognition/month";
-import { matchMember, matchRoster, type Award, type MemberMatch } from "@/lib/recognition/parse";
-import { resolveMonth, type ResultsSource } from "@/lib/recognition/resolve";
+import { matchPerson, matchRoster, savedRosterName, type Award, type MemberMatch } from "@/lib/recognition/parse";
+import { resolveMonth } from "@/lib/recognition/resolve";
 import {
   chatRows,
   giftCardsForMonth,
@@ -17,9 +16,11 @@ import {
   type GiftCardRow,
   type SyncRun,
 } from "@/lib/recognition/store";
+import { savedAccounts } from "@/lib/slack/accounts";
+import { nameParts } from "@/lib/slack/match";
 
 // Assembles everything the Monthly recognition page needs for one award month
-// from BQ only (no live ClickUp calls on page load).
+// from BQ (no live Slack calls on page load) plus the Slack accounts saved in Store Tasks.
 
 export type WinnerView = {
   key: string;
@@ -36,8 +37,7 @@ export type WinnerView = {
 export type RecognitionView = {
   awardMonth: string;
   label: string;
-  thread: { url: string; postedAt: string; replies: number } | null;
-  resultsSource: ResultsSource | null;
+  thread: { ts: string; url: string; postedAt: string; replies: number } | null;
   resultsUrl: string | null;
   resultsAt: string | null;
   winners: WinnerView[];
@@ -45,7 +45,7 @@ export type RecognitionView = {
   giftCards: GiftCardRow[];
 };
 
-/** The name the team uses in copy — the results-line name ("Linh"), not the ClickUp first name ("Linhchi"). */
+/** The name the team uses in copy — the results-line name ("Alex"), not the Slack first name ("Alexandra"). */
 export function spokenName(resultName: string): string {
   return resultName.trim().split(/\s+/)[0] ?? resultName;
 }
@@ -53,33 +53,45 @@ export function spokenName(resultName: string): string {
 const DAY_MS = 86_400_000;
 const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
-export async function loadRecognitionView(store: string, awardMonth: string): Promise<RecognitionView> {
-  const cfg = RECOGNITION[store];
-  if (!cfg) throw new Error(`No recognition config for store ${store}`);
+export async function loadRecognitionView(
+  store: StoreId,
+  awardMonth: string,
+  recognitionChannelId: string | null,
+): Promise<RecognitionView> {
+  const chat = SLACK_CHAT[store];
   const { start, end } = monthBounds(awardMonth);
+  // With no recognition channel set, nothing is read from chat.
+  if (!recognitionChannelId) {
+    return {
+      awardMonth,
+      label: monthLabel(awardMonth),
+      thread: null,
+      resultsUrl: null,
+      resultsAt: null,
+      winners: [],
+      lastSync: null,
+      giftCards: await giftCardsForMonth(store, awardMonth),
+    };
+  }
   const monthStartMs = Date.parse(`${start}T05:00:00Z`);
   const monthEndMs = Date.parse(`${end}T05:00:00Z`) + DAY_MS;
   const nowIso = new Date().toISOString();
 
-  const [recRows, auxRows, memberList, roster, lastSync, giftCards] = await Promise.all([
-    chatRows([cfg.recognitionChannelId], new Date(monthStartMs - 75 * DAY_MS).toISOString(), nowIso),
+  const [recRows, auxRows, memberList, roster, lastSync, giftCards, accounts] = await Promise.all([
+    chatRows([recognitionChannelId], new Date(monthStartMs - 75 * DAY_MS).toISOString(), nowIso),
     chatRows(
-      [cfg.runningChannelId, cfg.coverageChannelId],
+      [chat.runningChannel.id, chat.coverageChannel.id],
       new Date(monthStartMs).toISOString(),
       new Date(monthEndMs + 21 * DAY_MS).toISOString(),
     ),
-    loadMembers(DEFAULT_WORKSPACE_ID),
+    loadMembers(chat.teamId),
     rosterNames(),
     latestSyncRun(store),
     giftCardsForMonth(store, awardMonth),
+    savedAccounts(store),
   ]);
 
-  const resolved = resolveMonth({
-    awardMonth,
-    recognitionChannelId: cfg.recognitionChannelId,
-    recognitionRows: recRows,
-    runningRows: auxRows.filter((r) => r.channel_id === cfg.runningChannelId),
-  });
+  const resolved = resolveMonth({ awardMonth, storeName: storeDisplayName(store), recognitionRows: recRows });
 
   const resultsAtMs = resolved.resultsMessage ? Date.parse(resolved.resultsMessage.posted_at) : null;
   const windowEndMs = Math.max(resultsAtMs ?? monthEndMs + 7 * DAY_MS, monthEndMs);
@@ -93,15 +105,20 @@ export async function loadRecognitionView(store: string, awardMonth: string): Pr
   const memberNames = Object.fromEntries(memberList.map((m) => [m.userId, m.username]));
   const auxWithRole = auxRows.map((r: ChatRow) => ({
     ...r,
-    role: r.channel_id === cfg.coverageChannelId ? ("coverage" as const) : ("running" as const),
+    role: r.channel_id === chat.coverageChannel.id ? ("coverage" as const) : ("running" as const),
   }));
 
   const winners: WinnerView[] = [];
   for (const line of resolved.results) {
-    line.names.forEach((name, i) => {
-      const match = matchMember(name, line.mentionIds[i] ?? null, memberList);
-      const roster_ = matchRoster(match.first, match.last, roster);
-      const winner = { award: line.award, resultName: name, match, rosterName: roster_.canonical, rosterHow: roster_.how };
+    line.names.forEach((typed, i) => {
+      const match = matchPerson(typed, line.mentionIds[i] ?? null, memberList, accounts);
+      const name = typed || match.name || "Unknown";
+      const linked = savedRosterName(match.userId, accounts, roster);
+      const roster_ = linked ? { canonical: linked, how: "exact" as const } : matchRoster(match.first, match.last, roster);
+      const aliases = [...accounts.filter((a) => a.slack_id === match.userId).map((a) => a.name), roster_.canonical ?? ""]
+        .filter(Boolean)
+        .map((n) => nameParts(n)[0]);
+      const winner = { award: line.award, resultName: name, match: { ...match, name, first: match.first || name }, rosterName: roster_.canonical, rosterHow: roster_.how, aliases };
       const why = buildWhyPanel({
         winner,
         nominationReplies: resolved.replies,
@@ -130,9 +147,8 @@ export async function loadRecognitionView(store: string, awardMonth: string): Pr
     awardMonth,
     label: monthLabel(awardMonth),
     thread: resolved.thread
-      ? { url: messageUrl(resolved.thread), postedAt: resolved.thread.posted_at, replies: resolved.replies.length }
+      ? { ts: resolved.thread.message_id, url: messageUrl(resolved.thread), postedAt: resolved.thread.posted_at, replies: resolved.replies.length }
       : null,
-    resultsSource: resolved.resultsSource,
     resultsUrl: resolved.resultsMessage ? messageUrl(resolved.resultsMessage) : null,
     resultsAt: resolved.resultsMessage?.posted_at ?? null,
     winners,

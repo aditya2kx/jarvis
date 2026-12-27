@@ -4,7 +4,7 @@ import { dateParam, fq, intParam, mutate, q } from "@/lib/bq/client";
 import type { ChatRow, ShiftAgg } from "@/lib/recognition/context";
 import type { Member } from "@/lib/recognition/parse";
 
-// BQ reads/writes for Monthly recognition (Issue #369, migration 087).
+// BQ reads/writes for Monthly recognition (Issue #369; migrations 087 and 110).
 
 const BATCH = 200;
 
@@ -22,7 +22,7 @@ export async function upsertChatMessages(store: string, rows: ChatUpsertRow[]): 
   for (let i = 0; i < rows.length; i += BATCH) {
     const batch = rows.slice(i, i + BATCH);
     await mutate(
-      `MERGE ${fq("clickup_chat_messages")} T
+      `MERGE ${fq("chat_messages")} T
        USING (
          SELECT @store AS store, r.channel_id, r.message_id,
                 NULLIF(r.parent_message_id, '') AS parent_message_id,
@@ -50,7 +50,7 @@ export async function upsertChatMessages(store: string, rows: ChatUpsertRow[]): 
 export async function upsertMembers(workspaceId: string, members: Member[]): Promise<number> {
   if (!members.length) return 0;
   await mutate(
-    `MERGE ${fq("clickup_members")} T
+    `MERGE ${fq("chat_members")} T
      USING (
        SELECT @ws AS workspace_id, m.userId AS user_id, m.username,
               NULLIF(m.email, '') AS email
@@ -72,7 +72,7 @@ export async function upsertMembers(workspaceId: string, members: Member[]): Pro
 /** message_id → stored reply_count for a channel's top-level messages. */
 export async function storedReplyCounts(channelId: string): Promise<Map<string, number>> {
   const rows = await q<{ message_id: string; reply_count: number | null }>(
-    `SELECT message_id, reply_count FROM ${fq("clickup_chat_messages")}
+    `SELECT message_id, reply_count FROM ${fq("chat_messages")}
      WHERE channel_id = @ch AND parent_message_id IS NULL`,
     { ch: channelId },
   );
@@ -81,7 +81,7 @@ export async function storedReplyCounts(channelId: string): Promise<Map<string, 
 
 export async function hasAnyMessages(channelId: string): Promise<boolean> {
   const rows = await q<{ n: number }>(
-    `SELECT COUNT(*) AS n FROM ${fq("clickup_chat_messages")} WHERE channel_id = @ch`,
+    `SELECT COUNT(*) AS n FROM ${fq("chat_messages")} WHERE channel_id = @ch`,
     { ch: channelId },
   );
   return Number(rows[0]?.n ?? 0) > 0;
@@ -104,7 +104,7 @@ export async function insertSyncRun(
   updatedBy: string,
 ): Promise<void> {
   await mutate(
-    `INSERT INTO ${fq("clickup_sync_runs")}
+    `INSERT INTO ${fq("chat_sync_runs")}
        (store, run_id, trigger, started_at, finished_at, status,
         messages_upserted, members_upserted, error, updated_by)
      VALUES (@store, @run_id, @trigger, TIMESTAMP(@started_at),
@@ -132,7 +132,7 @@ export async function latestSyncRun(store: string): Promise<SyncRun | null> {
     `SELECT run_id, trigger, FORMAT_TIMESTAMP('%Y-%m-%dT%H:%M:%SZ', started_at) AS started_at,
             FORMAT_TIMESTAMP('%Y-%m-%dT%H:%M:%SZ', finished_at) AS finished_at, status,
             messages_upserted, members_upserted, error
-     FROM ${fq("clickup_sync_runs")}
+     FROM ${fq("chat_sync_runs")}
      WHERE store = @store
      QUALIFY ROW_NUMBER() OVER (PARTITION BY run_id ORDER BY IFNULL(finished_at, started_at) DESC) = 1
      ORDER BY started_at DESC
@@ -150,7 +150,7 @@ export async function chatRows(
   return q<ChatRow>(
     `SELECT channel_id, message_id, parent_message_id, user_id,
             FORMAT_TIMESTAMP('%Y-%m-%dT%H:%M:%SZ', posted_at) AS posted_at, content
-     FROM ${fq("clickup_chat_messages")}
+     FROM ${fq("chat_messages")}
      WHERE channel_id IN UNNEST(@chs)
        AND posted_at BETWEEN TIMESTAMP(@since) AND TIMESTAMP(@until)
      ORDER BY posted_at`,
@@ -161,7 +161,7 @@ export async function chatRows(
 export async function members(workspaceId: string): Promise<Member[]> {
   return q<Member>(
     `SELECT user_id AS userId, IFNULL(username, '') AS username, email
-     FROM ${fq("clickup_members")} WHERE workspace_id = @ws`,
+     FROM ${fq("chat_members")} WHERE workspace_id = @ws`,
     { ws: workspaceId },
   );
 }
@@ -219,7 +219,7 @@ export type GiftCardRow = {
   store: string;
   award_month: string;
   idempotency_key: string;
-  clickup_user_id: string;
+  recipient_id: string;
   award: string;
   recipient_first: string | null;
   recipient_last: string | null;
@@ -263,7 +263,7 @@ export async function insertPendingGiftCard(row: {
   store: string;
   award_month: string;
   idempotency_key: string;
-  clickup_user_id: string;
+  recipient_id: string;
   award: string;
   recipient_first: string;
   recipient_last: string;
@@ -280,10 +280,10 @@ export async function insertPendingGiftCard(row: {
      USING (SELECT @idempotency_key AS idempotency_key) S
      ON T.idempotency_key = S.idempotency_key
      WHEN NOT MATCHED THEN INSERT
-       (store, award_month, idempotency_key, clickup_user_id, award,
+       (store, award_month, idempotency_key, recipient_id, award,
         recipient_first, recipient_last, recipient_email, card_index, amount_cents,
         location_id, status, approved_by, created_at, updated_at)
-     VALUES (@store, @award_month, @idempotency_key, @clickup_user_id, @award,
+     VALUES (@store, @award_month, @idempotency_key, @recipient_id, @award,
              @recipient_first, @recipient_last, @recipient_email, @card_index, @amount_cents,
              @location_id, @status, @approved_by, CURRENT_TIMESTAMP(), CURRENT_TIMESTAMP())`,
     {

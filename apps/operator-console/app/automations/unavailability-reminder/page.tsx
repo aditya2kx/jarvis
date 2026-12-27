@@ -13,7 +13,7 @@ export default async function UnavailabilityReminderPage() {
   const denied = await sectionPageDenied("automations", "unavailability-reminder");
   if (denied) return denied;
   const store = await currentStore();
-  const slack = SLACK_CHAT[store] ?? null;
+  const slack = SLACK_CHAT[store];
   let error: string | undefined;
   let cfg = null;
   let posts: Awaited<ReturnType<typeof listAutomationPosts>> = [];
@@ -30,7 +30,7 @@ export default async function UnavailabilityReminderPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="Unavailability reminder"
-        subtitle={`${slack ? "Slack" : "ClickUp"} drafts for you to forward, asking the team to update ADP unavailability before the Friday publish`}
+        subtitle="Slack drafts asking the team to update ADP unavailability before the Friday publish"
       />
       {error ? (
         <p className="text-sm text-muted-foreground">

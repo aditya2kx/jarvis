@@ -14,12 +14,18 @@ import {
   upsertAutomation,
   type AutomationUpsert,
 } from "@/lib/bq/writes";
-import { ensureDmChannel, postChatMessage, DEFAULT_WORKSPACE_ID } from "@/lib/automations/clickup";
+import { parseSlackDestination, type SlackDestination } from "@/lib/automations/slackDestination";
+import { SLACK_CHAT } from "@/lib/config/stores";
+import { postSlack, slackUsers } from "@/lib/slack/api";
+import { toMrkdwn } from "@/lib/slack/format";
+import { savedAccounts } from "@/lib/slack/accounts";
+import { mentionFor, resolveMember, type SlackUser } from "@/lib/slack/match";
 import {
   AUTOMATION_ID,
   chicagoTodayIso,
   composeMessage,
   DEFAULT_TEMPLATE,
+  displayName,
   formatLeaderboard,
   type PayCycleContext,
 } from "@/lib/automations/teamPulse";
@@ -45,13 +51,22 @@ export type TeamPulseConfigInput = {
   hour_local: number;
   minute_local: number;
   timezone: string;
-  destination: "dm" | "channel";
-  channel_id: string;
-  dm_user_id: string;
-  /** Ignored — always Palmetto workspace. Kept optional for back-compat. */
-  workspace_id?: string;
+  /** Only `slack_channel` reaches the crew; the channel itself comes from the store profile. */
+  destination: SlackDestination;
   template: string;
 };
+
+const CHAT = SLACK_CHAT[DEFAULT_STORE];
+
+/** Destination columns: ids always come from the store profile, never from a saved row. */
+function delivery(destination: SlackDestination) {
+  return {
+    destination,
+    channel_id: CHAT.runningChannel.id,
+    dm_user_id: CHAT.operatorUserId,
+    workspace_id: CHAT.teamId,
+  };
+}
 
 const SEED = {
   enabled: true,
@@ -59,12 +74,19 @@ const SEED = {
   hour_local: 8,
   minute_local: 0,
   timezone: "America/Chicago",
-  destination: "dm" as const,
-  channel_id: "8cr6661-737",
-  dm_user_id: "198109189",
-  workspace_id: DEFAULT_WORKSPACE_ID,
+  ...delivery("slack_drafts"),
   template: DEFAULT_TEMPLATE,
 };
+
+/** Slack members, or none when Slack can't be read (the post then goes out untagged). */
+async function membersOrNone(): Promise<SlackUser[]> {
+  try {
+    return await slackUsers();
+  } catch (e) {
+    console.warn(`[team-pulse] Slack members unavailable: ${e instanceof Error ? e.message : e}`);
+    return [];
+  }
+}
 
 export async function saveTeamPulseConfigAction(
   input: TeamPulseConfigInput,
@@ -79,10 +101,7 @@ export async function saveTeamPulseConfigAction(
       hour_local: input.hour_local,
       minute_local: input.minute_local,
       timezone: input.timezone || "America/Chicago",
-      destination: input.destination,
-      channel_id: input.channel_id,
-      dm_user_id: input.dm_user_id,
-      workspace_id: DEFAULT_WORKSPACE_ID,
+      ...delivery(parseSlackDestination(input.destination)),
       template: input.template,
     };
     await upsertAutomation(DEFAULT_STORE, AUTOMATION_ID, cfg, by);
@@ -107,7 +126,11 @@ export async function previewTeamPulseAction(
     const cfg = await getAutomation(DEFAULT_STORE, AUTOMATION_ID);
     const template = cfg?.template || DEFAULT_TEMPLATE;
     const rows = await reviewBonusLeaderboardForPeriod(periodStart);
-    const leaderboard = formatLeaderboard(rows);
+    const [members, accounts] = await Promise.all([membersOrNone(), savedAccounts(DEFAULT_STORE)]);
+    const leaderboard = formatLeaderboard(rows, (employee) => {
+      const m = resolveMember(employee, members, accounts);
+      return `@${m ? m.username : displayName(employee)}`;
+    });
     const cycle = await payCycleForPeriod(periodStart, rows);
     const base = composeMessage(template, leaderboard, cycle);
     const { text, varied } = await varyMotivationalCopy(base, leaderboard);
@@ -137,7 +160,17 @@ export async function postTeamPulseOnceAction(
     const postDate = chicagoTodayIso();
 
     const rows = await reviewBonusLeaderboardForPeriod(periodStart);
-    const leaderboard = formatLeaderboard(rows);
+    if (!rows.some((r) => Number(r.total_bonus) > 0)) {
+      console.warn(`[team-pulse] BREADCRUMB skip=empty_leaderboard period=${periodStart}`);
+      throw new Error(
+        "Nothing posted: there are no review bonuses for this period, so the leaderboard would be empty. New Google reviews are not being collected yet.",
+      );
+    }
+    const [members, accounts] = await Promise.all([membersOrNone(), savedAccounts(DEFAULT_STORE)]);
+    const leaderboard = formatLeaderboard(
+      rows,
+      members.length || accounts.length ? (e) => mentionFor(e, members, accounts) : undefined,
+    );
     const cycle = await payCycleForPeriod(periodStart, rows);
     const base = composeMessage(
       cfg.template || DEFAULT_TEMPLATE,
@@ -145,27 +178,22 @@ export async function postTeamPulseOnceAction(
       cycle,
     );
     const { text: content } = await varyMotivationalCopy(base, leaderboard);
-    const workspace = DEFAULT_WORKSPACE_ID;
-    const dest =
-      (cfg.destination || "dm").toLowerCase() === "channel" ? "channel" : "dm";
+    const dest = parseSlackDestination(cfg.destination);
+    const channelId =
+      dest === "slack_channel"
+        ? CHAT.runningChannel.id
+        : dest === "slack_dm"
+          ? CHAT.operatorUserId
+          : CHAT.draftsChannel.id;
 
-    let channelId = cfg.channel_id || "8cr6661-737";
-    if (dest === "dm") {
-      const dm = await ensureDmChannel(
-        [cfg.dm_user_id || "198109189"],
-        workspace,
-      );
-      channelId = dm.id;
-    }
-
-    const created = await postChatMessage(channelId, content, workspace);
+    const messageId = await postSlack(channelId, toMrkdwn(content));
     await insertAutomationPost({
       store: DEFAULT_STORE,
       automation_id: AUTOMATION_ID,
       post_date_ct: postDate,
       destination: dest,
       channel_id: channelId,
-      message_id: created.id,
+      message_id: messageId,
       content,
       dry_run: false,
       trigger: "once",
@@ -173,7 +201,7 @@ export async function postTeamPulseOnceAction(
     });
     revalidatePath("/automations/team-pulse");
     return {
-      message_id: created.id,
+      message_id: messageId,
       destination: dest,
       channel_id: channelId,
     };

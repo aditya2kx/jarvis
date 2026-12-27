@@ -269,7 +269,7 @@
   },
   {
     "range": "Sheet1!C11",
-    "value": "← Earliest ClickUp closing report in the data set (reference only)."
+    "value": "← Earliest closing report in the data set (reference only)."
   },
   {
     "range": "Sheet1!D11",
@@ -657,7 +657,7 @@
   },
   {
     "range": "Sheet1!A22",
-    "value": "Square data through 2026-05-10 (last full week)  |  ClickUp closing reports through 2026-05-11"
+    "value": "Square data through 2026-05-10 (last full week)  |  closing reports through 2026-05-11"
   },
   {
     "range": "Sheet1!B22",
@@ -1857,7 +1857,7 @@
   },
   {
     "range": "Sheet1!A53",
-    "value": "• Phase 2 backlog: Square recipes for per-item demand, Square API for auto-refresh, ClickUp Chat MCP for closing reports."
+    "value": "• Phase 2 backlog: Square recipes for per-item demand, Square API for auto-refresh, live closing counts from BigQuery."
   },
   {
     "range": "Sheet1!B53",

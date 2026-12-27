@@ -55,7 +55,7 @@ describe("OrderRecoTable — Manual Current Qty badge (Issue #438)", () => {
       );
       expect(within(rowFor("Mango")).getByText("Manual")).toHaveAttribute(
         "title",
-        "Manual count — replaced by the next ClickUp closing",
+        "Manual count — replaced by the next closing count",
       );
       expect(within(rowFor("Açaí")).queryByText("Manual")).not.toBeInTheDocument();
     });

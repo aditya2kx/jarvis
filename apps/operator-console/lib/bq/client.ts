@@ -126,6 +126,13 @@ export async function mutate(
   await noteWrite(query);
 }
 
+/** `mutate()` against a named store's dataset — only for settings both stores share. */
+export async function mutateStore(store: StoreId, sql: string, params?: Record<string, unknown>): Promise<void> {
+  const query = forStore(sql, store);
+  await bq().query({ query, params, location: "US" });
+  await noteWrite(query);
+}
+
 /**
  * Start a query job and return without waiting for it to finish — for long
  * statements (e.g. `CALL sp_refresh_order_reco`) whose progress is tracked

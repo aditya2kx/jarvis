@@ -1,7 +1,7 @@
 // Pure guard for Gemini post rewrites (Issue #369): the rewrite must keep every
-// ClickUp mention token from the original and be a single post.
+// Slack mention from the original and be a single post.
 
-const TOKEN_RE = /\[@[^\]]+\]\(#(?:user_mention#\d+|task_user_group_mention#followers_tag)\)/g;
+const TOKEN_RE = /<@[UW][A-Z0-9]+>|<!(?:here|channel)>/g;
 
 export function mentionTokens(text: string): string[] {
   return [...new Set(text.match(TOKEN_RE) ?? [])];
@@ -20,12 +20,13 @@ export function acceptReshape(
 }
 
 /** Split a post into text and mention segments for the rendered preview. */
-export function previewSegments(text: string): { text: string; mention: boolean }[] {
+export function previewSegments(text: string, names: Record<string, string> = {}): { text: string; mention: boolean }[] {
   const out: { text: string; mention: boolean }[] = [];
   let last = 0;
   for (const m of text.matchAll(TOKEN_RE)) {
     if (m.index! > last) out.push({ text: text.slice(last, m.index), mention: false });
-    out.push({ text: `@${m[0].slice(2, m[0].indexOf("]"))}`, mention: true });
+    const id = m[0].slice(2, -1);
+    out.push({ text: `@${m[0].startsWith("<!") ? id : (names[id] ?? id)}`, mention: true });
     last = m.index! + m[0].length;
   }
   if (last < text.length) out.push({ text: text.slice(last), mention: false });

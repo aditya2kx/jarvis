@@ -41,19 +41,13 @@ BHAGA_SECRETS = frozenset([
     "slack_bhaga_cloud_bot",
     "slack_bhaga_cloud_signing",
     "google_palmetto",
-    "clickup",
-    "clickup_palmetto_pat",
 ])
 
 # Committed map: GCP Secret Manager secret name -> Keychain metadata.
 # Works on a fresh clone without the gitignored registry.json.
 # Used by hydrate() to bootstrap any provider without re-discovery.
-# Providers: ClickUp, Google, Square, ADP, Slack, Tesla Fleet, Aladdin Connect.
+# Providers: Google, Square, ADP, Slack, Tesla Fleet, Aladdin Connect.
 SECRET_TO_KEYCHAIN: dict[str, dict[str, str]] = {
-    "jarvis-clickup-palmetto-pat": {
-        "service": "jarvis-clickup-palmetto-pat",
-        "account": "CLICKUP_PAT",
-    },
     "google_palmetto": {
         "service": "google_palmetto",
         "account": "palmetto_google_oauth",
@@ -192,11 +186,11 @@ def get_secret(name: str) -> str:
 def hydrate(name: str, *, force: bool = False) -> str:
     """Pull a secret from GCP Secret Manager (via ADC) and store it in Keychain.
 
-    Works for any provider in SECRET_TO_KEYCHAIN — ClickUp, Google, Square,
+    Works for any provider in SECRET_TO_KEYCHAIN — Google, Square,
     ADP, Slack — without needing the gcloud CLI binary.
 
     Args:
-        name: GCP Secret Manager secret name, e.g. 'jarvis-clickup-palmetto-pat'.
+        name: GCP Secret Manager secret name, e.g. 'square_palmetto_oauth'.
         force: Re-hydrate even if the Keychain entry already exists.
 
     Returns:

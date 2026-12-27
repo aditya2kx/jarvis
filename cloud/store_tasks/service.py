@@ -32,12 +32,10 @@ SIZED_DIR = "_sized"
 _RESIZING = threading.BoundedSemaphore(2)  # decoding big photos is memory-hungry
 # What the day's list reads from a definition: not its "earlier photos", the bulk of the document.
 TEMPLATE_LIST_FIELDS = tuple(f.name for f in dataclasses.fields(model.Template)) + ("reference_photos",)
-# Kept on a ClickUp task as a record; nothing on screen reads it.
-NOT_LISTED = ("clickup",)
-PLANNED = "planned"  # a ClickUp day's task the schedule expects but ClickUp has not added yet
-# A count sent from the app on a day ClickUp still runs: shown, never sent to inventory, and
-# replaced (photos too) by the count the crew sends in ClickUp.
-COUNT_TRYOUT = "tryout"
+# What a task sends to a screen. Stored tasks can carry more (kept as a record); it stays in the store.
+LISTED = ("id", "store", "date", "shift", "title", "instructions", "order", "parent_id", "needs_photo", "due_at",
+          "status", "assignee_id", "assigned_by", "completed_by", "ticked_by", "completed_at", "updated_at", "note",
+          "photos", "comments", "files", "checklists", "reference_photos", "template_id", "created_by", "source")
 FEEDBACK_KINDS = ("problem", "idea")
 MAX_FEEDBACK_TEXT = 4000
 MAX_FEEDBACK_EVENTS = 100
@@ -74,24 +72,19 @@ def shrink(data: bytes, longest: int) -> bytes | None:
 
 
 def _show_how_to(t: dict, definition: dict | None) -> None:
-    """A ClickUp task shows its definition's how-to when there is one (ClickUp's text otherwise).
-    Only what is shown: ClickUp's own text stays on the stored task."""
+    """A history task shows its definition's how-to when there is one. Only what is shown:
+    the stored task keeps its own text."""
     if definition and definition.get("instructions"):
         t["instructions"] = definition["instructions"]
 
 
-def planned(cfg: model.StoreConfig, day: datetime.date, tasks: list[dict],
-            templates: list[model.Template]) -> list[dict]:
-    """ClickUp adds a recurring task's next copy only once the current one is due, so days ahead look
-    empty. Show what the schedule puts there instead, never stored, until ClickUp's own copy arrives."""
-    def key(t: dict) -> tuple:
-        return t["shift"], " ".join(t["title"].split()).lower()
+def _listed(t: dict) -> dict:
+    return {k: t[k] for k in LISTED if k in t}
 
-    have = {k: t["id"] for t in tasks for k in (t.get("template_id"), key(t)) if k}
-    built = model.build_day(cfg, templates, day)
-    real = {t["id"]: have.get(t["template_id"]) or have.get(key(t)) for t in built}
-    return [{**t, "source": PLANNED, "parent_id": real.get(t["parent_id"]) or t["parent_id"]}
-            for t in built if not real[t["id"]]]
+
+def _carried_over(t: dict) -> bool:
+    """A recurring task stored before this app built the lists (never built here from its definition)."""
+    return bool(t.get("template_id")) and t.get("source") != "generated"
 
 
 def public_staff(s: dict) -> dict:
@@ -102,38 +95,6 @@ def public_staff(s: dict) -> dict:
 
 SHOP_STAFF = {"id": auth.SHOP, "name": "Shop", "role": auth.CREW, "active": True, "has_pin": False,
               "adp_name": "", "slack_id": None, "assignable": False}
-
-
-CLICKUP_STATE = ("status", "assignee_id", "completed_by", "completed_at", "ticked_by", "assigned_by", "note")
-
-
-def clickup_view(t: dict) -> dict:
-    """A task as ClickUp has it, without anything done to it here (see ``Tasks._trial``)."""
-    if not t.get("trial"):
-        return t
-    out = {k: v for k, v in t.items() if k not in ("trial", "clickup_state")}
-    out.update(t.get("clickup_state") or {})
-    out["photos"] = [p for p in t.get("photos") or [] if p.get("clickup_attachment_id")]
-    out["comments"] = [c for c in t.get("comments") or [] if str(c.get("id", "")).startswith("cu")]
-    return out
-
-
-def clickup_only(cfg: model.StoreConfig, day: datetime.date, tasks: list[dict]) -> list[dict]:
-    """What summaries and alerts read: before cutover only ClickUp's tasks, as ClickUp has them."""
-    return [clickup_view(t) for t in tasks if cfg.generated(day) or t.get("source") == "clickup"]
-
-
-def merge_clickup(cur: dict, mirrored: dict) -> dict:
-    """ClickUp's copy of a task someone used here. ClickUp's tick and assignee win when ClickUp has
-    one; an open or unassigned ClickUp task never undoes what was done in the app."""
-    out = dict(mirrored)
-    if mirrored["status"] != model.DONE:
-        out.update({k: cur.get(k) for k in ("status", "completed_by", "completed_at")})
-    elif not mirrored.get("completed_by"):
-        out["completed_by"] = cur.get("completed_by") or cur.get("assignee_id")
-    if not mirrored.get("assignee_id"):
-        out["assignee_id"] = cur.get("assignee_id")
-    return out
 
 
 def assignable(s: dict) -> bool:
@@ -162,7 +123,8 @@ class Tasks:
         return model.StoreConfig.from_dict(d)
 
     def put_store(self, cfg: model.StoreConfig) -> None:
-        self.docs.set(st.STORES, cfg.id, cfg.to_dict())
+        # merge: a stored setting this version does not read is left as it is
+        self.docs.set(st.STORES, cfg.id, cfg.to_dict(), merge=True)
 
     # ── staff ───────────────────────────────────────────────────────────────
 
@@ -171,6 +133,13 @@ class Tasks:
         if not include_inactive:
             rows = [r for r in rows if r.get("active", True)]
         return sorted(rows, key=lambda r: r["name"].lower())
+
+    def slack_accounts(self, store_id: str) -> list[dict]:
+        """Everyone with a saved Slack account, this store's people first (some work in both)."""
+        self.store(store_id)
+        rows = sorted(self.docs.query(st.STAFF), key=lambda s: (s["store"] != store_id, not s.get("active", True)))
+        return [{"name": s["name"], "adp_name": s.get("adp_name") or "", "slack_id": s["slack_id"]}
+                for s in rows if s.get("slack_id")]
 
     def slack_owner(self, slack_id: str, person: dict) -> dict | None:
         """Someone else who already has this Slack account. The same person in another store is not someone else."""
@@ -574,13 +543,13 @@ class Tasks:
             self.docs.set(st.TEMPLATES, tpl.id, {
                 "active": False, "end_date": end, "updated_at": stamp, "updated_by": by}, merge=True)
             for task in self.docs.query(st.TASKS, store=store_id, template_id=tpl.id):
-                if task["date"] >= today.isoformat() and task["status"] == model.OPEN and task.get("source") != "clickup":
+                if task["date"] >= today.isoformat() and task["status"] == model.OPEN and not _carried_over(task):
                     if not (task.get("photos") or task.get("comments") or task.get("assignee_id")):
                         self.docs.delete(st.TASKS, task["id"])
 
     def reorder_templates(self, store_id: str, shift: str, ids: list[str], by: str) -> int:
         """A shift's top-level tasks in the order they are done; ids not given keep their place after.
-        Earlier orders are kept in history, and lists from today on follow (ClickUp days show it too)."""
+        Earlier orders are kept in history, and lists from today on follow."""
         cfg = self.store(store_id)
         cfg.shift(shift)
         cur = {t.id: t for t in self.templates(store_id) if t.shift == shift and not t.parent_id}
@@ -598,7 +567,7 @@ class Tasks:
                 **old, "template_id": tid, "superseded_at": stamp, "superseded_by": by})
             self.docs.set(st.TEMPLATES, tid, {"order": float(i), "updated_at": stamp, "updated_by": by}, merge=True)
             for task in self.docs.query(st.TASKS, store=store_id, template_id=tid):
-                if task["date"] >= today and task.get("source") != "clickup":
+                if task["date"] >= today and not _carried_over(task):
                     self.docs.set(st.TASKS, task["id"], {"order": float(i)}, merge=True)
             changed += 1
         return changed
@@ -609,8 +578,8 @@ class Tasks:
         for tpl in family:
             for task in self.docs.query(st.TASKS, store=cfg.id, template_id=tpl.id):
                 day = datetime.date.fromisoformat(task["date"])
-                if day < today or task["status"] != model.OPEN or task.get("source") == "clickup":
-                    continue  # ClickUp's copy is ClickUp's
+                if day < today or task["status"] != model.OPEN or _carried_over(task):
+                    continue
                 if not (model.due_on(tpl, day) and model.due_on(t, day)):
                     # No longer scheduled that day. Something already attached to it is kept.
                     if not (task.get("photos") or task.get("comments")):
@@ -637,14 +606,13 @@ class Tasks:
         return teams
 
     def _stored(self, cfg: model.StoreConfig, day: datetime.date, rows: list[dict] | None = None) -> list[dict]:
-        """One owner per day: ClickUp's copy before cutover, the lists built here from then on.
-        Tasks added here for one day show either way; they never go to ClickUp."""
+        """A history day shows everything stored for it. From ``cutover_date`` on: the lists built
+        here plus tasks added for one day."""
         if rows is None:
             rows = self.docs.query(st.TASKS, store=cfg.id, date=day.isoformat())
-        mirrored = not cfg.generated(day)
-        # A ClickUp step whose parent is on no list that day is not on ClickUp's list either.
-        return [t for t in rows if not t.get("stale_parent") and (
-            (t.get("source") == "clickup") == mirrored or (mirrored and not t.get("template_id")))]
+        history = not cfg.generated(day)
+        # A step whose parent is on no list that day is not shown either.
+        return [t for t in rows if not t.get("stale_parent") and (history or not _carried_over(t))]
 
     def ensure_day(self, cfg: model.StoreConfig, day: datetime.date, rows: list[dict] | None = None,
                    templates: list[model.Template] | None = None) -> list[dict]:
@@ -653,13 +621,13 @@ class Tasks:
         if templates is None:
             templates = self.templates(cfg.id)
         if not cfg.generated(day):
-            # ClickUp never enforced photos: show our rule on its tasks, so a missing photo is visible.
+            # History shows the photo rule, so a missing photo stays visible, with the current order and how-to.
             rules = {t.id for t in templates if t.needs_photo}
             by_id = {t.id: t for t in templates}
             for t in tasks:
                 tpl = by_id.get(t.get("template_id") or "")
                 t["needs_photo"] = bool(t.get("needs_photo") or t.get("template_id") in rules)
-                if tpl:  # shown in our order, with our how-to; ClickUp's copy stays as it is
+                if tpl:
                     _show_how_to(t, {"instructions": tpl.instructions})
                     t["order"] = tpl.order
         if cfg.generated(day):
@@ -671,30 +639,6 @@ class Tasks:
                            if self.docs.create(st.TASKS, t["id"], {**t, "updated_at": stamp})]
                 tasks += [{**t, "updated_at": stamp} for t in created]
         return sorted(tasks, key=lambda t: (t["shift"], *model.sort_key(t)))
-
-    def _as_defined(self, cfg: model.StoreConfig, day: datetime.date, tasks: list[dict],
-                    templates: list[model.Template]) -> list[dict]:
-        """Recurring tasks are defined here, not in ClickUp: from today on a ClickUp day shows each
-        task's title and shift from its definition, and drops tasks whose definition was stopped
-        unless someone already worked on them. Summaries read ClickUp's copy (``clickup_only``)."""
-        if cfg.generated(day) or day < cfg.today(self.now()):
-            return tasks
-        by_id = {t.id: t for t in templates}
-        iso = day.isoformat()
-        stopped = set()
-        for t in tasks:
-            tpl = by_id.get(t.get("template_id") or "")
-            if not tpl or t.get("source") != "clickup":
-                continue
-            if not tpl.active or (tpl.end_date and iso > tpl.end_date):
-                if not (t.get("trial") or t["status"] == model.DONE or t.get("photos") or t.get("comments")):
-                    stopped.add(t["id"])
-                continue
-            t["title"] = tpl.title
-            if t["shift"] != tpl.shift:
-                t["shift"], t["due_at"] = tpl.shift, model.due_at(cfg, tpl.shift, day, tpl.due)
-        kept = [t for t in tasks if t["id"] not in stopped and t.get("parent_id") not in stopped]
-        return sorted(kept, key=lambda t: (t["shift"], *model.sort_key(t)))
 
     def day(self, store_id: str, day: datetime.date) -> dict:
         key = f"{store_id}_{day.isoformat()}"
@@ -712,13 +656,10 @@ class Tasks:
         cfg, staff, count = got["cfg"], got["staff"], got["count"]
         templates = sorted((model.Template.from_dict(d) for d in got["templates"]),
                            key=lambda t: (t.shift, t.order, t.title))
-        tasks = self._as_defined(cfg, day, self.ensure_day(cfg, day, got["rows"], templates), templates)
-        if not cfg.generated(day) and day > cfg.today(self.now()):
-            tasks = sorted(tasks + planned(cfg, day, tasks, templates), key=lambda t: (t["shift"], *model.sort_key(t)))
+        tasks = self.ensure_day(cfg, day, got["rows"], templates)
         examples = {d["id"]: d["reference_photos"] for d in got["templates"] if d.get("reference_photos")}
+        tasks = [_listed(t) for t in tasks]
         for t in tasks:  # the list shows which tasks have "how it should look" media
-            for k in NOT_LISTED:
-                t.pop(k, None)
             media = examples.get(t.get("template_id") or "") or t.get("reference_photos") or []
             t["examples"] = {"photos": sum(1 for p in media if not p.get("type")),
                              "videos": sum(1 for p in media if p.get("type"))}
@@ -732,7 +673,7 @@ class Tasks:
         }
 
     def photo(self, path: str, size: str | None = None) -> tuple[bytes, str] | None:
-        """A stored photo, or a smaller copy of it. ClickUp's originals are ~8 MB; a phone shows them
+        """A stored photo, or a smaller copy of it. Originals can be ~8 MB; a phone shows them
         as a thumbnail or at screen size, so those copies are made once and kept beside the original."""
         if size is None:
             return self.photos.get(path)
@@ -757,72 +698,56 @@ class Tasks:
         t = self.docs.get(st.TASKS, task_id)
         if t is None or t["store"] != store_id:
             raise NotFound("task")
-        if t.get("source") == "clickup" and t.get("template_id"):
-            tpl = self.docs.get(st.TEMPLATES, t["template_id"])
-            _show_how_to(t, tpl)
-            cfg = self.store(store_id)
-            if tpl and t["date"] >= cfg.today(self.now()).isoformat() and tpl.get("active", True):
-                t["title"] = tpl.get("title") or t["title"]
-                if tpl.get("shift") and t["shift"] != tpl["shift"]:
-                    t["shift"] = tpl["shift"]
-                    t["due_at"] = model.due_at(cfg, tpl["shift"], datetime.date.fromisoformat(t["date"]), tpl.get("due"))
+        if t.get("template_id") and not self.store(store_id).generated(datetime.date.fromisoformat(t["date"])):
+            _show_how_to(t, self.docs.get(st.TEMPLATES, t["template_id"]))
         return t
 
-    def _trial(self, t: dict) -> dict:
-        """A ClickUp task used here: marked, so the sync merges instead of overwriting
-        (``merge_clickup``) and summaries still read ClickUp's state (``clickup_view``).
-        Days before today are history: they stay as ClickUp left them."""
-        if t.get("source") != "clickup":
-            return {}
-        if t["date"] < self.store(t["store"]).today(self.now()).isoformat():
-            raise Invalid("this day was done in ClickUp — it is read-only here")
-        if t.get("trial"):
-            return {}
-        state = t.get("clickup_state") or {k: t.get(k) for k in CLICKUP_STATE}
-        return {"trial": True, "clickup_state": state}
+    def _writable(self, store_id: str, day: str | datetime.date) -> None:
+        """Days before ``cutover_date`` are history: viewable, never changed."""
+        if isinstance(day, str):
+            day = datetime.date.fromisoformat(day)
+        if not self.store(store_id).generated(day):
+            raise Invalid("this day is history — it is read-only")
 
-    def _needs_photo(self, t: dict) -> bool:
-        if t.get("needs_photo") or t.get("source") != "clickup" or not t.get("template_id"):
-            return bool(t.get("needs_photo"))
-        return bool((self.docs.get(st.TEMPLATES, t["template_id"]) or {}).get("needs_photo"))
-
-    def _publish(self, t: dict, kind: str, store_id: str, data: dict) -> None:
-        if t.get("source") != "clickup":  # a try-out is not news
-            self.events.publish(kind, store_id, data)
+    def _editable(self, task_id: str, store_id: str) -> dict:
+        """A task that may be changed."""
+        t = self._task(task_id, store_id)
+        self._writable(store_id, t["date"])
+        return t
 
     def complete(self, store_id: str, task_id: str, staff: dict, note: str = "",
                  at: str | None = None) -> dict:
         """Tick a task. A second tick (retry, another device) returns the first result unchanged."""
-        t = self._task(task_id, store_id)
+        t = self._editable(task_id, store_id)
         if t["status"] == model.DONE:
             return t
         if not t.get("assignee_id"):
             raise Invalid("pick who is doing it first")
-        if self._needs_photo(t) and not t.get("photos"):
+        if t.get("needs_photo") and not t.get("photos"):
             raise Invalid("add a photo first")
         stamp = self.now().isoformat()
         # The shop device is not a person: the tick always counts for the assignee.
         done_by = t["assignee_id"] if staff["sid"] == auth.SHOP else staff["sid"]
-        patch = {**self._trial(t), "status": model.DONE, "completed_by": done_by, "ticked_by": staff["sid"],
+        patch = {"status": model.DONE, "completed_by": done_by, "ticked_by": staff["sid"],
                  "completed_at": at or stamp, "note": (note or t.get("note") or "").strip()[:1000], "updated_at": stamp}
         self.docs.set(st.TASKS, task_id, patch, merge=True)
         t.update(patch)
-        self._publish(t, ev.TASK_COMPLETED, store_id, {
+        self.events.publish(ev.TASK_COMPLETED, store_id, {
             "task_id": task_id, "title": t["title"], "shift": t["shift"], "date": t["date"],
             "by": staff["sid"], "at": patch["completed_at"]})
         return t
 
     def reopen(self, store_id: str, task_id: str, staff: dict) -> dict:
-        t = self._task(task_id, store_id)
+        t = self._editable(task_id, store_id)
         if t["status"] != model.DONE:
             return t
         if staff["role"] != auth.MANAGER and staff["sid"] not in (t.get("completed_by"), t.get("ticked_by")):
             raise auth.AuthError("only the person who ticked it or a manager can undo it", 403)
-        patch = {**self._trial(t), "status": model.OPEN, "completed_by": None, "ticked_by": None,
+        patch = {"status": model.OPEN, "completed_by": None, "ticked_by": None,
                  "completed_at": None, "updated_at": self.now().isoformat()}
         self.docs.set(st.TASKS, task_id, patch, merge=True)
         t.update(patch)
-        self._publish(t, ev.TASK_REOPENED, store_id, {"task_id": task_id, "by": staff["sid"]})
+        self.events.publish(ev.TASK_REOPENED, store_id, {"task_id": task_id, "by": staff["sid"]})
         return t
 
     @staticmethod
@@ -834,31 +759,29 @@ class Tasks:
         return f"{store_id}/{folder}/{uuid.uuid4().hex}"
 
     def add_photo(self, store_id: str, task_id: str, staff: dict, data: bytes, content_type: str) -> dict:
-        t = self._task(task_id, store_id)
+        t = self._editable(task_id, store_id)
         path = self._photo(store_id, f"{t['date']}/{task_id}", data, content_type)
         self.photos.put(path, data, content_type)
         stamp = self.now().isoformat()
         photo = {"path": path, "by": staff["sid"], "at": stamp}
         photos = (t.get("photos") or []) + [photo]
-        patch = {**self._trial(t), "photos": photos, "updated_at": stamp}
+        patch = {"photos": photos, "updated_at": stamp}
         self.docs.set(st.TASKS, task_id, patch, merge=True)
         t.update(patch)
         tpl = self.docs.get(st.TEMPLATES, t["template_id"]) if t.get("template_id") else None
-        if tpl and t.get("source") != "clickup":  # ClickUp's photos reach earlier-days via the sync
+        if tpl:
             recent = [{**photo, "date": t["date"]}] + (tpl.get("recent_photos") or [])
             self.docs.set(st.TEMPLATES, tpl["id"], {"recent_photos": recent[:RECENT_PHOTOS]}, merge=True)
         return t
 
     def remove_photo(self, store_id: str, task_id: str, path: str, staff: dict) -> dict:
-        t = self._task(task_id, store_id)
+        t = self._editable(task_id, store_id)
         photo = next((p for p in t.get("photos") or [] if p["path"] == path), None)
         if photo is None:
             return t
-        if t.get("source") == "clickup" and photo.get("clickup_attachment_id"):
-            raise Invalid("this photo is in ClickUp — remove it there")
         if staff["role"] != auth.MANAGER and photo.get("by") != staff["sid"]:
             raise auth.AuthError("only the person who added it or a manager can remove it", 403)
-        patch = {**self._trial(t), "photos": [p for p in t["photos"] if p["path"] != path],
+        patch = {"photos": [p for p in t["photos"] if p["path"] != path],
                  "updated_at": self.now().isoformat()}
         self.docs.set(st.TASKS, task_id, patch, merge=True)
         t.update(patch)
@@ -876,30 +799,30 @@ class Tasks:
             raise Invalid("that person is not on the ADP roster")
 
     def assign(self, store_id: str, task_ids: list[str], assignee_id: str | None, staff: dict) -> list[dict]:
-        """Anyone signed in can say who is doing a task, as in ClickUp. ``None`` clears it.
+        """Anyone signed in can say who is doing a task. ``None`` clears it.
         On a done task the credit moves too: the list and the duty summary name the same person."""
         if not task_ids or len(task_ids) > MAX_ASSIGN:
             raise Invalid(f"pick between 1 and {MAX_ASSIGN} tasks")
         if assignee_id:
             self._assignee(store_id, assignee_id)
-        picked = [self._task(i, store_id) for i in dict.fromkeys(task_ids)]
+        picked = [self._editable(i, store_id) for i in dict.fromkeys(task_ids)]
         patch = {"assignee_id": assignee_id or None, "assigned_by": staff["sid"],
                  "updated_at": self.now().isoformat()}
         for t in picked:
             credit = {"completed_by": assignee_id} if assignee_id and t["status"] == model.DONE else {}
             if t.get("assignee_id") != patch["assignee_id"] or (credit and t.get("completed_by") != assignee_id):
-                mine = {**self._trial(t), **patch, **credit}
+                mine = {**patch, **credit}
                 self.docs.set(st.TASKS, t["id"], mine, merge=True)
                 t.update(mine)
         return picked
 
     def comment(self, store_id: str, task_id: str, staff: dict, text: str) -> dict:
-        t = self._task(task_id, store_id)
+        t = self._editable(task_id, store_id)
         text = (text or "").strip()
         if not text:
             raise Invalid("write something first")
         stamp = self.now().isoformat()
-        patch = {**self._trial(t), "updated_at": stamp, "comments": (t.get("comments") or []) + [
+        patch = {"updated_at": stamp, "comments": (t.get("comments") or []) + [
             {"id": uuid.uuid4().hex[:10], "by": staff["sid"], "at": stamp, "text": text[:MAX_COMMENT]}]}
         self.docs.set(st.TASKS, task_id, patch, merge=True)
         t.update(patch)
@@ -910,50 +833,29 @@ class Tasks:
         tpl = self.docs.get(st.TEMPLATES, t["template_id"]) if t.get("template_id") else None
         return (st.TEMPLATES, tpl) if tpl else (st.TASKS, t)
 
-    def _planned_task(self, store_id: str, task_id: str) -> dict:
-        prefix = f"{store_id}_"
-        try:
-            day = datetime.date.fromisoformat(task_id[len(prefix):len(prefix) + 10])
-        except ValueError:
-            raise NotFound("task") from None
-        cfg = self.store(store_id)
-        if not task_id.startswith(prefix) or cfg.generated(day) or day <= cfg.today(self.now()):
-            raise NotFound("task")
-        found = next((t for t in planned(cfg, day, self._stored(cfg, day), self.templates(store_id))
-                      if t["id"] == task_id), None)
-        if found is None:
-            raise NotFound("task")
-        return found
-
     def task_detail(self, store_id: str, task_id: str) -> dict:
-        try:
-            t = self._task(task_id, store_id)
-        except NotFound:
-            t = self._planned_task(store_id, task_id)
+        t = self._task(task_id, store_id)
         coll, holder = self._definition(t)
         own = {p["path"] for p in t.get("photos") or []}
         recent = holder.get("recent_photos") or [] if coll == st.TEMPLATES else []
-        return {"task": t, "reference_photos": holder.get("reference_photos") or [],
+        return {"task": _listed(t), "reference_photos": holder.get("reference_photos") or [],
                 "recent_photos": [p for p in recent if p["path"] not in own],
                 "definition": model.Template.from_dict(holder).to_dict() if coll == st.TEMPLATES else None}
 
     def set_instructions(self, store_id: str, task_id: str, text: str, staff: dict) -> dict:
         """A manager's edit to the how-to. On a recurring task it changes every day from today."""
-        t = self._task(task_id, store_id)
+        t = self._editable(task_id, store_id)
         coll, holder = self._definition(t)
         text = (text or "").strip()
         if coll == st.TEMPLATES:
             self.save_template(store_id, {**holder, "instructions": text}, staff["sid"])
-        elif t.get("source") == "clickup":
-            raise Invalid("this task's how-to is in ClickUp — change it there")
-        if t.get("source") != "clickup":  # a ClickUp day keeps ClickUp's text; the definition carries the edit
-            self.docs.set(st.TASKS, task_id, {"instructions": text, "updated_at": self.now().isoformat()}, merge=True)
+        self.docs.set(st.TASKS, task_id, {"instructions": text, "updated_at": self.now().isoformat()}, merge=True)
         return self._task(task_id, store_id)
 
     def add_reference_photo(self, store_id: str, task_id: str, staff: dict, data: bytes,
                             content_type: str) -> dict:
         """An example photo, or a short video, of the task done right."""
-        coll, holder = self._definition(self._task(task_id, store_id))
+        coll, holder = self._definition(self._editable(task_id, store_id))
         video = content_type in VIDEO_TYPES
         if video and (not data or len(data) > MAX_VIDEO_BYTES):
             raise Invalid("video is empty or larger than 30 MB — keep it short")
@@ -966,7 +868,7 @@ class Tasks:
         return self.task_detail(store_id, task_id)
 
     def remove_reference_photo(self, store_id: str, task_id: str, path: str) -> dict:
-        coll, holder = self._definition(self._task(task_id, store_id))
+        coll, holder = self._definition(self._editable(task_id, store_id))
         photos = [p for p in holder.get("reference_photos") or [] if p["path"] != path]
         self.docs.set(coll, holder["id"], {"reference_photos": photos}, merge=True)
         return self.task_detail(store_id, task_id)
@@ -979,6 +881,7 @@ class Tasks:
         if not title:
             raise Invalid("title is required")
         day = datetime.date.fromisoformat(data.get("date") or cfg.today(self.now()).isoformat())
+        self._writable(store_id, day)
         shift = cfg.shift(data.get("shift") or cfg.shifts[0].id)
         if data.get("assignee_id"):
             self._assignee(store_id, data["assignee_id"])
@@ -1003,8 +906,7 @@ class Tasks:
         t = self.docs.get(st.TASKS, task_id)
         if t is None or t["store"] != store_id:
             return
-        if t.get("source") == "clickup":
-            raise Invalid("this task is in ClickUp — delete it there")
+        self._writable(store_id, t["date"])
         if t.get("template_id"):
             raise Invalid("this task comes back every day — delete it under Manage → Tasks")
         if staff["role"] != auth.MANAGER and t.get("created_by") != staff["sid"]:
@@ -1013,9 +915,7 @@ class Tasks:
 
     def update_one_off(self, store_id: str, task_id: str, data: dict, staff: dict) -> dict:
         """Patch a one-day task (title, how-to, photo needed, shift, who) from the open task sheet."""
-        t = self._task(task_id, store_id)
-        if t.get("source") == "clickup":
-            raise Invalid("this task is in ClickUp — change it there")
+        t = self._editable(task_id, store_id)
         if t.get("template_id"):
             raise Invalid("this task comes back every day — edit it as a repeating task")
         if staff["role"] != auth.MANAGER and t.get("created_by") != staff["sid"]:
@@ -1056,7 +956,7 @@ class Tasks:
         out = []
         seen_templates: set[str] = set()
         for tid in dict.fromkeys(task_ids):
-            t = self._task(tid, store_id)
+            t = self._editable(tid, store_id)
             if t.get("template_id"):
                 if t["template_id"] in seen_templates:
                     out.append(self._task(tid, store_id))
@@ -1066,8 +966,6 @@ class Tasks:
                 if tpl is None or tpl.get("store") != store_id:
                     raise NotFound("template")
                 self.save_template(store_id, {**tpl, "needs_photo": bool(needs_photo)}, staff["sid"])
-            elif t.get("source") == "clickup":
-                raise Invalid("this task's photo rule is on its repeating definition — open Edit task")
             else:
                 self.docs.set(st.TASKS, tid, {
                     "needs_photo": bool(needs_photo), "updated_at": self.now().isoformat()}, merge=True)
@@ -1100,7 +998,7 @@ class Tasks:
         return bool(re.match(r"^\d+(?:\.\d+)?", s))
 
     def submit_count(self, store_id: str, day: datetime.date, data: dict, staff: dict) -> dict:
-        cfg = self.store(store_id)
+        self._writable(store_id, day)
         catalog = list(self.count_items(store_id))
         known = {i["id"]: i for i in catalog}
         items = {k: str(v).strip() for k, v in (data.get("items") or {}).items()
@@ -1116,7 +1014,6 @@ class Tasks:
         stamp = self.now()
         doc_id = f"{store_id}_{day.isoformat()}"
         prev = self.docs.get(st.COUNTS, doc_id)
-        source = "app" if cfg.generated(day) else COUNT_TRYOUT
         photos = (prev or {}).get("photos") or []
         if prev and not prev.get("submitted_at"):
             prev = None  # only photos so far: nothing was sent yet, so there is no earlier version
@@ -1124,7 +1021,7 @@ class Tasks:
                "notes": {k: (data.get("notes") or {}).get(k, "").strip()
                          for k in ("shift", "low", "out")},
                "tips": data.get("tips"), "submitted_by": by, "ticked_by": staff["sid"],
-               "submitted_at": stamp.isoformat(), "source": source, "photos": photos,
+               "submitted_at": stamp.isoformat(), "source": "app", "photos": photos,
                "revisions": (prev or {}).get("revisions", []) + ([{
                    k: prev[k] for k in ("items", "notes", "tips", "submitted_by", "submitted_at")
                }] if prev else [])}
@@ -1137,12 +1034,12 @@ class Tasks:
     def add_count_photo(self, store_id: str, day: datetime.date, staff: dict, data: bytes,
                         content_type: str) -> dict:
         """Photos sent with the closing count (deep clean, freezer). Can be added before the count."""
-        cfg = self.store(store_id)
+        self._writable(store_id, day)
         doc_id = f"{store_id}_{day.isoformat()}"
         cur = self.docs.get(st.COUNTS, doc_id) or {
             "id": doc_id, "store": store_id, "date": day.isoformat(), "items": {},
             "notes": {"shift": "", "low": "", "out": ""}, "tips": None,
-            "source": "draft" if cfg.generated(day) else COUNT_TRYOUT}
+            "source": "draft"}
         path = self._photo(store_id, f"{day.isoformat()}/count", data, content_type)
         self.photos.put(path, data, content_type)
         cur["photos"] = (cur.get("photos") or []) + [
@@ -1254,26 +1151,22 @@ class Tasks:
             "updated_at": stamp, "updated_by": by}, merge=True)
         return cleaned
 
-    def counts_as_clickup(self, store_id: str, since: str | None = None) -> list[dict]:
-        """Submissions in the ClickUp closing-form task shape ``ingest_inventory`` already reads.
-
-        Counts mirrored from ClickUp keep their ClickUp task id, so a store whose nightly
-        moves from the ClickUp form to this feed re-reads them without duplicating rows.
-        """
+    def closing_counts(self, store_id: str, since: str | None = None) -> list[dict]:
+        """Counts sent in the app, in the record shape ``ingest_inventory`` reads."""
         cfg = self.store(store_id)
         tz = ZoneInfo(cfg.tz)
         fields = {i["id"]: i for i in cfg.count_items}
         after = datetime.datetime.fromisoformat(since) if since else None
         out = []
         for c in self.docs.query(st.COUNTS, store=store_id):
-            if c.get("source") not in ("app", "clickup"):
+            if c.get("source") != "app":
                 continue
             at = datetime.datetime.fromisoformat(c["submitted_at"])
             if after and at < after:
                 continue
             local = at.astimezone(tz)
             out.append({
-                "id": c["clickup_id"] if c.get("source") == "clickup" and c.get("clickup_id") else f"st-{c['id']}",
+                "id": f"st-{c['id']}",
                 "name": f"Form Submission - #{local.replace(microsecond=0).isoformat()}",
                 "date_created": str(int(local.timestamp() * 1000)),
                 "business_date": c["date"],

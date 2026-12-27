@@ -303,12 +303,12 @@ WORKBOOK_SCHEMAS["BHAGA Review Raw"] = [
             "comment", "named_baristas", "named_status", "shift_date_credited",
             "shift_assignment_reason", "shift_members", "trainees_on_shift",
             "named_credit_each", "base_credit_each", "total_bonus",
-            "review_url", "clickup_message_id", "ingested_at_utc",
+            "review_url", "source_message_id", "ingested_at_utc",
         ],
         "notes": (
             "Per-review audit trail. review_id is a sha1 content hash (stable "
             "across re-ingestion). Source: process_reviews.py; header matches "
-            "REVIEW_HEADER_ROW. BQ mirror: google_reviews (clickup_message_id "
+            "REVIEW_HEADER_ROW. BQ mirror: google_reviews (source_message_id "
             "is Sheet-only — not in the BQ table)."
         ),
     },

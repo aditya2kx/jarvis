@@ -1,13 +1,13 @@
 import { PageHeader } from "@/components/shell/PageHeader";
-import { austinOnly } from "@/components/shell/AustinOnly";
 import { sectionPageDenied } from "@/components/access/guards";
 import { FilterSelect } from "@/components/filters/FilterSelect";
 import { listPayPeriodsWithPaidStatus, type PayPeriodOption } from "@/lib/bq/queries";
 import { formatDate } from "@/lib/format";
-import { DEFAULT_STORE } from "@/lib/auth/identity";
-import { DEFAULT_WORKSPACE_ID } from "@/lib/automations/clickup";
 import { FEATURES } from "@/lib/config/features";
-import { RECOGNITION } from "@/lib/config/stores";
+import { currentStore } from "@/lib/config/current-store";
+import { RECOGNITION_GIFT_CARD_STORES, SLACK_CHAT, storeDisplayName } from "@/lib/config/stores";
+import { recognitionChannel, type RecognitionChannel } from "@/lib/recognition/channel";
+import { recognitionChannelChoices } from "@/lib/slack/api";
 import { senderEmail } from "@/lib/recognition/gmail";
 import { awardMonthForPeriod, isAwardMonth, monthLabel, recentAwardMonths } from "@/lib/recognition/month";
 import { giftCardScopeProblem } from "@/lib/recognition/square";
@@ -36,13 +36,16 @@ export default async function MonthlyRecognitionPage({
 }) {
   const denied = await sectionPageDenied("automations", "monthly-recognition");
   if (denied) return denied;
-  const only = await austinOnly("Monthly recognition");
-  if (only) return only;
+  const store = await currentStore();
+  const storeName = storeDisplayName(store);
   const sp = await searchParams;
   let error: string | undefined;
   let periods: PayPeriodOption[] = [];
   let view: RecognitionView | null = null;
   let memberList: Member[] = [];
+  let channel: RecognitionChannel | null = null;
+  let channels: RecognitionChannel[] = [];
+  let slackError: string | null = null;
 
   try {
     periods = await listPayPeriodsWithPaidStatus(6);
@@ -54,19 +57,26 @@ export default async function MonthlyRecognitionPage({
   const awardMonth = isAwardMonth(sp.month) ? sp.month : defaultMonth;
 
   const [squareProblem, sender] = await Promise.all([
-    FEATURES.recognitionGiftCards ? giftCardScopeProblem() : Promise.resolve(null),
+    FEATURES.recognitionGiftCards && RECOGNITION_GIFT_CARD_STORES.includes(store) ? giftCardScopeProblem() : Promise.resolve(null),
     senderEmail(),
   ]);
 
   if (!error && awardMonth) {
     try {
+      channel = await recognitionChannel();
       [view, memberList] = await Promise.all([
-        loadRecognitionView(DEFAULT_STORE, awardMonth),
-        loadMembers(DEFAULT_WORKSPACE_ID),
+        loadRecognitionView(store, awardMonth, channel?.id ?? null),
+        loadMembers(SLACK_CHAT[store].teamId),
       ]);
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     }
+  }
+
+  try {
+    channels = await recognitionChannelChoices();
+  } catch (e) {
+    slackError = e instanceof Error ? e.message : String(e);
   }
 
   const periodOptions = periods.map((o) => ({
@@ -82,7 +92,7 @@ export default async function MonthlyRecognitionPage({
     <div className="flex flex-col gap-4">
       <PageHeader
         title="Monthly recognition"
-        subtitle="MVP + High Five from #monthly-recognition → gift cards, email, and the team post"
+        subtitle={`${storeName} MVP + High Five from the Texas recognition channel → gift cards, email, and the team post`}
         right={
           <>
             {periodOptions.length ? (
@@ -109,18 +119,23 @@ export default async function MonthlyRecognitionPage({
       />
       {error || !view ? (
         <p className="text-sm text-muted-foreground">
-          Data unavailable: {error ?? "no payroll cycles"}. If tables are missing, apply migration 087 (
+          Data unavailable: {error ?? "no payroll cycles"}. If tables are missing, apply migrations 087 and 110 (
           <code className="rounded bg-muted px-1">ensure_schema</code>).
         </p>
       ) : (
         <RecognitionEditor
-          key={view.awardMonth}
+          key={`${store}:${view.awardMonth}`}
           view={view}
           members={memberList}
+          storeName={storeName}
+          channel={channel}
+          channels={channels}
+          slackError={slackError}
+          draftsChannelName={SLACK_CHAT[store].draftsChannel.name}
+          giftCardStore={RECOGNITION_GIFT_CARD_STORES.includes(store)}
           giftCardsEnabled={FEATURES.recognitionGiftCards}
           squareProblem={squareProblem}
           senderEmail={sender}
-          leadClickupUserId={RECOGNITION[DEFAULT_STORE]?.leadClickupUserId ?? null}
         />
       )}
     </div>

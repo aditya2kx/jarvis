@@ -55,9 +55,6 @@ for SECRET in store-tasks-signing-key store-tasks-internal-token store-tasks-pus
   gcloud secrets add-iam-policy-binding "$SECRET" --project "$PROJECT" \
     --member "serviceAccount:$SA_EMAIL" --role roles/secretmanager.secretAccessor >/dev/null
 done
-# Until cutover the API mirrors ClickUp (read-only); drop this binding after ClickUp is retired.
-gcloud secrets add-iam-policy-binding jarvis-clickup-palmetto-pat --project "$PROJECT" \
-  --member "serviceAccount:$SA_EMAIL" --role roles/secretmanager.secretAccessor >/dev/null
 
 if [ -n "$DEPLOYER" ]; then
   gcloud iam service-accounts add-iam-policy-binding "$SA_EMAIL" --project "$PROJECT" \

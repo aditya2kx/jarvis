@@ -41,7 +41,7 @@ ISOLATION GUARANTEES:
   * Emitting all four staging IDs means ``resolve_sheet_id`` never falls back to
     a prod ID — and the ``BHAGA_SHEET_MODE=staging`` guard would hard-block it
     anyway.
-  * No Square / ADP / ClickUp / OTP code is imported or invoked here.
+  * No Square / ADP / OTP code is imported or invoked here.
 
 Usage:
     # one-time, as the operator (user creds, can create Drive files):

@@ -202,7 +202,7 @@ def build_updates(tab_name='Sheet1', preserve_user_config=None,
         ('Current Daily Orders (info)', round(current_daily_avg, 1),
          f'← Latest full-week avg (Square through {max(daily_orders.keys())})'),
         ('First-Report Date (info)', first_closing_date,
-         '← Earliest ClickUp closing report in the data set (reference only).'),
+         '← Earliest closing report in the data set (reference only).'),
         ('Min Order per Free Item', 5,
          '← Min order qty per item that\'s NOT stuck (v1.8). Stuck items (C > D×T_init) skip this floor; let them drain.'),
     ]
@@ -256,9 +256,9 @@ def build_updates(tab_name='Sheet1', preserve_user_config=None,
     if last_full_week_end:
         from datetime import datetime as _dt, timedelta as _td
         end_date = (_dt.strptime(last_full_week_end, '%Y-%m-%d') + _td(days=6)).strftime('%Y-%m-%d')
-        u(f'A{WARNING_ROW}', f'Square data through {end_date} (last full week)  |  ClickUp closing reports through {latest_date}')
+        u(f'A{WARNING_ROW}', f'Square data through {end_date} (last full week)  |  closing reports through {latest_date}')
     else:
-        u(f'A{WARNING_ROW}', f'Square data through {max(daily_orders.keys())}  |  ClickUp closing reports through {latest_date}')
+        u(f'A{WARNING_ROW}', f'Square data through {max(daily_orders.keys())}  |  closing reports through {latest_date}')
     for col in 'BCDEFGHI':
         u(f'{col}{WARNING_ROW}', '')
 
@@ -393,7 +393,7 @@ def build_updates(tab_name='Sheet1', preserve_user_config=None,
 
         # Avg Use/Day (D) — STATIC VALUE as of 2026-05-12 refactor.
         #
-        # WAS: =(Initial − Current) / (Snapshot − Opening) … but ClickUp restocks
+        # WAS: =(Initial − Current) / (Snapshot − Opening) … but closing-count restocks
         # between 4/22-5/11 broke the monotone-decrease assumption that formula
         # required. The new method (sum of downward moves over last 14 days / 14)
         # needs the full timeseries, which isn't in the sheet — so the rate is
@@ -578,7 +578,7 @@ def build_updates(tab_name='Sheet1', preserve_user_config=None,
         (f'• ⚠ NOISY items (rate ≈ 0 — no consumption detected in 14d window): {", ".join(noisy_items)}. '
          'Likely fully-restocked-and-idle, untracked in closing reports, or data gap.')
         if noisy_items else '• No items flagged noisy (every base showed downward consumption in the window).',
-        '• Phase 2 backlog: Square recipes for per-item demand, Square API for auto-refresh, ClickUp Chat MCP for closing reports.',
+        '• Phase 2 backlog: Square recipes for per-item demand, Square API for auto-refresh, live closing counts from BigQuery.',
     ]
     for i, note in enumerate(notes):
         r = NOTES_START_ROW + i

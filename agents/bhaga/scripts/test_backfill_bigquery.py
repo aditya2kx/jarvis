@@ -139,14 +139,14 @@ class TestMapGoogleReview(unittest.TestCase):
             "base_credit_each": "0.0",
             "total_bonus": "10.0",
             "review_url": "https://example.com",
-            "clickup_message_id": "msg-123",
+            "source_message_id": "msg-123",
             "ingested_at_utc": "2026-05-02T03:00:00Z",
         }
         bq_row = map_google_review(sheet_dict)
         self.assertEqual(bq_row["review_id"], "abc123")
         self.assertEqual(bq_row["rating"], 5)
-        # clickup_message_id must NOT be in BQ row
-        self.assertNotIn("clickup_message_id", bq_row)
+        # source_message_id must NOT be in BQ row
+        self.assertNotIn("source_message_id", bq_row)
 
     def test_apostrophe_stripped_from_dates(self):
         sheet_dict = {
@@ -166,7 +166,7 @@ class TestMapGoogleReview(unittest.TestCase):
             "base_credit_each": "",
             "total_bonus": "",
             "review_url": "",
-            "clickup_message_id": "",
+            "source_message_id": "",
             "ingested_at_utc": None,
         }
         bq_row = map_google_review(sheet_dict)

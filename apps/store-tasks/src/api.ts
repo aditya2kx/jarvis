@@ -28,7 +28,7 @@ export interface CountItem {
   id: string;
   name: string;
   kind: "text" | "number";
-  /** The ClickUp form's section heading (Bases, Granola…). */
+  /** The count form's section heading (Bases, Granola…). */
   section?: string | null;
   /** Unit shape shown beside quantity inputs (e.g. "tubs + %", "boxes + stacks"). */
   unit?: string | null;
@@ -64,7 +64,7 @@ export interface Comment {
   by: string;
   at: string;
   text: string;
-  /** Set on a reply (copied from ClickUp): the comment it answers. */
+  /** Set on a reply: the comment it answers. */
   reply_to?: string | null;
 }
 
@@ -104,7 +104,7 @@ export interface Task {
   examples?: { photos: number; videos: number };
   comments?: Comment[];
   files?: TaskFile[];
-  /** ClickUp checklists, kept as they were. */
+  /** Checklists kept on history tasks. */
   checklists?: Checklist[];
   template_id?: string | null;
   created_by?: string;

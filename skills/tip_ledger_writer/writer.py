@@ -829,7 +829,7 @@ def write_raw_google_reviews(
     """Idempotent upsert into BHAGA Review Raw > reviews. Natural key: (review_id,).
 
     Source records come from render_raw_sheet_from_bq (BQ google_reviews →
-    inverse-mapped sheet-header dict). clickup_message_id (Sheet-only) should
+    inverse-mapped sheet-header dict). source_message_id (Sheet-only) should
     be set to "" in the record; ingested_at_utc is passed via scraped_at_utc
     override or left blank.
     """

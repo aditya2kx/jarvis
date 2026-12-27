@@ -3,9 +3,7 @@
   "store_id": "palmetto",
   "display_name": "Austin",
   "closed_dates": ["2026-10-31", "2026-11-01", "2026-11-26"],
-  "_doc_closed_dates": "Days the store did not trade (no Square sales expected): not raw holes for the deploy gap planner, not gaps for the nightly Square scrape window. 10-31/11-01 per the 2026-10-29 ClickUp team notice; 11-26 Thanksgiving.",
-  "closing_source": "store_tasks",
-  "_doc_closing_source": "Austin closes in the Store Tasks app from 2026-12-07 (ClickUp tasks + messaging disabled); the nightly inventory job reads closing counts from the Store Tasks API, not the ClickUp form. Issue #605.",
+  "_doc_closed_dates": "Days the store did not trade (no Square sales expected): not raw holes for the deploy gap planner, not gaps for the nightly Square scrape window. 10-31/11-01 per the 2026-10-29 team notice; 11-26 Thanksgiving.",
   "payroll_reconcile_minute": 35,
   "legal_entity": "",
   "google_account_key": "palmetto",
@@ -79,27 +77,6 @@
       "_doc": "Per-review audit trail populated by process_reviews.py. Source data for the review_bonus_period rollup tab on bhaga_model."
     }
   },
-  "clickup": {
-    "team_id": "9017956545",
-    "team_name": "Austin Mueller Palmetto",
-    "review_channel": {
-      "id": "8cr6661-737",
-      "name": "running-austin-palmetto"
-    },
-    "shift_coverage_channel": {
-      "id": "8cr6661-1617",
-      "name": "Shift Coverage & Trades"
-    },
-    "recognition_channel": {
-      "id": "8cr6661-2837",
-      "name": "monthly-recognition",
-      "_doc": "Monthly MVP / High Five nomination threads + results (Issue #369). Mirrored in apps/operator-console/lib/config/stores.ts RECOGNITION."
-    },
-    "closing_list_id": "901711373136",
-    "_doc_closing_list_id": "ClickUp \"Closing\" list holding the nightly closing-form submissions (inventory counts). Read by ingest_inventory.py.",
-    "credential_handle": "jarvis-clickup-palmetto-pat",
-    "_doc": "Source channel where the upstream Google-review automation posts each new review. Read by skills/clickup_chat via PAT in Keychain."
-  },
   "slack": {
     "team_id": "TC5MS0JEA",
     "workspace": "palmettosuperfoods.slack.com",
@@ -116,7 +93,7 @@
       "name": "palmetto-app-drafts"
     },
     "operator_user_id": "U0971TA8SLB",
-    "_doc": "Austin's crew chat moved to Slack (channels created 2026-11-28). Only the schedule publish note (adp_schedule_write.notify_published) reads this today; team pulse and the unavailability reminder keep the destination stored in their automations rows (still ClickUp) until those rows are switched."
+    "_doc": "Austin crew chat (channels created 2026-11-28). Team pulse, the unavailability reminder and the schedule note post as the Palmetto bot (skills/slack_chat, secret store-tasks-slack-bot-token); they go to drafts_channel unless the operator picks the crew channel in the Operator Console."
   },
   "square": {
     "credential_handle": "jarvis-square-palmetto",

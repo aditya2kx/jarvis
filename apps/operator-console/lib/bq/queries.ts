@@ -2828,7 +2828,7 @@ export function inventoryStockLevels(store: StoreId): Promise<InventoryStockRow[
 
 /**
  * Bases whose Current Qty is an operator override still in force — i.e. saved
- * after that base's latest ClickUp closing (migration 093, Issue #438).
+ * after that base's latest closing count (migration 093, Issue #438).
  */
 export async function currentQtyOverrideItems(store: string): Promise<string[]> {
   const rows = await q<{ item: string }>(
@@ -3715,6 +3715,8 @@ export async function openReviewBonusMeta(): Promise<ReviewBonusOpenMeta | null>
        SELECT period_start, period_end
        FROM ${fq("model_review_bonus_period")}
        WHERE is_open = TRUE
+         -- the flag is only refreshed when reviews are processed
+         AND period_end >= CURRENT_DATE('America/Chicago')
        ORDER BY period_start DESC
        LIMIT 1
      )
@@ -3737,6 +3739,8 @@ export async function openReviewBonusLeaderboard(): Promise<ReviewBonusLeaderboa
        SELECT period_start, period_end
        FROM ${fq("model_review_bonus_period")}
        WHERE is_open = TRUE
+         -- the flag is only refreshed when reviews are processed
+         AND period_end >= CURRENT_DATE('America/Chicago')
        ORDER BY period_start DESC
        LIMIT 1
      )

@@ -108,7 +108,7 @@ export function TaskDetail({ task, subtasks, shift, names, session, readOnly, on
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
           <span>{[shift?.label, task.due_at && `due ${time(task.due_at)}`].filter(Boolean).join(" · ")}</span>
-          {task.source !== "clickup" && detail && (
+          {!readOnly && detail && (
             <span className="fade flex items-center gap-1.5">
               {definition ? <Repeat2 className="size-3.5" /> : <CalendarDays className="size-3.5" />}
               {definition ? repeatLabel(definition) : "This day only"}
@@ -277,7 +277,7 @@ export function TaskDetail({ task, subtasks, shift, names, session, readOnly, on
 
       {!readOnly && (
         <div className="flex flex-wrap gap-2 border-t border-border pt-5">
-          {isManager && detail && (task.source !== "clickup" || definition) && (
+          {isManager && detail && (
             <Button
               variant="outline"
               onClick={() => {
@@ -307,7 +307,7 @@ export function TaskDetail({ task, subtasks, shift, names, session, readOnly, on
             <Copy className="size-4" />
             Duplicate
           </Button>
-          {!task.template_id && task.source !== "clickup" && (isManager || task.created_by === me) && (
+          {!task.template_id && (isManager || task.created_by === me) && (
             <Button
               variant="danger"
               onClick={() =>

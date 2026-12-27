@@ -3,6 +3,7 @@
     Tasks → Slack   POST /events             Pub/Sub push; a duty summary → a post in the store channel
     Slack → Tasks   POST /slack/commands     /task [shift:] text         → a one-off task for today
                     POST /slack/interactions message shortcut "Make this a task"
+    Console → Slack /internal/{channels,members,summary,users,message,messages}  (internal token)
 
 Config (env): SLACK_BOT_TOKEN, SLACK_SIGNING_SECRET, STORE_TASKS_API_URL,
 STORE_TASKS_INTERNAL_TOKEN, STORE_TASKS_PUSH_TOKEN, STORE_TASKS_SLACK_CHANNELS
@@ -18,6 +19,7 @@ import hmac
 import json
 import logging
 import os
+import pathlib
 import re
 import time
 import zlib
@@ -30,6 +32,10 @@ from cloud.store_tasks.slack_names import match
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("store_tasks_slack")
+
+# The Texas monthly-recognition channel (the value migration 111 seeds).
+RECOGNITION_CHANNEL = "C0CMW6XM79P"
+PROFILES = pathlib.Path(__file__).resolve().parents[2] / "agents/bhaga/knowledge-base/store-profiles"
 
 MAX_SKEW_SECONDS = 300
 SHORTCUT = "make_task"
@@ -59,6 +65,20 @@ class SlackError(RuntimeError):
         self.code = code
 
 
+def internal_access(kind: str) -> dict[str, str]:
+    """The only places the internal token can read ("history") or post to ("post") through this
+    bridge: the recognition channel and each store's crew channels; posting also reaches the
+    drafts channel and the operator's DM. Crew ids come from the store profiles' ``slack`` block."""
+    out, extra = {"recognition": RECOGNITION_CHANNEL}, {}
+    for store in ("palmetto", "houston"):
+        slack = json.loads((PROFILES / f"{store}.json").read_text())["slack"]
+        out[f"{store}_running"] = slack["running_channel"]["id"]
+        out[f"{store}_coverage"] = slack["shift_coverage_channel"]["id"]
+        extra[f"{store}_drafts"] = slack["drafts_channel"]["id"]
+        extra[f"{store}_operator_dm"] = slack["operator_user_id"]
+    return {**out, **extra} if kind == "post" else out
+
+
 def channels() -> dict[str, str]:
     return json.loads(os.environ.get("STORE_TASKS_SLACK_CHANNELS") or "{}")
 
@@ -83,11 +103,12 @@ def _post_json(url: str, token: str, payload: dict) -> dict:
         return json.loads(resp.read().decode())
 
 
-def slack_post(channel: str, text: str, thread_ts: str | None = None) -> None:
+def slack_post(channel: str, text: str, thread_ts: str | None = None) -> str:
     out = _post_json("https://slack.com/api/chat.postMessage", os.environ["SLACK_BOT_TOKEN"],
                      {"channel": channel, "text": text, "thread_ts": thread_ts, "unfurl_links": False})
     if not out.get("ok"):
         raise SlackError("chat.postMessage", out.get("error") or "unknown")
+    return out.get("ts", "")
 
 
 def slack_members() -> list[dict]:
@@ -183,6 +204,44 @@ def bot_channels() -> list[dict]:
             return sorted(rows, key=lambda c: c["name"])
 
 
+def _slack_get(method: str, query: dict) -> dict:
+    req = urllib.request.Request(
+        f"https://slack.com/api/{method}?" + urllib.parse.urlencode({k: v for k, v in query.items() if v}),
+        headers={"Authorization": f"Bearer {os.environ['SLACK_BOT_TOKEN']}"})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        page = json.loads(resp.read().decode())
+    if not page.get("ok"):
+        raise SlackError(method, page.get("error") or "unknown")
+    return page
+
+
+def slack_users() -> list[dict]:
+    """People in the workspace with the email the console matches gift-card recipients on."""
+    rows, cursor = [], ""
+    while True:
+        page = _slack_get("users.list", {"limit": 200, "cursor": cursor})
+        for m in page.get("members") or []:
+            if m.get("deleted") or m.get("is_bot") or m.get("id") == "USLACKBOT":
+                continue
+            prof = m.get("profile") or {}
+            rows.append({"id": m["id"], "username": prof.get("real_name") or prof.get("display_name") or m.get("name") or "",
+                         "email": prof.get("email") or ""})
+        cursor = (page.get("response_metadata") or {}).get("next_cursor") or ""
+        if not cursor:
+            return rows
+
+
+def channel_messages(channel: str, thread_ts: str, oldest: str, cursor: str) -> dict:
+    """One page of a channel's messages, or of one thread when ``thread_ts`` is given."""
+    query = {"channel": channel, "limit": 100, "cursor": cursor, "oldest": oldest}
+    page = (_slack_get("conversations.replies", {**query, "ts": thread_ts}) if thread_ts
+            else _slack_get("conversations.history", query))
+    rows = [{"ts": m["ts"], "user": "" if m.get("bot_id") else m.get("user", ""), "text": m.get("text", ""),
+             "thread_ts": m.get("thread_ts", ""), "reply_count": m.get("reply_count", 0)}
+            for m in page.get("messages") or []]
+    return {"messages": rows, "next_cursor": (page.get("response_metadata") or {}).get("next_cursor") or ""}
+
+
 def _age_seconds(message: dict) -> float:
     try:
         # Pub/Sub sends up to nanoseconds; seconds are enough here.
@@ -261,7 +320,8 @@ def create_app() -> Flask:
     def list_channels():
         if not internal():
             return jsonify(error="unauthorized"), 401
-        return jsonify(channels=bot_channels(), defaults=channels())
+        return jsonify(channels=bot_channels(), defaults=channels(),
+                       recognition=[internal_access("history")["recognition"]])
 
     @app.get("/internal/members")
     def list_members():
@@ -272,6 +332,44 @@ def create_app() -> Flask:
         inside = channel_members(channel) if channel else set()
         return jsonify(members=[{**m, "in_channel": m["id"] in inside} for m in slack_members()])
 
+    @app.get("/internal/users")
+    def list_users():
+        if not internal():
+            return jsonify(error="unauthorized"), 401
+        try:
+            return jsonify(users=slack_users())
+        except SlackError as e:
+            return jsonify(error=f"Slack said {e.code}"), 502
+
+    @app.get("/internal/messages")
+    def list_messages():
+        if not internal():
+            return jsonify(error="unauthorized"), 401
+        a = request.args
+        if not a.get("channel"):
+            return jsonify(error="channel is required"), 400
+        if a["channel"] not in internal_access("history").values():
+            return jsonify(error="That channel's history is not available here."), 403
+        try:
+            return jsonify(channel_messages(a["channel"], a.get("thread_ts", ""), a.get("oldest", ""), a.get("cursor", "")))
+        except SlackError as e:
+            return jsonify(error=f"Slack said {e.code}"), 502
+
+    @app.post("/internal/message")
+    def send_message():
+        """An automation post the operator asked for in the console; the console picks the channel."""
+        if not internal():
+            return jsonify(error="unauthorized"), 401
+        b = request.get_json(silent=True) or {}
+        if not b.get("channel") or not str(b.get("text") or "").strip():
+            return jsonify(error="channel and text are required"), 400
+        if b["channel"] not in internal_access("post").values():
+            return jsonify(error="Posting to that channel is not allowed here."), 403
+        try:
+            return jsonify(ts=slack_post(b["channel"], b["text"], b.get("thread_ts") or None))
+        except SlackError as e:
+            return jsonify(error=f"Slack said {e.code}"), 502
+
     @app.post("/internal/summary")
     def summary():
         """The console's preview, and its test send when ``channel`` is given."""
@@ -280,6 +378,8 @@ def create_app() -> Flask:
         b = request.get_json(silent=True) or {}
         event = {**(b.get("event") or {}), "type": "shift.summary"}
         text = format_event(event)
+        if b.get("channel") and b["channel"] != internal_access("post")["palmetto_drafts"]:
+            return jsonify(error="Test sends go to the drafts channel only."), 403
         if b.get("channel"):
             try:
                 slack_post(b["channel"], f"_Test of the {event['label']} summary_\n{text}")

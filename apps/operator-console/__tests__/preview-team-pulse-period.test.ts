@@ -11,6 +11,7 @@ const reviewBonusLeaderboardForPeriod = vi.fn();
 const listPayPeriodsWithPaidStatus = vi.fn();
 const varyMotivationalCopy = vi.fn();
 const operatorEmail = vi.fn();
+const postSlack = vi.fn();
 
 vi.mock("@/lib/auth/identity", () => ({
   operatorEmail: (...a: unknown[]) => operatorEmail(...a),
@@ -31,10 +32,9 @@ vi.mock("@/lib/bq/writes", () => ({
   upsertAutomation: vi.fn(),
 }));
 
-vi.mock("@/lib/automations/clickup", () => ({
-  ensureDmChannel: vi.fn(),
-  postChatMessage: vi.fn(),
-  DEFAULT_WORKSPACE_ID: "ws",
+vi.mock("@/lib/slack/api", () => ({
+  postSlack: (...a: unknown[]) => postSlack(...a),
+  slackUsers: async () => [{ id: "U0FAKE0001", username: "Alex Example", email: "" }],
 }));
 
 vi.mock("@/lib/automations/varyCopy", () => ({

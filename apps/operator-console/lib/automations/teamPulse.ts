@@ -124,17 +124,19 @@ export function formatMoney(amount: number): string {
   return `$${amount.toFixed(2)}`;
 }
 
+/** `label` turns a payroll name into what is shown (a Slack @mention); bold name otherwise. */
 export function formatLeaderboard(
   rows: { employee: string; total_bonus: number | string | null }[],
+  label?: (employee: string) => string,
 ): string {
   const byAmount = new Map<number, string[]>();
   for (const r of rows) {
     const amt = Number(r.total_bonus ?? 0);
     if (!(amt > 0)) continue;
-    const name = displayName(String(r.employee ?? ""));
-    if (!name) continue;
+    const employee = String(r.employee ?? "");
+    if (!displayName(employee)) continue;
     const list = byAmount.get(amt) ?? [];
-    list.push(name);
+    list.push(label ? label(employee) : `**${displayName(employee)}**`);
     byAmount.set(amt, list);
   }
   if (byAmount.size === 0) {
@@ -148,14 +150,14 @@ export function formatLeaderboard(
     const top = i === 0;
     if (names.length === 1) {
       const verb = top ? `leading with ${money}` : `at ${money}`;
-      lines.push(`*   **${names[0]}** ${verb}.`);
+      lines.push(`*   ${names[0]} ${verb}.`);
     } else if (names.length === 2) {
       const verb = top ? `leading with ${money} each` : `at ${money} each`;
-      lines.push(`*   **${names[0]}** and **${names[1]}** ${verb}.`);
+      lines.push(`*   ${names[0]} and ${names[1]} ${verb}.`);
     } else {
-      const head = names.slice(0, -1).map((n) => `**${n}**`).join(", ");
+      const head = names.slice(0, -1).join(", ");
       const verb = top ? `leading with ${money} each` : `at ${money} each`;
-      lines.push(`*   ${head}, and **${names[names.length - 1]}** ${verb}.`);
+      lines.push(`*   ${head}, and ${names[names.length - 1]} ${verb}.`);
     }
   });
   return lines.join("\n");

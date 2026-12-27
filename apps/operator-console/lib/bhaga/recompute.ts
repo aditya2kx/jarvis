@@ -343,7 +343,7 @@ export async function triggerAdpUnavailabilityApprove(
 }
 
 /**
- * Unavailability reminder "Send now" when it drafts through the ClickUp web app (Issue #435):
+ * Unavailability reminder "Send now" (Issue #435):
  * the job types today's draft into the drafts channel. Short-circuits via BHAGA_UNAVAIL_REMINDER.
  */
 export async function triggerUnavailabilityReminder(store: string): Promise<{ executionName: string }> {

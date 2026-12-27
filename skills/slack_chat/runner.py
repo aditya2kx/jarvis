@@ -1,7 +1,6 @@
 """Slack Web API client for the staff workspace (palmettosuperfoods.slack.com).
 
-Same shape as ``skills/clickup_chat`` so a store's automations can post to Slack
-instead of ClickUp: ``post_message``, ``open_dm``, ``list_members``.
+What a store's automations use to reach the crew: ``post_message``, ``open_dm``, ``list_members``.
 
 Token: ``PALMETTO_SLACK_BOT_TOKEN`` (Cloud Run secret mount), else Secret Manager
 ``store-tasks-slack-bot-token`` — the one Palmetto bot shared with the Store Tasks
@@ -51,7 +50,7 @@ def _call(method: str, *, token: str | None = None, payload: dict | None = None,
 
 
 def to_mrkdwn(text: str) -> str:
-    """ClickUp-flavoured markdown → Slack mrkdwn (bold, bullets, @everyone)."""
+    """The templates' markdown → Slack mrkdwn (bold, bullets, @everyone)."""
     text = re.sub(r"\*\*(.+?)\*\*", r"*\1*", text)
     text = re.sub(r"^\*\s{2,}", "• ", text, flags=re.M)
     return re.sub(r"@everyone\b", "<!channel>", text)
@@ -71,6 +70,19 @@ def post_message(channel_id: str, content: str, *, token: str | None = None) -> 
 
 def open_dm(user_id: str, *, token: str | None = None) -> str:
     return _call("conversations.open", token=token, payload={"users": user_id})["channel"]["id"]
+
+
+def list_messages(channel_id: str, *, oldest: str = "", token: str | None = None) -> list[dict]:
+    """A channel's top-level messages since ``oldest`` (a Slack ts), as Slack returns them."""
+    out: list[dict] = []
+    cursor = ""
+    while True:
+        page = _call("conversations.history", token=token, query={
+            "channel": channel_id, "oldest": oldest, "limit": 200, "cursor": cursor})
+        out.extend(page.get("messages", []))
+        cursor = (page.get("response_metadata") or {}).get("next_cursor") or ""
+        if not cursor:
+            return out
 
 
 def list_members(*, token: str | None = None) -> list[dict]:

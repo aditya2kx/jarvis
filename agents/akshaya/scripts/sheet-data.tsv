@@ -33,7 +33,7 @@ Roasted Coffee	Granola	3.7	0.10	38	32	9.6	5.9
 							
 NOTES							
 • Stock units = packs/bags. "23.6" means 23 full packs + one at 60%.							
-• Avg Use/Day = net daily consumption from 22 days of ClickUp closing reports.							
+• Avg Use/Day = net daily consumption from 22 days of closing reports.							
 • Order Qty = how much to order to reach your buffer target.							
 • Change B5 (growth %) and B6 (buffer months) to adjust the forecast.							
 • Phase 2: Add recipe decomposition to sharpen per-ingredient consumption rates.							

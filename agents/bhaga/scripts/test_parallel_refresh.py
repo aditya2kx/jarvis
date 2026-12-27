@@ -34,7 +34,6 @@ from agents.bhaga.scripts.daily_refresh import (
     PipelineResult,
     _run_square_pipeline,
     _run_adp_pipeline,
-    _run_review_fetch,
 )
 
 
@@ -94,7 +93,7 @@ class ParallelExecutionTests(unittest.TestCase):
             time.sleep(0.1)
             with lock:
                 end_times["review"] = time.monotonic()
-            return PipelineResult(name="review_fetch", success=True)
+            return PipelineResult(name="other", success=True)
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
             futures = [
@@ -195,18 +194,6 @@ class AdpPipelineDryRunTests(unittest.TestCase):
         )
         self.assertTrue(result.success)
         self.assertEqual(result.name, "adp")
-
-
-class ReviewFetchDryRunTests(unittest.TestCase):
-    """Review fetch in dry-run mode should succeed without calling ClickUp."""
-
-    def test_dry_run_returns_success(self):
-        result = _run_review_fetch(
-            store="palmetto",
-            dry_run=True,
-        )
-        self.assertTrue(result.success)
-        self.assertEqual(result.name, "review_fetch")
 
 
 class CLIArgParsingTests(unittest.TestCase):

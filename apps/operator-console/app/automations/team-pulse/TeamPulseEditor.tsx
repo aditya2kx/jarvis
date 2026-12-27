@@ -7,18 +7,16 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { DataTable } from "@/components/tables/DataTable";
 import { useConsoleAction } from "@/lib/actions/useConsoleAction";
 import type { AutomationPostRow, AutomationRow, ReviewBonusOpenMeta } from "@/lib/bq/queries";
-import type { ClickUpNamedOption } from "@/lib/automations/clickupTypes";
-import { DEFAULT_WORKSPACE_ID } from "@/lib/automations/clickupTypes";
+import {
+  parseSlackDestination,
+  SLACK_DESTINATIONS,
+  slackDestinationLabel,
+  type SlackChat,
+  type SlackDestination,
+} from "@/lib/automations/slackDestination";
 import {
   cadenceSummary,
   DAY_LABELS,
@@ -35,17 +33,11 @@ import type { ColumnDef } from "@tanstack/react-table";
 type Props = {
   initial: AutomationRow | null;
   posts: AutomationPostRow[];
-  channels: ClickUpNamedOption[];
-  members: ClickUpNamedOption[];
-  clickupError?: string;
+  slack: SlackChat;
   reviewMeta?: ReviewBonusOpenMeta | null;
   selectedPeriodStart: string;
   periodEnd: string | null;
 };
-
-function labelFor(options: ClickUpNamedOption[], id: string): string {
-  return options.find((o) => o.id === id)?.label ?? id;
-}
 
 function formatRollup(iso: string | null | undefined): string {
   if (!iso) return "unknown";
@@ -64,9 +56,7 @@ function formatRollup(iso: string | null | undefined): string {
 export function TeamPulseEditor({
   initial,
   posts,
-  channels,
-  members,
-  clickupError,
+  slack,
   reviewMeta,
   selectedPeriodStart,
   periodEnd,
@@ -81,14 +71,8 @@ export function TeamPulseEditor({
   );
   const [hour, setHour] = useState(initial?.hour_local ?? 8);
   const [minute, setMinute] = useState(initial?.minute_local ?? 0);
-  const [destination, setDestination] = useState<"dm" | "channel">(
-    initial?.destination === "channel" ? "channel" : "dm",
-  );
-  const [channelId, setChannelId] = useState(
-    initial?.channel_id ?? "8cr6661-737",
-  );
-  const [dmUserId, setDmUserId] = useState(
-    initial?.dm_user_id ?? "198109189",
+  const [destination, setDestination] = useState<SlackDestination>(() =>
+    parseSlackDestination(initial?.destination),
   );
   const [template, setTemplate] = useState(
     initial?.template ?? DEFAULT_TEMPLATE,
@@ -106,19 +90,6 @@ export function TeamPulseEditor({
     [days, hour, minute],
   );
 
-  // Ensure current selection appears even if list failed / id not in catalog.
-  const channelOptions = useMemo(() => {
-    if (channels.some((c) => c.id === channelId)) return channels;
-    if (!channelId) return channels;
-    return [{ id: channelId, label: `#${channelId}` }, ...channels];
-  }, [channels, channelId]);
-
-  const memberOptions = useMemo(() => {
-    if (members.some((m) => m.id === dmUserId)) return members;
-    if (!dmUserId) return members;
-    return [{ id: dmUserId, label: dmUserId }, ...members];
-  }, [members, dmUserId]);
-
   function toggleDay(d: number) {
     setDays((prev) =>
       prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d].sort(),
@@ -135,9 +106,6 @@ export function TeamPulseEditor({
           minute_local: minute,
           timezone: "America/Chicago",
           destination,
-          channel_id: channelId,
-          dm_user_id: dmUserId,
-          workspace_id: DEFAULT_WORKSPACE_ID,
           template,
         }),
       { saving: "Saving…", done: "Saved." },
@@ -169,13 +137,7 @@ export function TeamPulseEditor({
     {
       accessorKey: "destination",
       header: "Dest",
-      cell: ({ row }) => {
-        const dest = row.original.destination;
-        if (dest === "channel") {
-          return labelFor(channelOptions, row.original.channel_id ?? "");
-        }
-        return "DM";
-      },
+      cell: ({ row }) => slackDestinationLabel(parseSlackDestination(row.original.destination), slack, "running"),
     },
     {
       accessorKey: "content",
@@ -229,7 +191,7 @@ export function TeamPulseEditor({
           <Badge variant="outline" className="font-normal">
             {periodLabel}
           </Badge>{" "}
-          yet — Preview/Post will show an empty leaderboard until{" "}
+          yet — nothing is posted until{" "}
           <code className="rounded bg-muted px-1">process_reviews</code> writes
           one. Morning schedule still uses the open period only.
         </p>
@@ -317,87 +279,24 @@ export function TeamPulseEditor({
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
           <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              variant={destination === "dm" ? "default" : "outline"}
-              className="min-h-11"
-              onClick={() => setDestination("dm")}
-            >
-              DM (test)
-            </Button>
-            <Button
-              type="button"
-              variant={destination === "channel" ? "default" : "outline"}
-              className="min-h-11"
-              onClick={() => setDestination("channel")}
-            >
-              Group channel
-            </Button>
+            {SLACK_DESTINATIONS.map((d) => (
+              <Button
+                key={d}
+                type="button"
+                variant={destination === d ? "default" : "outline"}
+                className="min-h-11"
+                aria-pressed={destination === d}
+                onClick={() => setDestination(d)}
+              >
+                {slackDestinationLabel(d, slack, "running")}
+              </Button>
+            ))}
           </div>
-
-          {destination === "dm" ? (
-            <div className="flex flex-col gap-1.5">
-              <Label>Send DM to</Label>
-              <Select
-                value={dmUserId}
-                onValueChange={(v) => {
-                  if (v) setDmUserId(v);
-                }}
-              >
-                <SelectTrigger className="min-h-11 w-full max-w-md">
-                  <SelectValue placeholder="Choose a person…">
-                    {(value: string | null) =>
-                      value ? labelFor(memberOptions, value) : "Choose a person…"
-                    }
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {memberOptions.map((m) => (
-                    <SelectItem key={m.id} value={m.id}>
-                      {m.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-1.5">
-              <Label>Channel</Label>
-              <Select
-                value={channelId}
-                onValueChange={(v) => {
-                  if (v) setChannelId(v);
-                }}
-              >
-                <SelectTrigger className="min-h-11 w-full max-w-md">
-                  <SelectValue placeholder="Choose a channel…">
-                    {(value: string | null) =>
-                      value ? labelFor(channelOptions, value) : "Choose a channel…"
-                    }
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {channelOptions.map((c) => (
-                    <SelectItem key={c.id} value={c.id}>
-                      {c.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-
-          {clickupError ? (
-            <p className="text-xs text-destructive">
-              Couldn’t load ClickUp names: {clickupError}. Dropdowns may show
-              ids until CLICKUP_PAT is set.
-            </p>
-          ) : (
-            <p className="text-xs text-muted-foreground">
-              Keep on DM until the message looks right, then switch to the group
-              channel.
-            </p>
-          )}
+          <p className="text-xs text-muted-foreground">
+            Keep it on drafts until the message looks right; only “Post to #{slack.runningChannel.name}”
+            reaches the crew. People are @-tagged with the Slack account saved for them in Store Tasks. Save before
+            “Post once now” — it uses the saved destination.
+          </p>
         </CardContent>
       </Card>
 

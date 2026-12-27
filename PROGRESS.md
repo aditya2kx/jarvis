@@ -2,6 +2,10 @@
 
 First day live showed three gaps. A finished list had no link, and the link only opened the front page: every post now opens its store, day and list. Six of the people ADP employs were not tagged because Slack knows them by another name: each person now has one saved Slack account, never shared, linked hourly by name or picked in Manage → People, which lists anyone unmatched on either side. Austin's opening credited one person with a task that had been switched to a colleague two seconds after the tick: reassigning a done task now moves the credit.
 
+## 2026-12-26 — ClickUp retired: automations on Slack, review source behind one seam (Issue #650)
+
+Monthly recognition reads and posts one thread per store per month in a common Texas Slack channel (a required setting; nothing happens while unset). Austin's unavailability reminder and team pulse post through the Palmetto bot like Houston's; saved destinations from before resolve to drafts, never a crew channel. Closing counts come only from Store Tasks; earlier days are read-only history by cutover date. Google reviews are not connected until Google Business Profile is (`docs/google-reviews-source.md`); a nightly with no new reviews writes nothing. ClickUp code, skills and secret wiring are deleted; stored data and tables stay. Follow-ups: the recognition channel is set by migration 111 and its hand-started December threads are adopted; people are tagged with the Slack account saved in Store Tasks; an empty leaderboard is never posted; the team post says gift cards were emailed only when they were; the bridge reads and posts only in listed channels.
+
 ## 2026-12-25 — Payroll: premium pay rules — a higher rate for everyone on chosen dates (Issue #642)
 
 `/payroll` → **Premium pay** sets a rate everyone earns at least on given dates (Dec 24–25: Austin $18.25, Houston $17.25), with history. The nightly pays max(base, rate) and the solo premium does not stack; the ADP draft keys each rate as its own line. RUNBOOK § Premium pay rules.

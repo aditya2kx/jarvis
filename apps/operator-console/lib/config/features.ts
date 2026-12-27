@@ -52,7 +52,7 @@ export const FEATURES = {
   writePlaidLink: true,
   /**
    * Issue #337 — Labor draft shifts → ADP Team Schedule ("Save to ADP as drafts",
-   * then "Publish week" + ClickUp post). Service env, not code, so turning it on
+   * then "Publish week" + Slack note). Service env, not code, so turning it on
    * or off is a config change; server-evaluated only (undefined in the browser).
    */
   adpScheduleWrite: process.env.CONSOLE_ADP_SCHEDULE_WRITE === "1",

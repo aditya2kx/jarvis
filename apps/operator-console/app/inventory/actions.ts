@@ -345,7 +345,7 @@ export async function applyCurrentQtyOverridesAction(
   }
 }
 
-/** Reset many bases to ClickUp closings. */
+/** Reset many bases to their closing counts. */
 export async function clearCurrentQtyOverridesAction(
   items: string[],
 ): Promise<ActionAck<OrderRecoQueuedMeta>> {

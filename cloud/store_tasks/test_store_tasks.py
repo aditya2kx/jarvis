@@ -1,4 +1,4 @@
-"""Tasks API: access rules, daily lists, ticks, counts, alerts, ClickUp import, shared shifts."""
+"""Tasks API: access rules, daily lists, ticks, counts, alerts, history, shared shifts."""
 
 from __future__ import annotations
 
@@ -18,8 +18,8 @@ from skills.google_signin import identity
 
 from agents.bhaga.scripts.ingest_inventory import rows_from_task
 from cloud.store_tasks import admin, app as app_mod
-from cloud.store_tasks import auth, clickup_import as ci, clickup_webhooks as cw, events as ev, model, service as svc
-from cloud.store_tasks import notify, shared_sync, slack_people, store as st, summaries, tracker as tr, verify_backfill
+from cloud.store_tasks import auth, events as ev, model, service as svc
+from cloud.store_tasks import notify, shared_sync, slack_people, store as st, summaries, tracker as tr
 
 TZ = datetime.timezone(datetime.timedelta(hours=-6))
 INTERNAL = "internal-token-for-tests-0123456789"
@@ -46,7 +46,6 @@ class Clock:
 def env(monkeypatch, tmp_path):
     monkeypatch.setenv("STORE_TASKS_SIGNING_KEY", "k" * 40)
     monkeypatch.setenv("STORE_TASKS_INTERNAL_TOKEN", INTERNAL)
-    monkeypatch.delenv("CLICKUP_PAT", raising=False)  # tests never reach ClickUp
     clock = Clock()
     tasks = svc.Tasks(st.MemoryStore(), st.DirPhotoStore(str(tmp_path)), ev.Events(topic=""), clock)
     cfg = json.loads((pathlib.Path(__file__).parent / "stores" / "palmetto.json").read_text())
@@ -306,184 +305,6 @@ def _upload(env, url, headers):
     return env.client.post(url, headers=headers, data={"photo": (io.BytesIO(JPEG), "a.jpg", "image/jpeg")})
 
 
-def test_clickup_days_can_be_used_and_an_empty_clickup_never_undoes_them(env):
-    cfg = dataclasses.replace(env.tasks.store("palmetto"), cutover_date=None)
-    env.tasks.put_store(cfg)
-    tid = ci.template_id("closing", None, "Wipe the door")
-    env.tasks.save_template("palmetto", {"id": tid, "shift": "closing", "title": "Wipe the door", "needs_photo": True}, "test")
-    kept = {"path": "palmetto/2026-11-19/cu_d/cu1", "by": "cu7", "at": "2026-11-19T08:00:00-06:00",
-            "clickup_attachment_id": "cu1"}
-    for day in ("2026-11-18", "2026-11-19"):
-        docs = [ci.to_task(cfg, "closing", {"id": f"d{day[-2:]}", "name": "Wipe the door", "status": {"type": "open"},
-                                             "start_date": None, "due_date": None, "date_created": "1795600800000"},
-                           datetime.date.fromisoformat(day))]
-        ci._reparent(docs)
-        ci.write_tasks(env.tasks, cfg, docs)
-    task = "cu_d19"
-    env.tasks.docs.set(st.TASKS, task, {"photos": [kept], "comments": [{"id": "cu9", "text": "from ClickUp", "at": "x"}]}, merge=True)
-    c, h = env.client, env.boss_h
-
-    shown = next(t for t in c.get("/v1/days/2026-11-19", headers=h).get_json()["tasks"] if t["id"] == task)
-    assert shown["template_id"] == tid and shown["needs_photo"]  # our photo rule shows on ClickUp's task
-    assert c.post("/v1/tasks/cu_d18/complete", json={}, headers=h).status_code == 400  # history stays ClickUp's
-    assert _upload(env, f"/v1/tasks/{task}/photo", h).status_code == 200
-    assert c.post(f"/v1/tasks/{task}/complete", json={}, headers=h).status_code == 400  # needs who
-    assert c.post("/v1/assign", json={"task_ids": [task], "assignee_id": env.crew["id"]}, headers=h).status_code == 200
-    assert c.post(f"/v1/tasks/{task}/complete", json={}, headers=h).get_json()["status"] == "done"
-    c.post(f"/v1/tasks/{task}/comments", json={"text": "trying it"}, headers=h)
-    assert c.delete(f"/v1/tasks/{task}/photos/{kept['path']}", headers=h).status_code == 400  # ClickUp's photo
-
-    # Summaries and alerts see ClickUp's state, never the try-out.
-    seen = svc.clickup_view(env.tasks.docs.get(st.TASKS, task))
-    assert seen["status"] == "open" and seen["assignee_id"] is None and seen["photos"] == [kept]
-    assert [c["id"] for c in seen["comments"]] == ["cu9"]
-    assert summaries.shift_summary(env.tasks, "palmetto", datetime.date(2026, 11, 19), "closing")["done"] == 0
-    assert env.tasks.docs.get(st.TEMPLATES, tid).get("recent_photos") is None  # a try-out photo is not history
-
-    # The sync sees ClickUp still open and unassigned: the app's tick, assignee, photo and note stay.
-    raw = {"id": "d19", "name": "Wipe the door", "status": {"type": "open"}, "start_date": None,
-           "due_date": None, "date_created": "1795600800000"}
-    docs = [ci.to_task(cfg, "closing", raw, datetime.date(2026, 11, 19))]
-    ci._reparent(docs)
-    ci.write_tasks(env.tasks, cfg, docs)
-    env.clock.at += datetime.timedelta(days=1)
-    kept_here = env.tasks.docs.get(st.TASKS, task)
-    assert kept_here["status"] == "done" and kept_here["assignee_id"] == env.crew["id"]
-    assert len(kept_here["photos"]) == 2 and len(kept_here["comments"]) == 2
-    assert svc.clickup_view(kept_here)["status"] == "open"  # summaries still read ClickUp's state
-
-
-def test_clickup_tick_and_assignee_win_when_clickup_has_them(env):
-    cfg = dataclasses.replace(env.tasks.store("palmetto"), cutover_date=None)
-    env.tasks.put_store(cfg)
-    raw = {"id": "e1", "name": "Mop", "status": {"type": "open"}, "start_date": None, "due_date": None,
-           "date_created": "1795600800000"}
-    ci.write_tasks(env.tasks, cfg, [ci.to_task(cfg, "closing", raw, datetime.date(2026, 11, 19))])
-    _give(env, "cu_e1", headers=env.boss_h)
-    env.client.post("/v1/tasks/cu_e1/complete", json={}, headers=env.boss_h)
-    done_in_clickup = {**raw, "status": {"type": "closed"}, "date_closed": "1795611600000", "assignees": [{"id": 5}]}
-    ci.write_tasks(env.tasks, cfg, [ci.to_task(cfg, "closing", done_in_clickup, datetime.date(2026, 11, 19))])
-    stored = env.tasks.docs.get(st.TASKS, "cu_e1")
-    assert stored["status"] == "done" and stored["completed_by"] == "cu5" and stored["assignee_id"] == "cu5"
-    assert svc.clickup_view(stored)["completed_by"] == "cu5"
-    # Reopened here, then ClickUp still says done: ClickUp has a tick, so it wins.
-    env.client.post("/v1/tasks/cu_e1/reopen", headers=env.boss_h)
-    ci.write_tasks(env.tasks, cfg, [ci.to_task(cfg, "closing", done_in_clickup, datetime.date(2026, 11, 19))])
-    assert env.tasks.docs.get(st.TASKS, "cu_e1")["status"] == "done"
-    # ClickUp open but assigned: its assignee wins, the app's tick stays.
-    raw2 = {**raw, "id": "e2", "name": "Sweep"}
-    ci.write_tasks(env.tasks, cfg, [ci.to_task(cfg, "closing", raw2, datetime.date(2026, 11, 19))])
-    _give(env, "cu_e2", headers=env.boss_h)
-    env.client.post("/v1/tasks/cu_e2/complete", json={}, headers=env.boss_h)
-    ci.write_tasks(env.tasks, cfg, [ci.to_task(cfg, "closing", {**raw2, "assignees": [{"id": 6}]},
-                                                datetime.date(2026, 11, 19))])
-    e2 = env.tasks.docs.get(st.TASKS, "cu_e2")
-    assert e2["assignee_id"] == "cu6" and e2["status"] == "done"
-
-
-def test_one_day_tasks_on_a_clickup_day_stay_here_and_out_of_summaries(env):
-    cfg = dataclasses.replace(env.tasks.store("palmetto"), cutover_date=None)
-    env.tasks.put_store(cfg)
-    raw = {"id": "f1", "name": "Mop", "status": {"type": "open"}, "start_date": None, "due_date": None,
-           "date_created": "1795600800000"}
-    ci.write_tasks(env.tasks, cfg, [ci.to_task(cfg, "closing", raw, datetime.date(2026, 11, 19))])
-    c, h = env.client, env.boss_h
-    made = c.post("/v1/tasks", json={"title": "Fix the sign", "shift": "closing", "date": "2026-11-19"}, headers=h)
-    assert made.status_code == 200
-    oid = made.get_json()["id"]
-    listed = {t["id"] for t in c.get("/v1/days/2026-11-19", headers=h).get_json()["tasks"]}
-    assert {"cu_f1", oid} <= listed
-    assert c.patch(f"/v1/tasks/{oid}", json={"needs_photo": True}, headers=h).get_json()["needs_photo"]
-    # Summaries and alerts read ClickUp's tasks only.
-    day = datetime.date(2026, 11, 19)
-    assert oid not in {t["id"] for t in svc.clickup_only(cfg, day, env.tasks.ensure_day(cfg, day))}
-    assert "Fix the sign" not in summaries.shift_summary(env.tasks, "palmetto", day, "closing")["left"]
-    # Nothing is sent to ClickUp, and a later sync leaves it alone.
-    ci.write_tasks(env.tasks, cfg, [ci.to_task(cfg, "closing", raw, day)])
-    assert env.tasks.docs.get(st.TASKS, oid)["title"] == "Fix the sign"
-    assert c.delete(f"/v1/tasks/{oid}", headers=h).status_code in (200, 204)
-    assert env.tasks.docs.get(st.TASKS, oid) is None
-
-
-def test_cutover_keeps_one_day_tasks_on_clickup_days(env):
-    """Moving cutover later removes generated recurring copies, but not tasks someone added here."""
-    env.tasks.put_store(dataclasses.replace(env.tasks.store("palmetto"), cutover_date=None))
-    day = "2026-11-18"
-    one_off = {"id": "palmetto_o1", "store": "palmetto", "date": day, "shift": "closing",
-               "title": "Fix the sign", "template_id": None, "source": "oneoff", "status": "open"}
-    generated = {"id": "palmetto_2026-11-18_t5", "store": "palmetto", "date": day, "shift": "closing",
-                 "title": "Mop", "template_id": "t5", "source": "app", "status": "open"}
-    env.tasks.docs.set(st.TASKS, one_off["id"], one_off)
-    env.tasks.docs.set(st.TASKS, generated["id"], generated)
-    assert admin.set_cutover(env.tasks, "palmetto", "2026-12-01") == 1
-    assert env.tasks.store("palmetto").cutover_date == "2026-12-01"
-    assert env.tasks.docs.get(st.TASKS, one_off["id"])["title"] == "Fix the sign"
-    assert env.tasks.docs.get(st.TASKS, generated["id"]) is None
-
-
-def test_a_clickup_day_shows_the_definition_and_drops_stopped_ones(env):
-    cfg = dataclasses.replace(env.tasks.store("palmetto"), cutover_date=None)
-    env.tasks.put_store(cfg)
-    day = datetime.date(2026, 11, 19)
-    mop, sweep = ci.template_id("closing", None, "Mop"), ci.template_id("closing", None, "Sweep")
-    for tid, title in ((mop, "Mop"), (sweep, "Sweep")):
-        env.tasks.save_template("palmetto", {"id": tid, "shift": "closing", "title": title}, "test")
-    docs = [ci.to_task(cfg, "closing", {"id": i, "name": n, "status": {"type": "open"}, "start_date": None,
-                                        "due_date": None, "date_created": "1795600800000"}, day)
-            for i, n in (("g1", "Mop"), ("g2", "Sweep"))]
-    ci._reparent(docs)
-    ci.write_tasks(env.tasks, cfg, docs)
-    c, h = env.client, env.boss_h
-    shift = next(s.id for s in cfg.shifts if s.id != "closing")
-    env.tasks.save_template("palmetto", {"id": mop, "shift": shift, "title": "Mop the floor", "needs_photo": True}, "test")
-    env.tasks.delete_template("palmetto", sweep, "test")
-    shown = {t["id"]: t for t in c.get("/v1/days/2026-11-19", headers=h).get_json()["tasks"]}
-    assert shown["cu_g1"]["title"] == "Mop the floor" and shown["cu_g1"]["shift"] == shift
-    assert shown["cu_g1"]["needs_photo"]
-    assert "cu_g2" not in shown  # stopped here from today on
-    assert c.get("/v1/tasks/cu_g1", headers=h).get_json()["task"]["title"] == "Mop the floor"
-    # ClickUp's copy and the summary are unchanged.
-    assert env.tasks.docs.get(st.TASKS, "cu_g1")["title"] == "Mop"
-    assert "Sweep" in summaries.shift_summary(env.tasks, "palmetto", day, "closing")["left"]
-
-
-def test_editing_a_definition_never_touches_clickup_copies(env):
-    cfg = dataclasses.replace(env.tasks.store("palmetto"), cutover_date=None)
-    env.tasks.put_store(cfg)
-    tid = ci.template_id("closing", None, "Mop")
-    env.tasks.save_template("palmetto", {"id": tid, "shift": "closing", "title": "Mop"}, "test")
-    docs = [ci.to_task(cfg, "closing", {"id": "m1", "name": "Mop", "status": {"type": "open"}, "start_date": None,
-                                        "due_date": None, "date_created": "1795600800000"}, datetime.date(2026, 11, 20))]
-    ci._reparent(docs)
-    ci.write_tasks(env.tasks, cfg, docs)
-    env.tasks.save_template("palmetto", {"id": tid, "shift": "closing", "title": "Mop well", "weekdays": [0]}, "test")
-    assert env.tasks.docs.get(st.TASKS, "cu_m1")["title"] == "Mop"
-
-
-def test_a_clickup_task_shows_its_definitions_how_to(env):
-    cfg = dataclasses.replace(env.tasks.store("palmetto"), cutover_date=None)
-    env.tasks.put_store(cfg)
-    tid = ci.template_id("closing", None, "Mop")
-    env.tasks.save_template("palmetto", {"id": tid, "shift": "closing", "title": "Mop"}, "test")
-    docs = [ci.to_task(cfg, "closing", {"id": "m1", "name": "Mop", "status": {"type": "open"}, "start_date": None,
-                                        "due_date": None, "date_created": "1795600800000",
-                                        "text_content": "ClickUp's words"}, datetime.date(2026, 11, 19))]
-    ci._reparent(docs)
-    ci.write_tasks(env.tasks, cfg, docs)
-    c, h = env.client, env.boss_h
-
-    def listed():
-        return next(t for t in c.get("/v1/days/2026-11-19", headers=h).get_json()["tasks"] if t["id"] == "cu_m1")
-    assert listed()["instructions"] == "ClickUp's words"  # no how-to of ours yet: ClickUp's text
-    r = c.post("/v1/tasks/cu_m1/instructions", json={"instructions": "1. Wet floor sign out."}, headers=h)
-    assert r.get_json()["instructions"] == "1. Wet floor sign out."
-    assert listed()["instructions"] == "1. Wet floor sign out."
-    assert c.get("/v1/tasks/cu_m1", headers=h).get_json()["task"]["instructions"] == "1. Wet floor sign out."
-    _give(env, "cu_m1", headers=h)
-    assert c.post("/v1/tasks/cu_m1/complete", json={}, headers=h).get_json()["instructions"] == "1. Wet floor sign out."
-    assert env.tasks.docs.get(st.TASKS, "cu_m1")["instructions"] == "ClickUp's words"  # ClickUp's copy untouched
-
-
 def test_feedback_keeps_where_they_were_and_what_they_did_and_tells_the_operator(env, monkeypatch):
     sent = []
     monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
@@ -525,52 +346,14 @@ def test_a_manager_puts_a_shift_in_the_order_it_is_done(env):
     assert top == ["Deep Clean", "Unlock"]
     assert len(env.tasks.docs.query(st.TEMPLATE_HISTORY, template_id="t1")) == 1  # the old order is kept
 
-    env.tasks.put_store(dataclasses.replace(env.tasks.store("palmetto"), cutover_date=None))
-    base = {"store": "palmetto", "date": "2026-11-19", "shift": "opening", "source": "clickup", "status": "open",
+    # A history day shows its stored tasks in today's order; the stored copy is untouched.
+    base = {"store": "palmetto", "date": "2026-11-18", "shift": "opening", "source": "imported", "status": "open",
             "parent_id": None}
-    env.tasks.docs.set(st.TASKS, "cu_u", {**base, "id": "cu_u", "title": "Unlock", "template_id": "t1", "order": 1.0})
-    env.tasks.docs.set(st.TASKS, "cu_d", {**base, "id": "cu_d", "title": "Deep Clean", "template_id": "t2", "order": 2.0})
-    shown = [t["id"] for t in c.get("/v1/days/2026-11-19", headers=h).get_json()["tasks"] if t["shift"] == "opening"]
-    assert shown == ["cu_d", "cu_u"]  # ClickUp's tasks in our order
-    assert env.tasks.docs.get(st.TASKS, "cu_u")["order"] == 1.0  # ClickUp's copy untouched
-
-
-def test_days_ahead_show_the_tasks_clickup_has_not_added_yet(env):
-    env.tasks.put_store(dataclasses.replace(env.tasks.store("palmetto"), cutover_date=None))
-    base = {"store": "palmetto", "date": "2026-11-20", "shift": "opening", "source": "clickup", "status": "open"}
-    env.tasks.docs.set(st.TASKS, "cu_u", {**base, "id": "cu_u", "title": "Unlock", "template_id": "t1", "parent_id": None})
-    env.tasks.docs.set(st.TASKS, "cu_dc", {**base, "id": "cu_dc", "title": "deep  clean", "parent_id": None})
-    c, h = env.client, env.crew_h
-
-    tasks = c.get("/v1/days/2026-11-20", headers=h).get_json()["tasks"]
-    assert {t["title"]: (t["source"], t["parent_id"]) for t in tasks} == {
-        "Unlock": ("clickup", None), "deep  clean": ("clickup", None),
-        "Fri: shelf": ("planned", "cu_dc"), "Mop": ("planned", None)}
-    mop = next(t for t in tasks if t["title"] == "Mop")
-    assert c.get(f"/v1/tasks/{mop['id']}", headers=h).get_json()["task"]["title"] == "Mop"
-    assert c.post(f"/v1/tasks/{mop['id']}/complete", json={}, headers=h).status_code == 404
-    assert env.tasks.docs.get(st.TASKS, mop["id"]) is None  # a preview, never stored
-    today = c.get("/v1/days/2026-11-19", headers=h).get_json()["tasks"]
-    assert not any(t["source"] == "planned" for t in today)  # today is exactly what ClickUp has
-
-
-def test_link_templates_gives_clickup_tasks_their_definition_and_earlier_photos(env):
-    cfg = env.tasks.store("palmetto")
-    tid = ci.template_id("closing", "Deep clean", "Fridge")
-    env.tasks.save_template("palmetto", {"id": tid, "shift": "closing", "title": "Fridge"}, "test")
-    env.tasks.docs.set(st.TASKS, "cu_p", {"id": "cu_p", "store": "palmetto", "date": "2026-11-10", "shift": "closing",
-                                          "title": "Deep clean", "parent_id": None, "source": "clickup"})
-    env.tasks.docs.set(st.TASKS, "cu_s", {"id": "cu_s", "store": "palmetto", "date": "2026-11-10", "shift": "closing",
-                                          "title": "Fridge", "parent_id": "cu_p", "source": "clickup",
-                                          "photos": [{"path": "palmetto/2026-11-10/cu_s/a", "clickup_attachment_id": "a"}]})
-    assert ci.link_templates(env.tasks, cfg) == 2
-    assert ci.link_templates(env.tasks, cfg) == 0
-    assert env.tasks.docs.get(st.TASKS, "cu_s")["template_id"] == tid
-    ci.seed_recent_photos(env.tasks, cfg)
-    later = env.tasks.add_one_off("palmetto", {"title": "Fridge", "date": "2026-11-19", "shift": "closing"}, env.boss["id"])
-    env.tasks.docs.set(st.TASKS, later["id"], {"template_id": tid}, merge=True)
-    detail = env.client.get(f"/v1/tasks/{later['id']}", headers=env.crew_h).get_json()
-    assert [p["date"] for p in detail["recent_photos"]] == ["2026-11-10"]
+    env.tasks.docs.set(st.TASKS, "old_u", {**base, "id": "old_u", "title": "Unlock", "template_id": "t1", "order": 1.0})
+    env.tasks.docs.set(st.TASKS, "old_d", {**base, "id": "old_d", "title": "Deep Clean", "template_id": "t2", "order": 2.0})
+    shown = [t["id"] for t in c.get("/v1/days/2026-11-18", headers=h).get_json()["tasks"] if t["shift"] == "opening"]
+    assert shown == ["old_d", "old_u"]
+    assert env.tasks.docs.get(st.TASKS, "old_u")["order"] == 1.0
 
 
 def test_example_media_takes_a_short_video(env):
@@ -688,7 +471,7 @@ def test_closing_count_photos_survive_sending_the_count(env):
     assert c.get("/v1/days/2026-11-19", headers=env.crew_h).get_json()["count_submitted"] is True
 
 
-def test_closing_count_feeds_inventory_in_clickup_shape(env):
+def test_closing_count_feeds_inventory(env):
     env.clock.at = datetime.datetime(2026, 11, 19, 20, 15, tzinfo=TZ)
     r = env.client.put("/v1/counts/2026-11-19", headers=env.crew_h,
                        json={"items": {FIELD: "38+20%", "unknown": "1"}, "notes": {"shift": "slow"}})
@@ -704,32 +487,6 @@ def test_closing_count_feeds_inventory_in_clickup_shape(env):
         (FIELD, "2026-11-19", "st-palmetto_2026-11-19")]
 
 
-def test_closing_counts_feed_carries_clickup_counts_and_sections(env):
-    """Austin's nightly reads this feed from its cutover: ClickUp-mirrored counts keep their
-    ClickUp task id (no duplicate rows), and the Fruit section's "Mango" is not a base."""
-    cfg = env.tasks.store("palmetto")
-    env.tasks.put_store(dataclasses.replace(cfg, count_items=[
-        {"id": "b-mango", "name": "Mango", "kind": "text", "section": "Bases"},
-        {"id": "f-mango", "name": "Mango", "kind": "text", "section": "Fruit"}]))
-    ci.write_counts(env.tasks, [{
-        "id": "palmetto_2026-11-18", "store": "palmetto", "date": "2026-11-18", "source": "clickup",
-        "clickup_id": "cu7", "items": {"b-mango": "9+100%", "f-mango": "3 palettes"},
-        "submitted_at": "2026-11-18T20:10:00-06:00"}])
-    env.tasks.docs.set(st.COUNTS, "palmetto_2026-11-17", {
-        "id": "palmetto_2026-11-17", "store": "palmetto", "date": "2026-11-17", "source": "app",
-        "items": {"b-mango": "10+50%", "f-mango": "2"}, "submitted_at": "2026-11-17T23:00:00+00:00"})
-    h = {"Authorization": f"Bearer {INTERNAL}"}
-    out = env.client.get("/internal/stores/palmetto/closing-counts", headers=h).get_json()["tasks"]
-    assert [t["id"] for t in out] == ["st-palmetto_2026-11-17", "cu7"]
-    rows = [r for t in out for r in rows_from_task(t, "palmetto", run_id="test")]
-    assert [(r["source_task_id"], r["field_id"], r["quantity_units"]) for r in rows] == [
-        ("st-palmetto_2026-11-17", "b-mango", 10.5), ("cu7", "b-mango", 10.0)]
-    # 20:10 CST on the 18th is after 01:00 UTC on the 19th: compared as times, not strings.
-    since = urllib.parse.quote("2026-11-19T01:00:00+00:00")
-    later = env.client.get(f"/internal/stores/palmetto/closing-counts?since={since}", headers=h).get_json()["tasks"]
-    assert [t["id"] for t in later] == ["cu7"]
-
-
 def test_closing_count_sent_after_midnight_stays_on_its_day(env):
     env.tasks.docs.set(st.COUNTS, "palmetto_2026-11-19", {
         "id": "palmetto_2026-11-19", "store": "palmetto", "date": "2026-11-19", "items": {FIELD: "38"},
@@ -741,20 +498,97 @@ def test_closing_count_sent_after_midnight_stays_on_its_day(env):
     assert {r["submitted_date"] for r in rows_from_task(out[0], "palmetto", run_id="test")} == {"2026-11-19"}
 
 
-def test_a_count_tried_on_a_clickup_day_gives_way_to_the_clickup_count(env):
-    day = "2026-11-18"  # before cutover: ClickUp runs it
-    _upload(env, f"/v1/counts/{day}/photo", env.crew_h)
-    sent = env.client.put(f"/v1/counts/{day}", json={"items": {FIELD: "5"}}, headers=env.crew_h).get_json()["count"]
-    assert sent["source"] == svc.COUNT_TRYOUT
-    assert env.client.get(f"/v1/days/{day}", headers=env.crew_h).get_json()["count_submitted"] is True
-    out = env.client.get("/internal/stores/palmetto/closing-counts",
-                         headers={"Authorization": f"Bearer {INTERNAL}"}).get_json()["tasks"]
-    assert out == []
-    real = {"id": f"palmetto_{day}", "store": "palmetto", "date": day, "items": {FIELD: "40"},
-            "source": "clickup", "clickup_id": "cu1", "submitted_at": f"{day}T21:00:00-06:00"}
-    assert ci.write_counts(env.tasks, [real]) == 1
-    kept = env.tasks.count("palmetto", datetime.date(2026, 11, 18))
-    assert kept["items"] == {FIELD: "40"} and kept["photos"] == []
+def _history(env):
+    """Stored tasks and a count from before cutover (2026-11-19), with extra fields kept from then."""
+    day = "2026-11-18"
+    base = {"store": "palmetto", "date": day, "shift": "closing", "status": "done", "source": "imported",
+            "completed_by": env.crew["id"], "assignee_id": env.crew["id"], "photos": [], "comments": [],
+            "kept_record": {"url": "https://example.com"}, "order": 9.0}
+    env.tasks.docs.set(st.TASKS, "old1", {**base, "id": "old1", "title": "Mop as it was", "template_id": "t5"})
+    env.tasks.docs.set(st.TASKS, "old2", {**base, "id": "old2", "title": "Sweep", "status": "open", "template_id": None})
+    return day
+
+
+def test_history_days_stay_viewable_with_the_current_how_to(env):
+    day = _history(env)
+    env.tasks.save_template("palmetto", {"id": "t5", "shift": "closing", "title": "Mop", "order": 1,
+                                         "instructions": "Wet floor sign out.", "needs_photo": True}, "test")
+    got = env.client.get(f"/v1/days/{day}", headers=env.crew_h).get_json()
+    shown = {t["id"]: t for t in got["tasks"]}
+    assert not got["generated"] and set(shown) == {"old1", "old2"}
+    assert shown["old1"]["title"] == "Mop as it was" and shown["old1"]["instructions"] == "Wet floor sign out."
+    assert shown["old1"]["needs_photo"] and "kept_record" not in shown["old1"]
+    assert "kept_record" not in env.client.get("/v1/tasks/old1", headers=env.crew_h).get_json()["task"]
+    assert env.tasks.docs.get(st.TASKS, "old1")["kept_record"]  # nothing stored is rewritten
+    assert summaries.shift_summary(env.tasks, "palmetto", datetime.date(2026, 11, 18), "closing")["done"] == 1
+
+
+def test_history_days_are_read_only(env):
+    day = _history(env)
+    c, h = env.client, env.boss_h
+    before = {i: env.tasks.docs.get(st.TASKS, i) for i in ("old1", "old2")}
+    calls = [
+        c.post("/v1/tasks/old2/complete", json={}, headers=h),
+        c.post("/v1/tasks/old1/reopen", headers=h),
+        _upload(env, "/v1/tasks/old2/photo", h),
+        c.post("/v1/assign", json={"task_ids": ["old2"], "assignee_id": env.boss["id"]}, headers=h),
+        c.post("/v1/tasks/old2/comments", json={"text": "late"}, headers=h),
+        c.patch("/v1/tasks/old2", json={"title": "Changed"}, headers=h),
+        c.delete("/v1/tasks/old2", headers=h),
+        c.post("/v1/tasks", json={"title": "Fix the sign", "shift": "closing", "date": day}, headers=h),
+        c.put(f"/v1/counts/{day}", json={"items": {FIELD: "5"}}, headers=h),
+        _upload(env, f"/v1/counts/{day}/photo", h),
+    ]
+    assert [r.status_code for r in calls] == [400] * len(calls)
+    assert {i: env.tasks.docs.get(st.TASKS, i) for i in before} == before
+    assert env.tasks.count("palmetto", datetime.date(2026, 11, 18)) is None
+
+
+def test_carried_over_recurring_tasks_stay_off_the_lists_from_cutover(env):
+    env.tasks.docs.set(st.TASKS, "old3", {"id": "old3", "store": "palmetto", "date": "2026-11-19", "shift": "closing",
+                                          "title": "Mop", "template_id": "t5", "source": "imported", "status": "open"})
+    tasks = env.client.get("/v1/days/2026-11-19", headers=env.crew_h).get_json()["tasks"]
+    assert "old3" not in {t["id"] for t in tasks} and "palmetto_2026-11-19_t5" in {t["id"] for t in tasks}
+
+
+def test_cutover_removes_only_lists_built_for_history_days(env):
+    day = "2026-11-19"
+    env.client.get(f"/v1/days/{day}", headers=env.crew_h)
+    made = env.client.post("/v1/tasks", json={"title": "Fix the sign", "shift": "closing", "date": day},
+                           headers=env.boss_h).get_json()
+    assert admin.set_cutover(env.tasks, "palmetto", "2026-12-01") > 0
+    assert env.tasks.store("palmetto").cutover_date == "2026-12-01"
+    assert {t["id"] for t in env.tasks.docs.query(st.TASKS, store="palmetto", date=day)} == {made["id"]}
+
+
+def test_closing_counts_feed_serves_app_counts_with_sections(env):
+    """Counts sent before the app are already in inventory, so the feed leaves them out."""
+    cfg = env.tasks.store("palmetto")
+    env.tasks.put_store(dataclasses.replace(cfg, count_items=[
+        {"id": "b-mango", "name": "Mango", "kind": "text", "section": "Bases"},
+        {"id": "f-mango", "name": "Mango", "kind": "text", "section": "Fruit"}]))
+    for day, source, at in (("2026-11-17", "app", "2026-11-17T23:00:00+00:00"),
+                            ("2026-11-18", "imported", "2026-11-18T20:10:00-06:00")):
+        env.tasks.docs.set(st.COUNTS, f"palmetto_{day}", {
+            "id": f"palmetto_{day}", "store": "palmetto", "date": day, "source": source,
+            "items": {"b-mango": "10+50%", "f-mango": "2"}, "submitted_at": at})
+    h = {"Authorization": f"Bearer {INTERNAL}"}
+    out = env.client.get("/internal/stores/palmetto/closing-counts", headers=h).get_json()["tasks"]
+    assert [t["id"] for t in out] == ["st-palmetto_2026-11-17"]
+    rows = [r for t in out for r in rows_from_task(t, "palmetto", run_id="test")]
+    assert [(r["field_id"], r["quantity_units"]) for r in rows] == [("b-mango", 10.5)]
+    since = urllib.parse.quote("2026-11-19T01:00:00+00:00")
+    assert env.client.get(f"/internal/stores/palmetto/closing-counts?since={since}", headers=h).get_json()["tasks"] == []
+
+
+def test_due_times_shift_to_another_store(env):
+    tasks = env.tasks
+    tasks.save_template("palmetto", {"id": "t1", "shift": "opening", "title": "Unlock", "due": "11:00"}, "test")
+    cfg = tasks.store("palmetto")
+    early = tuple(dataclasses.replace(s, due="06:00") if s.id == "opening" else s for s in cfg.shifts)
+    tasks.put_store(dataclasses.replace(cfg, id="houston", shifts=early))
+    tasks.save_template("houston", {"id": "h1", "shift": "opening", "title": "unlock"}, "test")
+    assert [(r["id"], r["due"]) for r in admin.due_times(tasks, "houston", "palmetto")] == [("h1", "10:00")]
 
 
 def _summaries(env):
@@ -838,21 +672,6 @@ def test_a_task_keeps_its_own_due_time(env):
         env.tasks.save_template("palmetto", {"id": "t1", "shift": "opening", "title": "Unlock", "due": "25:00"}, "test")
 
 
-def test_due_times_come_back_from_clickup_and_shift_to_another_store(env):
-    tasks = env.tasks
-    for day, at in (("2026-11-17", "09:00"), ("2026-11-18", "11:00")):
-        tasks.docs.set(st.TASKS, f"cu_{day}", {"id": f"cu_{day}", "store": "palmetto", "date": day, "shift": "opening", "title": "Unlock",
-                                              "template_id": "t1", "source": "clickup", "status": "done", "due_at": f"{day}T{at}:00-06:00"})
-    assert [(r["id"], r["was"], r["due"]) for r in admin.due_times(tasks, "palmetto")] == [("t1", "07:00", "11:00")]
-    tasks.save_template("palmetto", {"id": "t1", "shift": "opening", "title": "Unlock", "due": "11:00"}, "test")
-    assert admin.due_times(tasks, "palmetto") == []  # re-running changes nothing
-    cfg = tasks.store("palmetto")
-    early = tuple(dataclasses.replace(s, due="06:00") if s.id == "opening" else s for s in cfg.shifts)
-    tasks.put_store(dataclasses.replace(cfg, id="houston", shifts=early))
-    tasks.save_template("houston", {"id": "h1", "shift": "opening", "title": "unlock"}, "test")
-    assert [(r["id"], r["due"]) for r in admin.due_times(tasks, "houston", "palmetto")] == [("h1", "10:00")]
-
-
 def test_tick_runs_hourly_jobs_once_per_hour(env, monkeypatch):
     runs = []
     monkeypatch.setattr(shared_sync, "sync", lambda tasks, sid: runs.append(sid) or {"days": 1})
@@ -862,15 +681,7 @@ def test_tick_runs_hourly_jobs_once_per_hour(env, monkeypatch):
     env.client.post("/internal/tick", headers=h)
     env.clock.at += datetime.timedelta(minutes=55)
     out = env.client.post("/internal/tick", headers=h).get_json()
-    assert runs == ["palmetto", "palmetto"] and "mirror" not in out["palmetto"]
-
-    monkeypatch.setenv("CLICKUP_PAT", "x")
-    monkeypatch.setattr(ci, "mirror", lambda tasks, sid: {"tasks": 3})
-    monkeypatch.setattr(cw, "ensure", lambda tasks, sid, root: {"root": root})
-    monkeypatch.setattr(cw, "drain", lambda tasks, sid: {})
-    out = env.client.post("/internal/tick", headers=h).get_json()["palmetto"]
-    assert out["mirror"] == {"tasks": 3}
-    assert out["webhooks"] == {"root": "https://localhost/"}
+    assert runs == ["palmetto", "palmetto"] and set(out["palmetto"]) == {"summaries", "sync_shifts"}
 
 
 def test_shift_summary_counts_top_level_tasks_and_credits_people(env):
@@ -881,22 +692,6 @@ def test_shift_summary_counts_top_level_tasks_and_credits_people(env):
     got = summaries.shift_summary(tasks, "palmetto", day, "opening")
     assert (got["done"], got["total"], got["left"]) == (1, 2, ["Deep Clean"])  # its step is not counted on its own
     assert got["people"] == [{"name": "Dolce Johnson", "adp_name": "", "slack_id": None, "done": 1}]
-
-
-def test_closing_count_sections_follow_the_clickup_form(env):
-    tasks = env.tasks
-    cfg = tasks.store("palmetto")
-    items = ({"id": "b-mango", "name": "Mango", "kind": "text"}, {"id": "f-mango", "name": "Mango", "kind": "text"},
-             {"id": FIELD, "name": "Açaí", "kind": "text"}, {"id": "new", "name": "Kiwi", "kind": "text"})
-    tasks.put_store(dataclasses.replace(cfg, count_items=items))
-    count = {"items": {"b-mango": "12+65%", "f-mango": "8 palettes", FIELD: "25+40%"}}
-    update = ("Submitted by: Huy\n\n**Shift notes**\n*   Shift notes: Steady\n\n**BASES**\n*   Blade: 1\n"
-              "*   Acai: 25+40%\n*   Mango: 12+65%\n\n**FRUIT**\n*   Mango: 8 palettes\n\n**NEED ATTENTION**\n"
-              "*   Manual LOW notes: None")
-    placed = summaries.sections_from_update(tasks.store("palmetto"), count, update)
-    # Same name, told apart by that day's values; a field the post never showed keeps its place at the end.
-    assert [(i["id"], i.get("section")) for i in placed] == [
-        (FIELD, "Bases"), ("b-mango", "Bases"), ("f-mango", "Fruit"), ("new", None)]
 
 
 def test_closing_count_requires_every_stock_field(env):
@@ -1018,272 +813,7 @@ def test_only_people_adp_employs_can_be_picked(env):
     assert sync([])["skipped"] and env.tasks.docs.get(st.STAFF, nick["id"])["adp_active"]
 
 
-# ── ClickUp import ─────────────────────────────────────────────────────────
-
-
-def _ms(*a):
-    return str(int(datetime.datetime(*a, tzinfo=TZ).timestamp() * 1000))
-
-
-def _cu(i, name, day, **kw):
-    return {"id": i, "name": name, "text_content": kw.get("text", ""), "status": {"type": kw.get("st", "open")},
-            "date_created": _ms(2026, 11, day, 1), "date_updated": _ms(2026, 11, day, 2),
-            "start_date": None if kw.get("undated") else _ms(2026, 11, day, 4),
-            "due_date": None if kw.get("undated") else _ms(2026, 11, day, kw.get("hour", 4)),
-            "date_closed": _ms(2026, 11, day, 8) if kw.get("st") == "closed" else None,
-            "assignees": [{"id": 7}], "tags": [{"name": n} for n in kw.get("tags", [])],
-            "parent": kw.get("parent"), "custom_fields": kw.get("fields", [{"name": "Order #", "value": "3"}])}
-
-
-def test_import_maps_fields_days_and_infers_templates(env):
-    cfg = env.tasks.store("palmetto")
-    raw = {"opening": [], "closing": []}
-    for day in range(2, 20):
-        raw["opening"] += [
-            _cu(f"a{day}", "Unlock", day, st="closed", text="Front door"),
-            _cu(f"p{day}", "Deep Clean", day),
-            _cu(f"s{day}", "Thu: blender", day, parent=f"p{day}", undated=True),
-            # Recurs under a months-old parent that is on no day's list: not carried over.
-            _cu(f"g{day}", "Ghost step", day, parent="old"),
-        ]
-    raw["opening"] += [_cu("once", "One-off", 10), _cu("old", "Line: Renamed since", 1)]
-    raw["closing"].append({**_cu("form", "Form Submission - #2026-11-18T20:10:00-06:00", 18,
-                                 tags=["closing submission"],
-                                 fields=[{"id": FIELD, "name": "Açaí", "value": "38+20%"},
-                                         {"id": "n", "name": "Shift notes", "value": "slow"}]),
-                           "date_created": _ms(2026, 11, 18, 20, 10)})
-    docs, counts = ci.split(cfg, raw)
-    a = next(d for d in docs if d["id"] == "cu_a5")
-    assert (a["date"], a["status"], a["order"], a["instructions"]) == ("2026-11-05", "done", 3.0, "Front door")
-    assert a["due_at"].startswith("2026-11-05T07:00") and a["completed_by"] == "cu7"
-    assert next(d for d in docs if d["id"] == "cu_s5")["date"] == "2026-11-05"
-    assert counts[0]["items"] == {FIELD: "38+20%"} and counts[0]["notes"]["shift"] == "slow"
-
-    templates = ci.infer_templates(cfg, docs, datetime.date(2026, 11, 19))
-    assert sorted((t.title, t.weekdays, bool(t.parent_id)) for t in templates) == [
-        ("Deep Clean", (), False), ("Thu: blender", (3,), True), ("Unlock", (), False)]
-
-    # Days at or after cutover belong to this service: the mirror must not write them.
-    assert ci.write_tasks(env.tasks, cfg, docs) == sum(1 for d in docs if d["date"] < "2026-11-19")
-    assert ci.write_tasks(env.tasks, cfg, docs) == env.tasks.docs.count(st.TASKS, source="clickup")
-    assert ci.write_counts(env.tasks, counts) == 1
-
-    report = verify_backfill.verify(env.tasks, "palmetto", raw)
-    assert report["ok"], report
-
-    # A ClickUp copy left on a day this service owns stays stored but is never shown or counted.
-    env.tasks.docs.set(st.TASKS, "cu_a19", next(d for d in docs if d["id"] == "cu_a19"))
-    shown = env.client.get("/v1/days/2026-11-19", headers=env.crew_h).get_json()["tasks"]
-    assert shown and all(t["source"] == "generated" for t in shown)
-    before = env.client.get("/v1/days/2026-11-18", headers=env.crew_h).get_json()
-    assert not before["generated"] and {t["source"] for t in before["tasks"]} == {"clickup"}
-    assert not any(t["title"] == "Ghost step" for t in before["tasks"])
-    assert env.client.post("/v1/tasks/cu_p18/complete", json={}, headers=env.crew_h).status_code == 400
-    assert verify_backfill.verify(env.tasks, "palmetto", raw)["ok"]
-    env.tasks.docs.set(st.TASKS, "cu_a5", {"status": "open"}, merge=True)
-    env.tasks.docs.delete(st.TASKS, "cu_a6")
-    broken = verify_backfill.verify(env.tasks, "palmetto", raw)
-    assert not broken["ok"] and broken["missing"] == ["cu_a6"] and ("cu_a5", "status") in broken["field_mismatches"]
-
-
-def test_everything_clickup_holds_on_a_task_is_copied_once(env):
-    tid = ci.template_id("closing", None, "Upload deep clean photo")
-    env.tasks.save_template("palmetto", {"id": tid, "shift": "closing", "title": "Upload deep clean photo"}, "test")
-    env.tasks.docs.set(st.TASKS, "cu_x1", {
-        "id": "cu_x1", "store": "palmetto", "date": "2026-11-10", "shift": "closing", "title": "Upload deep clean photo",
-        "parent_id": None, "status": "done", "source": "clickup", "clickup_id": "x1", "photos": [], "comments": []})
-    calls = []
-    when = "1789322744505"
-    page1 = [{"id": str(i), "user": {"id": 7}, "date": when, "comment_text": f"note {i}", "reply_count": 0}
-             for i in range(ci.COMMENT_PAGE)]
-    page1[0].update(reply_count=1, comment=[{"text": "see"}, {"image": {"id": "img", "url": "https://files/c1"}}])
-
-    def get(path):
-        calls.append(path)
-        if path.startswith("/comment/"):
-            return {"comments": [{"id": "r1", "user": {"id": 8}, "date": when, "comment_text": "thanks"}]}
-        if "/comment" in path:
-            return {"comments": page1 if "start=" not in path else [
-                {"id": "old", "user": {"id": 7}, "date": when, "comment_text": "oldest"}]}
-        return {"tags": [{"name": "deep clean"}], "priority": {"priority": "high"}, "custom_fields": [],
-                "checklists": [{"name": "Steps", "items": [{"name": "fridge", "resolved": True}]}, {"items": []}],
-                "attachments": [
-                    {"id": "a1.jpg", "mimetype": "image/jpeg", "url": "https://files/a1", "date": when, "user": {"id": 7}},
-                    {"id": "a2.mp4", "mimetype": "video/mp4", "title": "walkthrough.mp4", "url": "https://files/a2", "date": when}]}
-
-    files = {"https://files/a1": b"\xff\xd8a1", "https://files/a2": b"mp4", "https://files/c1": b"\xff\xd8c1"}
-    report = ci.import_task_files(env.tasks, env.tasks.store("palmetto"), get=get,
-                                  download=lambda url: (files[url], "application/octet-stream"), workers=1)
-    assert (report["photos"], report["files"], report["comments"], report["checklists"]) == (2, 1, 27, 1)
-    doc = env.tasks.docs.get(st.TASKS, "cu_x1")
-    assert doc["files"][0]["name"] == "walkthrough.mp4" and env.tasks.photos.get(doc["files"][0]["path"])[0] == b"mp4"
-    assert any(p.get("comment_id") == "cu0" for p in doc["photos"])
-    assert {"oldest", "thanks"} <= {c["text"] for c in doc["comments"]}
-    assert next(c for c in doc["comments"] if c["text"] == "thanks")["reply_to"] == "cu0"
-    assert doc["checklists"] == [{"name": "Steps", "items": [{"name": "fridge", "done": True}]}]
-    assert doc["clickup"]["tags"] == ["deep clean"] and doc["clickup"]["priority"] == "high"
-    raw = json.loads(env.tasks.photos.get(ci.archive_path("palmetto", "tasks", "x1.json"))[0])
-    assert raw["task"]["priority"]["priority"] == "high" and len(raw["comments"]) == ci.COMMENT_PAGE + 1
-    calls.clear()
-    assert ci.import_task_files(env.tasks, env.tasks.store("palmetto"), get=get, workers=1)["tasks"] == 0 and not calls
-    assert ci.seed_recent_photos(env.tasks, env.tasks.store("palmetto")) == 1
-    assert env.tasks.docs.get(st.TEMPLATES, tid)["recent_photos"][0]["date"] == "2026-11-10"
-
-
-
-def test_mirror_keeps_copying_status_comments_and_photos_of_changed_tasks(env):
-    cfg = env.tasks.store("palmetto")
-    env.tasks.put_store(dataclasses.replace(cfg, cutover_date=None))  # ClickUp still runs the store
-    env.clock.at = datetime.datetime(2026, 11, 19, 9, 0, tzinfo=TZ)
-    task = {**_cu("live", "Wipe tables", 19, st="closed"), "date_updated": _ms(2026, 11, 19, 8)}
-    lists = list(env.tasks.store("palmetto").clickup["lists"])
-
-    def get(path):
-        if path.startswith(f"/list/{lists[0]}/task"):
-            return {"tasks": [task], "last_page": True}
-        if path.startswith("/list/"):
-            return {"tasks": [], "last_page": True}
-        if path == "/team":
-            return {"teams": [{"id": cfg.clickup["team_id"], "members": []}]}
-        if path.endswith("/comment"):
-            return {"comments": [{"id": "c9", "user": {"id": 7}, "date": _ms(2026, 11, 19, 8), "comment_text": "done!"}]}
-        return {"attachments": [{"id": "p9.jpg", "mimetype": "image/jpeg", "url": "https://files/p9",
-                                 "date": _ms(2026, 11, 19, 8), "user": {"id": 7}}]}
-
-    first = ci.mirror(env.tasks, "palmetto", get=get, download=lambda u: (b"\xff\xd8", "image/jpeg"))
-    doc = env.tasks.docs.get(st.TASKS, "cu_live")
-    assert first["files"]["photos"] == 1 and doc["status"] == "done" and doc["comments"][0]["text"] == "done!"
-    # Nothing changed in ClickUp since: the next run copies no files again.
-    env.clock.at += datetime.timedelta(hours=2)
-    assert "files" not in ci.mirror(env.tasks, "palmetto", get=get, download=lambda u: 1 / 0)
-    # A new comment bumps ClickUp's update time: the task is copied again, without doubling the photo.
-    task["date_updated"] = _ms(2026, 11, 19, 12)
-    again = ci.mirror(env.tasks, "palmetto", get=get, download=lambda u: 1 / 0)
-    assert again["files"]["tasks"] == 1 and len(env.tasks.docs.get(st.TASKS, "cu_live")["photos"]) == 1
-
-
-def test_mirror_copies_the_photos_attached_to_a_closing_submission(env):
-    cfg = env.tasks.store("palmetto")
-    env.tasks.put_store(dataclasses.replace(cfg, cutover_date=None))
-    env.clock.at = datetime.datetime(2026, 11, 19, 21, 0, tzinfo=TZ)
-    lists = list(cfg.clickup["lists"])
-    form = {**_cu("f1", "Form Submission - #2026-11-19T19:06:00-06:00", 19), "date_created": _ms(2026, 11, 19, 19, 6),
-            "custom_fields": [{"id": FIELD, "name": "Açaí", "type": "short_text", "value": "25+40%"}]}
-    fetched = []
-
-    def get(path):
-        if path.startswith(f"/list/{lists[-1]}/task"):
-            return {"tasks": [form], "last_page": True}
-        if path.startswith("/list/"):
-            return {"tasks": [], "last_page": True}
-        if path == "/team":
-            return {"teams": [{"id": cfg.clickup["team_id"], "members": []}]}
-        fetched.append(path)  # the form's photos are only on the task itself
-        return {"attachments": [{"id": "freezer.jpg", "url": "https://files/freezer", "date": _ms(2026, 11, 19, 19, 6)}]}
-
-    assert ci.mirror(env.tasks, "palmetto", get=get, download=lambda u: (b"\xff\xd8f", "image/jpeg"))["count_photos"] == 1
-    photos = env.tasks.count("palmetto", datetime.date(2026, 11, 19))["photos"]
-    assert [p["clickup_attachment_id"] for p in photos] == ["freezer.jpg"]
-    assert env.tasks.photos.get(photos[0]["path"])[0] == b"\xff\xd8f"
-    # Unchanged in ClickUp: not fetched again, and the photo stays.
-    fetched.clear()
-    assert ci.mirror(env.tasks, "palmetto", get=get, download=lambda u: 1 / 0)["count_photos"] == 0 and not fetched
-    assert len(env.tasks.count("palmetto", datetime.date(2026, 11, 19))["photos"]) == 1
-
-
-def test_photo_rules_come_from_what_clickup_holds(env):
-    def tpl(title, **kw):
-        tid = ci.template_id("closing", kw.pop("parent", None), title)
-        env.tasks.save_template("palmetto", {"id": tid, "shift": "closing", "title": title, **kw}, "test")
-        return tid
-    deep = tpl("Deep clean")
-    tpl("Tue: freezer", parent="Deep clean", parent_id=deep)
-    tpl("Acai thaw", instructions="Weekdays: 2 - ATTACH PHOTO")
-    tpl("Stow deliveries - confirm match w/ photo of invoice")
-    tpl("Wipe sink")
-    for i, (title, parent) in enumerate([("Tue: freezer", "Deep clean")] * 3 + [("Deep clean", None)] * 3 + [("Wipe sink", None)] * 2):
-        env.tasks.docs.set(st.TASKS, f"cu_p{i}", {
-            "id": f"cu_p{i}", "store": "palmetto", "date": f"2026-10-{i + 1:02d}", "shift": "closing", "title": title,
-            "parent_id": "cu_p3" if parent else None, "source": "clickup", "photos": [{"path": "x"}]})
-    rules = {r["title"]: r for r in ci.photo_rules(env.tasks, "palmetto")}
-    # Steps carry the rule, not the task that holds them; a passing mention of a photo is not a request.
-    assert set(rules) == {"Tue: freezer", "Acai thaw"}
-    assert rules["Tue: freezer"]["photo_days"] == 3 and rules["Acai thaw"]["asks"]
-
-
-def test_clickup_webhooks_register_themselves_and_heal(env):
-    cfg = env.tasks.store("palmetto")
-    lists = list(cfg.clickup["lists"])
-    live, calls = {}, []
-
-    def get(path):
-        return {"webhooks": list(live.values())}
-
-    def send(method, path, body=None):
-        calls.append((method, path))
-        if method == "DELETE":
-            live.pop(path.rsplit("/", 1)[1])
-            return {}
-        wid = f"w{len(calls)}"
-        live[wid] = {"id": wid, "endpoint": body["endpoint"], "health": {"status": "active"}}
-        return {"id": wid, "webhook": {"id": wid, "secret": f"s-{wid}"}}
-
-    assert cw.ensure(env.tasks, "palmetto", "https://api.example/", get, send) == {"kept": 0, "created": 3}
-    assert cw.hook(env.tasks, "palmetto", lists[0])["secret"] == "s-w1"
-    assert live["w1"]["endpoint"] == f"https://api.example/webhooks/clickup/palmetto/{lists[0]}"
-    assert cw.ensure(env.tasks, "palmetto", "https://api.example/", get, send) == {"kept": 3, "created": 0}
-    # ClickUp suspends a webhook after failed calls: it is replaced, not left dead.
-    live["w2"]["health"]["status"] = "suspended"
-    assert cw.ensure(env.tasks, "palmetto", "https://api.example/", get, send) == {"kept": 2, "created": 1}
-    assert ("DELETE", "/webhook/w2") in calls and "w2" not in live
-
-
-def test_a_clickup_change_lands_in_seconds_and_its_files_on_the_next_tick(env, monkeypatch):
-    cfg = env.tasks.store("palmetto")
-    env.tasks.put_store(dataclasses.replace(cfg, cutover_date=None))
-    lists = list(cfg.clickup["lists"])
-    env.tasks.docs.set(st.WEBHOOKS, "palmetto", {"id": "palmetto", "hooks": {lists[0]: {"id": "w1", "secret": "shh"}}})
-    task = {**_cu("live", "Wipe tables", 19, st="closed"), "list": {"id": lists[0]},
-            "attachments": [{"id": "p9.jpg", "mimetype": "image/jpeg", "url": "https://files/p9",
-                             "date": _ms(2026, 11, 19, 8), "user": {"id": 7}}]}
-    gets = []
-
-    def get(path):
-        gets.append(path)
-        if path.endswith("/comment"):
-            return {"comments": []}
-        return task
-
-    body = json.dumps({"event": "taskStatusUpdated", "task_id": "live", "webhook_id": "w1"}).encode()
-    url = f"/webhooks/clickup/palmetto/{lists[0]}"
-    assert env.client.post(url, data=body, headers={"X-Signature": "forged"}).status_code == 401
-    assert env.client.post(f"/webhooks/clickup/palmetto/{lists[1]}", data=body,
-                           headers={"X-Signature": "x"}).status_code == 401  # no webhook on that list
-    sig = hmac.new(b"shh", body, hashlib.sha256).hexdigest()
-    monkeypatch.setattr(ci, "_get", get)
-    r = env.client.post(url, data=body, headers={"X-Signature": sig, "Content-Type": "application/json"})
-    assert r.get_json() == {"task": "cu_live", "queued": True}
-    assert env.tasks.docs.get(st.TASKS, "cu_live")["status"] == "done"  # before any tick
-    out = cw.drain(env.tasks, "palmetto", get=get, download=lambda u: (b"\xff\xd8", "image/jpeg"))
-    assert out["done"] == 1 and out["files"]["photos"] == 1 and env.tasks.docs.query(st.INBOX) == []
-    # A closing form sent in ClickUp becomes the day's count straight away.
-    form = {**_cu("f1", "Form Submission - #2026-11-19T19:06", 19), "list": {"id": lists[0]}, "creator": {"id": 7},
-            "fields": [], "custom_fields": [{"id": FIELD, "name": "Açaí", "type": "short_text", "value": "25+40%"},
-                                            {"id": "f-notes", "name": "Shift notes", "value": "Steady"}]}
-    cw.receive(env.tasks, "palmetto", lists[0], {"event": "taskCreated", "task_id": "f1"}, get=lambda p: form)
-    c = env.tasks.count("palmetto", datetime.date(2026, 11, 19))
-    assert c["items"] == {FIELD: "25+40%"} and c["notes"]["shift"] == "Steady" and c["submitted_by"] == "cu7"
-    cw.receive(env.tasks, "palmetto", lists[0], {"event": "taskDeleted", "task_id": "live"})
-    assert env.tasks.docs.get(st.TASKS, "cu_live") is None
-
-
-def test_paced_calls_keep_under_the_budget(monkeypatch):
-    clock = {"t": 0.0}
-    monkeypatch.setattr(ci.time, "monotonic", lambda: clock["t"])
-    monkeypatch.setattr(ci.time, "sleep", lambda s: clock.__setitem__("t", clock["t"] + s))
-    get = ci.paced(lambda p: p, per_minute=30)
-    assert [get(str(i)) for i in range(4)] == ["0", "1", "2", "3"]
-    assert clock["t"] == 6.0  # 2 s apart: the 4th call starts at 6 s
+# ── projects ─────────────────────────────────────────────────────────
 
 
 NOTES = """Action items for Thursday. Please post here as you finish them.
@@ -1615,15 +1145,15 @@ def test_shop_tick_never_credits_shop_and_needs_an_assignee(env):
 
 def test_closing_count_shows_yesterday_and_shop_must_name_who(env):
     c = env.client
-    env.client.put("/v1/counts/2026-11-18", json={"items": {FIELD: "38+20%"}}, headers=env.crew_h)
-    got = c.get("/v1/counts/2026-11-19", headers=env.crew_h).get_json()
-    assert got["yesterday"] == {FIELD: "38+20%"} and got["yesterday_date"] == "2026-11-18"
+    env.client.put("/v1/counts/2026-11-19", json={"items": {FIELD: "38+20%"}}, headers=env.crew_h)
+    got = c.get("/v1/counts/2026-11-20", headers=env.crew_h).get_json()
+    assert got["yesterday"] == {FIELD: "38+20%"} and got["yesterday_date"] == "2026-11-19"
     c.put("/v1/shop-code", json={"code": "482913"}, headers=env.boss_h)
     device = c.post("/v1/shop/enroll", json={"code": "482913"}).get_json()["device"]
     boot = c.get("/v1/bootstrap", headers={"X-Shop-Device": device}).get_json()
     shop = {"X-Shop-Device": device, "X-Staff-Session": boot["own"]["session"]}
-    assert c.put("/v1/counts/2026-11-19", json={"items": {FIELD: "40"}}, headers=shop).status_code == 400
-    sent = c.put("/v1/counts/2026-11-19",
+    assert c.put("/v1/counts/2026-11-20", json={"items": {FIELD: "40"}}, headers=shop).status_code == 400
+    sent = c.put("/v1/counts/2026-11-20",
                  json={"items": {FIELD: "40"}, "assignee_id": env.crew["id"]}, headers=shop).get_json()["count"]
     assert sent["submitted_by"] == env.crew["id"] and sent["ticked_by"] == auth.SHOP
 
@@ -1658,7 +1188,7 @@ def test_count_items_fill_blank_units_from_section_defaults(env):
 
 
 def test_manager_updates_one_off_from_task_sheet(env):
-    """Edit on the open task: photo / title / shift+due / assignee / instructions; guards for crew, recurring, ClickUp."""
+    """Edit on the open task: photo / title / shift+due / assignee / instructions; guards for crew, recurring, history."""
     c = env.client
     added = env.tasks.add_one_off(
         "palmetto",
@@ -1686,8 +1216,8 @@ def test_manager_updates_one_off_from_task_sheet(env):
     # Recurring day task cannot be patched as a one-off.
     c.get("/v1/days/2026-11-19", headers=env.boss_h)
     assert c.patch("/v1/tasks/palmetto_2026-11-19_t1", json={"needs_photo": True}, headers=env.boss_h).status_code == 400
-    # ClickUp-sourced task → 400
-    env.tasks.docs.set(st.TASKS, tid, {"source": "clickup"}, merge=True)
+    # A task on a history day → 400
+    env.tasks.docs.set(st.TASKS, tid, {"date": "2026-11-18"}, merge=True)
     assert c.patch(f"/v1/tasks/{tid}", json={"title": "Nope"}, headers=env.boss_h).status_code == 400
 
 
@@ -1834,3 +1364,13 @@ def test_managers_see_slack_accounts_and_a_failed_read_says_so(env, monkeypatch)
     monkeypatch.setattr(slack_people, "read_members", down)
     r = env.client.get("/v1/slack-people", headers=env.boss_h)
     assert r.status_code == 400 and "Slack could not be read" in r.get_json()["error"]
+
+
+def test_slack_accounts_lists_this_stores_people_first_with_the_internal_token(env):
+    client, tasks = env.client, env.tasks
+    tasks.save_staff("houston", {"name": "Ann Reyes", "slack_id": "U2"}, "test")
+    tasks.save_staff("palmetto", {"name": "Kit Vale", "slack_id": "U3"}, "test")
+    url = "/internal/stores/palmetto/slack-accounts"
+    assert client.get(url).status_code == 401
+    got = client.get(url, headers={"Authorization": f"Bearer {INTERNAL}"}).get_json()["accounts"]
+    assert [a["slack_id"] for a in got if a["slack_id"] in ("U2", "U3")] == ["U3", "U2"]

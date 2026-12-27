@@ -4,22 +4,28 @@ import { channelPost, fallbackBlurb, giftCardEmail, recapDm } from "@/lib/recogn
 
 describe("channelPost", () => {
   const winners = [
-    { award: "High Five" as const, clickupUserId: "2", displayName: "Brooklyn Reyes", first: "Brooklyn", blurb: "Brooklyn held the shop solo. Thank you! 💪" },
-    { award: "MVP" as const, clickupUserId: "1", displayName: "Avery Stone", first: "Avery", blurb: "Avery covered mornings. A huge THANK YOU, Avery! 🙌" },
+    { award: "High Five" as const, userId: "2", displayName: "Brooklyn Reyes", first: "Brooklyn", blurb: "Brooklyn held the shop solo. Thank you! 💪" },
+    { award: "MVP" as const, userId: "1", displayName: "Avery Stone", first: "Avery", blurb: "Avery covered mornings. A huge THANK YOU, Avery! 🙌" },
   ];
 
   it("matches the August post structure, MVP first, with mentions", () => {
     const post = channelPost({ awardMonth: "2026-09", winners, giftCardsEmailed: true, leadMention: null });
-    expect(post.startsWith("[@followers](#task_user_group_mention#followers_tag) 🍓 September Recognition! 🎉")).toBe(true);
+    expect(post.startsWith("🍓 September Recognition! 🎉")).toBe(true);
     expect(post).toContain("recognizing two people");
-    expect(post.indexOf("🏆 MVP — [@Avery Stone](#user_mention#1)")).toBeLessThan(post.indexOf("🙌 High Five — [@Brooklyn Reyes](#user_mention#2)"));
+    expect(post.indexOf("🏆 MVP — <@1>")).toBeLessThan(post.indexOf("🙌 High Five — <@2>"));
     expect(post).toContain("gift cards have been emailed to you");
     expect(post).toContain("congratulating them both");
   });
 
+  it("says nothing about gift cards for a store that issues none", () => {
+    const post = channelPost({ awardMonth: "2026-09", winners, giftCardsEmailed: null, leadMention: null });
+    expect(post).not.toContain("gift card");
+    expect(post).toContain("added to payroll");
+  });
+
   it("collect-from-lead line when cards are not emailed", () => {
-    const post = channelPost({ awardMonth: "2026-09", winners, giftCardsEmailed: false, leadMention: "[@Lead](#user_mention#9)" });
-    expect(post).toContain("please reach out to [@Lead](#user_mention#9) to collect");
+    const post = channelPost({ awardMonth: "2026-09", winners, giftCardsEmailed: false, leadMention: "<@9>" });
+    expect(post).toContain("please reach out to <@9> to collect");
   });
 });
 

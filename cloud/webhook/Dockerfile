@@ -14,7 +14,9 @@ COPY skills/plaid_api ./skills/plaid_api
 # Pre-#223 image was handler+plaid only → POST /team-pulse failed with
 # `No module named 'agents'`. Namespace packages (no __init__.py) are fine.
 COPY agents/bhaga/scripts ./agents/bhaga/scripts
-COPY skills/clickup_chat ./skills/clickup_chat
+# Slack posts, and the store profiles that name each store's channels.
+COPY skills/slack_chat ./skills/slack_chat
+COPY agents/bhaga/knowledge-base/store-profiles ./agents/bhaga/knowledge-base/store-profiles
 COPY core ./core
 
 ENV PORT=8080

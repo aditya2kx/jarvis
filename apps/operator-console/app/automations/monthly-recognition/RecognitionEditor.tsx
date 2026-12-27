@@ -17,28 +17,38 @@ import {
 } from "@/components/ui/select";
 import { useConsoleAction } from "@/lib/actions/useConsoleAction";
 import type { WhyItem } from "@/lib/recognition/context";
-import { channelPost, dollars, mention } from "@/lib/recognition/draft";
+import type { RecognitionChannel } from "@/lib/recognition/channel";
+import { channelPost, dollars, giftCardsAllEmailed } from "@/lib/recognition/draft";
 import type { Member } from "@/lib/recognition/parse";
 import { previewSegments } from "@/lib/recognition/reshape";
 import type { GiftCardRow } from "@/lib/recognition/store";
 import type { RecognitionView, WinnerView } from "@/lib/recognition/view";
 import {
   approveRecognitionAction,
-  dmRecognitionDraftAction,
   markGiftCardsIssuedAction,
+  postRecognitionInThreadAction,
   previewRecognitionAction,
   reshapeRecognitionPostAction,
+  saveRecognitionChannelAction,
+  sendRecognitionDraftAction,
   sendTestGiftCardAction,
+  startRecognitionThreadAction,
   syncRecognitionSourcesAction,
 } from "./actions";
 
 type Props = {
   view: RecognitionView;
   members: Member[];
+  storeName: string;
+  /** The shared Texas recognition channel; null until the operator sets it. */
+  channel: RecognitionChannel | null;
+  channels: RecognitionChannel[];
+  slackError: string | null;
+  draftsChannelName: string;
+  giftCardStore: boolean;
   giftCardsEnabled: boolean;
   squareProblem: string | null;
   senderEmail: string | null;
-  leadClickupUserId: string | null;
 };
 
 type Row = {
@@ -61,7 +71,7 @@ type Row = {
 const AUTO_SYNC_MS = 60 * 60_000;
 const SOURCE_LABEL: Record<WhyItem["source"], string> = {
   nomination: "Nomination",
-  running: "#running",
+  running: "Running channel",
   coverage: "Shift coverage",
 };
 
@@ -84,7 +94,7 @@ function shortDate(iso: string): string {
 
 function initialRows(view: RecognitionView, members: Member[]): Row[] {
   return view.winners.map((w) => {
-    const ledger = view.giftCards.filter((g) => g.clickup_user_id === w.match.userId);
+    const ledger = view.giftCards.filter((g) => g.recipient_id === w.match.userId);
     const member = members.find((m) => m.userId === w.match.userId);
     return {
       key: w.key,
@@ -117,50 +127,54 @@ function statusBadge(rows: GiftCardRow[]) {
 export function RecognitionEditor({
   view,
   members,
+  storeName,
+  channel,
+  channels,
+  slackError,
+  draftsChannelName,
+  giftCardStore,
   giftCardsEnabled,
   squareProblem,
   senderEmail,
-  leadClickupUserId,
 }: Props) {
   const router = useRouter();
   const { run, isPending, stage, error } = useConsoleAction();
   const [rows, setRows] = useState<Row[]>(() => initialRows(view, members));
-  const [emailedLine, setEmailedLine] = useState(true);
   const [postOverride, setPostOverride] = useState<string | null>(null);
   const [editingPost, setEditingPost] = useState(false);
   const [instruction, setInstruction] = useState("");
   const [drafting, setDrafting] = useState(false);
   const [confirmIssue, setConfirmIssue] = useState(false);
   const [confirmMark, setConfirmMark] = useState(false);
+  const [confirmPost, setConfirmPost] = useState(false);
+  const [confirmThread, setConfirmThread] = useState(false);
+  const [channelId, setChannelId] = useState(channel?.id ?? "");
+  const names = useMemo(() => Object.fromEntries(members.map((m) => [m.userId, m.username])), [members]);
   const autoSynced = useRef(false);
   const autoDrafted = useRef(false);
 
   const ledgerByUser = useMemo(() => {
     const map = new Map<string, GiftCardRow[]>();
-    for (const g of view.giftCards) map.set(g.clickup_user_id, [...(map.get(g.clickup_user_id) ?? []), g]);
+    for (const g of view.giftCards) map.set(g.recipient_id, [...(map.get(g.recipient_id) ?? []), g]);
     return map;
   }, [view.giftCards]);
 
-  const leadMention = useMemo(() => {
-    const lead = members.find((m) => m.userId === leadClickupUserId);
-    return lead ? mention({ clickupUserId: lead.userId, displayName: lead.username }) : null;
-  }, [members, leadClickupUserId]);
-
+  const cardsEmailed = giftCardsAllEmailed(view.giftCards, rows.length);
   const generatedPost = useMemo(
     () =>
       channelPost({
         awardMonth: view.awardMonth,
         winners: rows.map((r) => ({
           award: r.award,
-          clickupUserId: r.userId,
+          userId: r.userId,
           displayName: r.displayName,
           first: r.spoken,
           blurb: r.blurb,
         })),
-        giftCardsEmailed: emailedLine,
-        leadMention,
+        giftCardsEmailed: giftCardStore ? cardsEmailed : null,
+        leadMention: null,
       }),
-    [rows, emailedLine, leadMention, view.awardMonth],
+    [rows, cardsEmailed, giftCardStore, view.awardMonth],
   );
   const post = postOverride ?? generatedPost;
 
@@ -173,14 +187,16 @@ export function RecognitionEditor({
     return l.length > 0 && l.every((g) => g.status === "emailed" || g.status === "external");
   });
   const noneRecorded = rows.every((r) => !(r.userId && ledgerByUser.get(r.userId)?.length));
-  const issueBlocked = !giftCardsEnabled
+  const issueBlocked = !giftCardStore
+    ? `Gift cards are not set up for ${storeName}`
+    : !giftCardsEnabled
     ? "Gift cards are off — set CONSOLE_RECOGNITION_GIFT_CARDS=1"
     : squareProblem
       ? squareProblem
       : !senderEmail
         ? "No Gmail sender grant — run scripts/gmail_sender_grant.py"
         : missing.length
-          ? `Fill in ClickUp user + email for ${missing.map((m) => m.resultName).join(", ")}`
+          ? `Fill in Slack member + email for ${missing.map((m) => m.resultName).join(", ")}`
           : null;
 
   const lastSyncAt = view.lastSync?.finished_at ?? view.lastSync?.started_at ?? null;
@@ -188,13 +204,14 @@ export function RecognitionEditor({
   useEffect(() => {
     if (autoSynced.current) return;
     autoSynced.current = true;
+    if (!channel) return;
     const stale = !lastSyncAt || Date.now() - Date.parse(lastSyncAt) > AUTO_SYNC_MS;
     if (stale && view.lastSync?.status !== "running") {
-      void run(() => syncRecognitionSourcesAction("auto"), { saving: "Syncing ClickUp…" }).then((ack) => {
+      void run(() => syncRecognitionSourcesAction("auto"), { saving: "Syncing Slack…" }).then((ack) => {
         if (ack.ok) router.refresh();
       });
     }
-  }, [lastSyncAt, view.lastSync?.status, run, router]);
+  }, [channel, lastSyncAt, view.lastSync?.status, run, router]);
 
   function patch(key: string, p: Partial<Row>) {
     setRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...p } : r)));
@@ -208,7 +225,7 @@ export function RecognitionEditor({
   }
 
   async function onSync() {
-    const ack = await run(() => syncRecognitionSourcesAction("console"), { saving: "Syncing ClickUp…" });
+    const ack = await run(() => syncRecognitionSourcesAction("console"), { saving: "Syncing Slack…" });
     if (ack.ok) router.refresh();
   }
 
@@ -256,7 +273,7 @@ export function RecognitionEditor({
         markGiftCardsIssuedAction({
           awardMonth: view.awardMonth,
           recipients: rows.map((r) => ({
-            clickupUserId: r.userId ?? "",
+            recipientId: r.userId ?? "",
             award: r.award,
             displayName: r.displayName,
             first: r.first,
@@ -278,11 +295,28 @@ export function RecognitionEditor({
     );
   }
 
-  async function onDm() {
+  async function onDraft() {
     await run(
-      () => dmRecognitionDraftAction({ awardMonth: view.awardMonth, post, giftCardSummary: summaryLines() }),
-      { saving: "Sending draft DM…" },
+      () => sendRecognitionDraftAction({ awardMonth: view.awardMonth, post, giftCardSummary: summaryLines() }),
+      { saving: "Sending draft…" },
     );
+  }
+
+  async function onPost() {
+    setConfirmPost(false);
+    await run(() => postRecognitionInThreadAction({ awardMonth: view.awardMonth, post }), { saving: "Posting…" });
+    router.refresh();
+  }
+
+  async function onStartThread() {
+    setConfirmThread(false);
+    await run(() => startRecognitionThreadAction(view.awardMonth), { saving: "Checking the channel…" });
+    router.refresh();
+  }
+
+  async function onSaveChannel() {
+    await run(() => saveRecognitionChannelAction(channelId), { saving: "Saving…" });
+    router.refresh();
   }
 
   async function onIssue(resume: boolean) {
@@ -293,7 +327,7 @@ export function RecognitionEditor({
           awardMonth: view.awardMonth,
           resume,
           recipients: rows.map((r) => ({
-            clickupUserId: r.userId ?? "",
+            recipientId: r.userId ?? "",
             award: r.award,
             displayName: r.displayName,
             first: r.first,
@@ -305,7 +339,6 @@ export function RecognitionEditor({
         }),
       { saving: "Creating gift cards in Square…" },
     );
-    if (ack.ok) setEmailedLine(true);
     router.refresh();
   }
 
@@ -330,14 +363,52 @@ export function RecognitionEditor({
         </Badge>
         <span className="ml-auto flex items-center gap-2">
           <span className="text-xs">
-            ClickUp synced {ago(lastSyncAt)}
+            Slack synced {ago(lastSyncAt)}
             {view.lastSync?.status === "failed" ? " · last sync failed" : ""}
           </span>
-          <Button type="button" size="sm" variant="outline" className="min-h-9" disabled={isPending} onClick={() => void onSync()}>
+          <Button type="button" size="sm" variant="outline" className="min-h-9" disabled={isPending || !channel} onClick={() => void onSync()}>
             Sync now
           </Button>
         </span>
       </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Recognition channel</CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3 text-sm">
+          {!channel ? (
+            <p className="rounded-md border border-amber-300/60 bg-amber-50 px-3 py-2 text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/30 dark:text-amber-200">
+              Not set. Nothing is read, drafted or posted until you choose the Texas monthly-recognition channel.
+              Invite the Slack bot to it first; only channels it is in are listed.
+            </p>
+          ) : null}
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <Select value={channelId} onValueChange={(v) => v && setChannelId(v)}>
+              <SelectTrigger aria-label="Recognition channel" className="min-h-11 w-full max-w-md">
+                <SelectValue placeholder="Choose a channel…">
+                  {(value: string | null) => {
+                    const name = channels.find((c) => c.id === value)?.name ?? (value === channel?.id ? channel?.name : null);
+                    return name ? `#${name}` : "Choose a channel…";
+                  }}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {channels.map((c) => (
+                  <SelectItem key={c.id} value={c.id}>
+                    #{c.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Button type="button" variant="outline" className="min-h-11" disabled={isPending || !channelId || channelId === channel?.id} onClick={() => void onSaveChannel()}>
+              Save channel
+            </Button>
+          </div>
+          <p className="text-xs text-muted-foreground">Shared by both stores: one thread per store per month, opened automatically on the 1st.</p>
+          {slackError ? <p className="text-xs text-destructive">Couldn’t list Slack channels: {slackError}</p> : null}
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
@@ -353,7 +424,26 @@ export function RecognitionEditor({
               <span className="text-muted-foreground">· {view.thread.replies} replies</span>
             </p>
           ) : (
-            <p className="text-muted-foreground">No “{view.label.split(" ")[0]} Nominations” thread in #monthly-recognition yet.</p>
+            <div className="flex flex-col items-start gap-2">
+              <p className="text-muted-foreground">
+                No {storeName} thread for {view.label} {channel ? `in #${channel.name}` : "yet"}.
+              </p>
+              {channel && confirmThread ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>Post the thread opener to #{channel.name}? The channel will see it.</span>
+                  <Button type="button" className="min-h-11" disabled={isPending} onClick={() => void onStartThread()}>
+                    Confirm
+                  </Button>
+                  <Button type="button" variant="outline" className="min-h-11" onClick={() => setConfirmThread(false)}>
+                    Cancel
+                  </Button>
+                </div>
+              ) : channel ? (
+                <Button type="button" variant="outline" className="min-h-11" disabled={isPending} onClick={() => setConfirmThread(true)}>
+                  Start {view.label} thread
+                </Button>
+              ) : null}
+            </div>
           )}
           {view.resultsUrl ? (
             <p>
@@ -362,12 +452,12 @@ export function RecognitionEditor({
                 posted {view.resultsAt ? shortDate(view.resultsAt) : ""}
               </a>{" "}
               <Badge variant="secondary" className="font-normal">
-                {view.resultsSource === "thread-reply" ? "thread reply" : view.resultsSource === "channel" ? "channel post" : "weekly update"}
+                thread reply
               </Badge>
             </p>
           ) : (
             <p className="text-muted-foreground">
-              No results line yet — post e.g. “MVP → Name / High Five → Name” in the thread, then Sync now.
+              No results line yet — reply in the thread, e.g. “MVP → @Name” and “High Five → @Name”, then Sync now.
             </p>
           )}
         </CardContent>
@@ -389,7 +479,7 @@ export function RecognitionEditor({
                   {r.displayName}
                 </CardTitle>
                 <p className="text-xs text-muted-foreground">
-                  Results said “{r.resultName}” · ClickUp match: {w.match.how}
+                  Results said “{r.resultName}” · Slack match: {w.match.how}
                   {w.rosterName ? ` · payroll ${w.rosterName}` : ""}
                 </p>
               </div>
@@ -406,7 +496,7 @@ export function RecognitionEditor({
 
               {!r.userId ? (
                 <div className="flex flex-col gap-1.5">
-                  <Label>ClickUp member</Label>
+                  <Label>Slack member</Label>
                   <Select value={r.userId ?? ""} onValueChange={(v) => v && pickMember(r.key, v)}>
                     <SelectTrigger className="min-h-11 w-full max-w-md">
                       <SelectValue placeholder="Choose who this is…" />
@@ -461,7 +551,7 @@ export function RecognitionEditor({
                   <Badge variant="outline" className="font-normal">
                     {drafting && r.blurbSource === "template"
                       ? "Drafting…"
-                      : { gemini: "Drafted from ClickUp", template: "Template", edited: "Edited" }[r.blurbSource]}
+                      : { gemini: "Drafted from Slack", template: "Template", edited: "Edited" }[r.blurbSource]}
                   </Badge>
                 </div>
                 <textarea
@@ -478,7 +568,7 @@ export function RecognitionEditor({
               <details className="group rounded-md border bg-muted/20">
                 <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3 text-sm font-medium hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                   <span>
-                    Context from ClickUp · {peopleItems.length} messages
+                    Context from Slack · {peopleItems.length} messages
                   </span>
                   <span className="text-xs text-muted-foreground group-open:hidden">Show</span>
                   <span className="hidden text-xs text-muted-foreground group-open:inline">Hide</span>
@@ -520,7 +610,7 @@ export function RecognitionEditor({
         <>
           <Card>
             <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
-              <CardTitle className="text-base">Team post · DM&apos;d to you to forward</CardTitle>
+              <CardTitle className="text-base">Team post</CardTitle>
               <Button
                 type="button"
                 size="sm"
@@ -533,10 +623,13 @@ export function RecognitionEditor({
               </Button>
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
-              <label className="flex min-h-11 items-center gap-2 text-sm">
-                <input type="checkbox" className="size-4 accent-primary" checked={emailedLine} onChange={(e) => { setEmailedLine(e.target.checked); setPostOverride(null); }} />
-                <span>Say gift cards were emailed (otherwise “reach out to your shift lead to collect”)</span>
-              </label>
+              {giftCardStore && (
+                <p className="text-sm text-muted-foreground">
+                  {cardsEmailed
+                    ? "Every winner’s gift cards were emailed, so the message says so."
+                    : "The message says gift cards were emailed only once every winner’s cards have been emailed here. Until then it asks them to collect from their shift lead."}
+                </p>
+              )}
               {editingPost ? (
                 <>
                   <textarea
@@ -546,12 +639,12 @@ export function RecognitionEditor({
                     onChange={(e) => setPostOverride(e.target.value)}
                   />
                   <p className="text-xs text-muted-foreground">
-                    <code>[@Name](#user_mention#…)</code> is ClickUp&apos;s mention markup — it shows up as a clickable @mention in ClickUp. Keep it intact.
+                    <code>&lt;@U…&gt;</code> is Slack&apos;s mention markup — it shows as an @mention. Keep it intact.
                   </p>
                 </>
               ) : (
                 <div className="whitespace-pre-wrap rounded-md border bg-muted/20 px-4 py-3 text-sm leading-relaxed">
-                  {previewSegments(post).map((s, i) =>
+                  {previewSegments(post, names).map((s, i) =>
                     s.mention ? (
                       <span key={i} className="rounded bg-primary/10 px-1 font-medium text-primary">
                         {s.text}
@@ -599,13 +692,13 @@ export function RecognitionEditor({
                   disabled={drafting}
                   onClick={() => void draftBlurbs()}
                 >
-                  {drafting ? "Drafting “why” from ClickUp…" : "Redraft “why” from ClickUp"}
+                  {drafting ? "Drafting “why” from Slack…" : "Redraft “why” from Slack"}
                 </button>
               </div>
             </CardContent>
           </Card>
 
-          <Card>
+          <Card className={giftCardStore ? undefined : "hidden"}>
             <CardHeader>
               <CardTitle className="text-base">Gift cards</CardTitle>
             </CardHeader>
@@ -649,8 +742,8 @@ export function RecognitionEditor({
                 </table>
               </div>
               <p className="text-xs text-muted-foreground">
-                Digital cards at the Austin Square location, emailed from {senderEmail ?? "— (no sender grant)"}. Square documents a
-                2.5% load fee on US gift cards, deducted from payouts. The recap lands in your ClickUp DM.
+                Digital cards at the {storeName} Square location, emailed from {senderEmail ?? "— (no sender grant)"}. Square documents a
+                2.5% load fee on US gift cards, deducted from payouts. The recap lands in #{draftsChannelName}.
               </p>
               {issueBlocked ? <p className="text-xs text-destructive">{issueBlocked}</p> : null}
 
@@ -725,16 +818,51 @@ export function RecognitionEditor({
           </Card>
 
           <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" className="min-h-11" disabled={isPending || drafting} onClick={() => void onDm()}>
-              DM me the post to forward
+            <Button type="button" variant="outline" className="min-h-11" disabled={isPending || drafting || !channel} onClick={() => void onDraft()}>
+              Send draft to #{draftsChannelName}
             </Button>
-            <span className="text-xs text-muted-foreground">
-              Two ClickUp DMs: the gift-card summary, then the post on its own so you can forward it.
-            </span>
+            {confirmPost ? (
+              <>
+                <span className="text-sm">Post this in the {storeName} thread in #{channel?.name}? The channel will see it.</span>
+                <Button type="button" className="min-h-11" disabled={isPending} onClick={() => void onPost()}>
+                  Confirm post
+                </Button>
+                <Button type="button" variant="outline" className="min-h-11" onClick={() => setConfirmPost(false)}>
+                  Cancel
+                </Button>
+              </>
+            ) : (
+              <Button type="button" className="min-h-11" disabled={isPending || drafting || !view.thread} onClick={() => setConfirmPost(true)}>
+                Post in the {storeName} thread
+              </Button>
+            )}
           </div>
         </>
       ) : (
-        <p className="text-sm text-muted-foreground">No winners for {view.label} yet.</p>
+        <>
+          <p className="text-sm text-muted-foreground">No winners for {view.label} yet.</p>
+          {view.giftCards.length ? (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Recorded gift cards</CardTitle>
+              </CardHeader>
+              <CardContent className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <tbody>
+                    {view.giftCards.map((g) => (
+                      <tr key={g.idempotency_key} className="border-b last:border-0">
+                        <td className="py-2 pr-3">{`${g.recipient_first ?? ""} ${g.recipient_last ?? ""}`.trim()}</td>
+                        <td className="py-2 pr-3">{g.award}</td>
+                        <td className="py-2 pr-3 text-right tabular-nums">{dollars(g.amount_cents)}</td>
+                        <td className="py-2">{g.status}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </CardContent>
+            </Card>
+          ) : null}
+        </>
       )}
 
       {(stage || error) && (

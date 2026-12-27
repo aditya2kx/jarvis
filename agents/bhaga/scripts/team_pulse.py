@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Team pulse automation — ClickUp motivating leaderboard posts (Issue #216).
+"""Team pulse automation — motivating leaderboard posts to the store's Slack (Issue #216).
 
-Composable, day-gated, idempotent. Default destination is a ClickUp DM to the
-operator; promote to the group channel via Operator Console when ready.
+Composable, day-gated, idempotent. Posts go to the store profile's Slack drafts
+channel unless the operator picks another destination in the Operator Console.
 
 CLI:
   BHAGA_DATASTORE=bigquery python3 -m agents.bhaga.scripts.team_pulse --dry-run
@@ -17,18 +17,16 @@ import datetime
 import json
 import logging
 import pathlib
+import re
 import sys
 from collections import defaultdict
-from typing import Any
+from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
 logger = logging.getLogger(__name__)
 
 AUTOMATION_ID = "team-pulse"
 DEFAULT_STORE = "palmetto"
-DEFAULT_WORKSPACE_ID = "9017956545"
-DEFAULT_CHANNEL_ID = "8cr6661-737"  # running-austin-palmetto
-DEFAULT_DM_USER_ID = "198109189"  # Aditya Parikh
 DEFAULT_TZ = "America/Chicago"
 # Python weekday: Mon=0 … Sun=6 → Tue/Thu/Sun
 DEFAULT_DAYS = [1, 3, 6]
@@ -47,21 +45,20 @@ DAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 STORE_PROFILES = pathlib.Path(__file__).resolve().parents[1] / "knowledge-base" / "store-profiles"
 
 
-def slack_profile(store: str) -> dict | None:
-    """The store profile's ``slack`` block — set for stores whose crew chat is Slack (Houston)."""
+def slack_profile(store: str) -> dict:
+    """The store profile's ``slack`` block: the crew chat every automation posts to."""
     path = STORE_PROFILES / f"{store}.json"
-    return json.loads(path.read_text()).get("slack") if path.exists() else None
+    slack = json.loads(path.read_text()).get("slack") if path.exists() else None
+    if not slack:
+        raise RuntimeError(f"store profile {store!r} has no slack block ({path.name})")
+    return slack
 
 
 def chat_defaults(store: str, channel_key: str) -> dict:
-    """Seed destination fields: ClickUp DM for Austin, the Slack drafts channel for a Slack store."""
+    """Seed destination fields: always a draft in the store's Slack drafts channel."""
     slack = slack_profile(store)
-    if not slack:
-        return {"destination": "dm", "channel_id": DEFAULT_CHANNEL_ID,
-                "dm_user_id": DEFAULT_DM_USER_ID, "workspace_id": DEFAULT_WORKSPACE_ID}
-    return {"destination": "slack_drafts" if slack.get("drafts_channel") else "slack_dm",
-            "channel_id": slack[channel_key]["id"],
-            "dm_user_id": slack["operator_user_id"], "workspace_id": slack["team_id"]}
+    return {"destination": "slack_drafts", "channel_id": slack[channel_key]["id"],
+            "dm_user_id": slack.get("operator_user_id", ""), "workspace_id": slack["team_id"]}
 
 
 def time_of_day_greeting(
@@ -85,8 +82,6 @@ def apply_greeting_wording(
     template: str, now: datetime.datetime | None = None
 ) -> str:
     """Fill ``{greeting}``; rewrite legacy Good Morning/Afternoon/Evening."""
-    import re
-
     greeting = time_of_day_greeting(now)
     t = template.replace("{greeting}", greeting) if "{greeting}" in template else template
     return re.sub(r"\bGood (Morning|Afternoon|Evening)\b", greeting, t, flags=re.I)
@@ -115,7 +110,6 @@ def apply_pay_cycle_wording(template: str, *, is_current: bool = True,
 
     t = template.replace("{pay_cycle}", label) if "{pay_cycle}" in template else template
     if not is_current:
-        import re
         t = re.sub(r"\bcurrent pay cycle's\b", f"{label}'s", t, flags=re.I)
         t = re.sub(r"\bcurrent pay cycle\b", label, t, flags=re.I)
     return t
@@ -152,7 +146,7 @@ def accept_varied_copy(text: str, leaderboard_md: str) -> tuple[str, bool]:
         return "", False
     if t.count(lb) != 1:
         return "", False
-    # Draft separators like the 2026-08-08 triple-variation ClickUp post.
+    # Draft separators like the 2026-08-08 triple-variation post.
     for line in t.splitlines():
         if line.strip() == "---":
             return "", False
@@ -185,7 +179,7 @@ def vary_motivational_copy(
         f"{model}:generateContent?key={tok}"
     )
     prompt = (
-        "You rewrite a short ClickUp team chat message for a smoothie shop.\n"
+        "You rewrite a short team chat message for a smoothie shop.\n"
         "Rules:\n"
         "1. Keep the LEADERBOARD block below EXACTLY character-for-character — "
         "do not change names, dollars, bullets, or markdown.\n"
@@ -246,8 +240,11 @@ def format_money(amount: float | int | str) -> str:
     return f"${v:.2f}"
 
 
-def format_leaderboard(rows: list[dict]) -> str:
-    """Group employees by total_bonus descending; skip zero/empty."""
+def format_leaderboard(rows: list[dict], label: Callable[[str], str] | None = None) -> str:
+    """Group employees by total_bonus descending; skip zero/empty.
+
+    ``label`` turns a payroll name into what is shown (a Slack @mention); bold name otherwise.
+    """
     by_amount: dict[float, list[str]] = defaultdict(list)
     for r in rows:
         try:
@@ -256,10 +253,10 @@ def format_leaderboard(rows: list[dict]) -> str:
             continue
         if amt <= 0:
             continue
-        name = display_name(str(r.get("employee") or ""))
-        if not name:
+        employee = str(r.get("employee") or "")
+        if not display_name(employee):
             continue
-        by_amount[amt].append(name)
+        by_amount[amt].append(label(employee) if label else f"**{display_name(employee)}**")
 
     if not by_amount:
         return "_No review bonuses credited in the current open pay period yet._"
@@ -272,14 +269,14 @@ def format_leaderboard(rows: list[dict]) -> str:
         top = i == 0
         if len(names) == 1:
             verb = f"leading with {money}" if top else f"at {money}"
-            lines.append(f"*   **{names[0]}** {verb}.")
+            lines.append(f"*   {names[0]} {verb}.")
         elif len(names) == 2:
             verb = f"leading with {money} each" if top else f"at {money} each"
-            lines.append(f"*   **{names[0]}** and **{names[1]}** {verb}.")
+            lines.append(f"*   {names[0]} and {names[1]} {verb}.")
         else:
-            head = ", ".join(f"**{n}**" for n in names[:-1])
+            head = ", ".join(names[:-1])
             verb = f"leading with {money} each" if top else f"at {money} each"
-            lines.append(f"*   {head}, and **{names[-1]}** {verb}.")
+            lines.append(f"*   {head}, and {names[-1]} {verb}.")
     return "\n".join(lines)
 
 
@@ -360,6 +357,8 @@ def fetch_open_leaderboard(store: str = DEFAULT_STORE) -> list[dict]:
           SELECT period_start, period_end
           FROM {fq('model_review_bonus_period')}
           WHERE is_open = TRUE
+            -- the flag is only refreshed when reviews are processed
+            AND period_end >= CURRENT_DATE('America/Chicago')
           ORDER BY period_start DESC
           LIMIT 1
         )
@@ -432,35 +431,53 @@ def record_post(
     )
 
 
-def resolve_target_channel(cfg: dict, store: str = DEFAULT_STORE) -> tuple[str, str]:
-    """Return (destination, channel_id) ready for ``send``."""
-    from skills.clickup_chat import ensure_dm_channel
+_SLACK_USER_ID = re.compile(r"^[UW][A-Z0-9]{6,}$")
+
+
+def resolve_target_channel(cfg: dict, store: str = DEFAULT_STORE,
+                           channel_key: str = "running_channel") -> tuple[str, str]:
+    """Return (destination, channel_id) ready for ``send``.
+
+    A crew channel is used only when the saved destination is ``slack_channel``, and it
+    is always the store profile's ``channel_key`` channel, never a saved channel id.
+    Every other value (including rows saved before the move to Slack) is a draft.
+    """
     from skills.slack_chat import open_dm
 
-    dest = (cfg.get("destination") or "dm").strip().lower()
-    workspace = str(cfg.get("workspace_id") or DEFAULT_WORKSPACE_ID)
+    slack = slack_profile(store)
+    dest = str(cfg.get("destination") or "").strip().lower()
     if dest == "slack_channel":
-        return dest, str(cfg["channel_id"])
-    if dest == "slack_drafts":
-        return dest, str(slack_profile(store)["drafts_channel"]["id"])
+        return dest, str(slack[channel_key]["id"])
     if dest == "slack_dm":
-        return dest, open_dm(str(cfg["dm_user_id"]))
-    if dest == "channel":
-        cid = str(cfg.get("channel_id") or DEFAULT_CHANNEL_ID)
-        return "channel", cid
-    dm_user = str(cfg.get("dm_user_id") or DEFAULT_DM_USER_ID)
-    ch = ensure_dm_channel([dm_user], team_id=workspace)
-    return "dm", str(ch["id"])
+        user = str(cfg.get("dm_user_id") or "")
+        if _SLACK_USER_ID.match(user):
+            return dest, open_dm(user)
+    return "slack_drafts", str(slack["drafts_channel"]["id"])
 
 
-def send(dest: str, channel_id: str, content: str, workspace: str) -> str:
-    """Post through Slack or ClickUp by destination; returns the message id."""
-    from skills.clickup_chat import post_message
-    from skills.slack_chat import post_message as slack_post
+def send(channel_id: str, content: str) -> str:
+    """Post to Slack; returns the message id."""
+    from skills.slack_chat import post_message
 
-    if dest.startswith("slack_"):
-        return str(slack_post(channel_id, content).get("id") or "")
-    return str(post_message(channel_id, content, team_id=workspace).get("id") or "")
+    return str(post_message(channel_id, content).get("id") or "")
+
+
+def _slack_labeller(store: str) -> Callable[[str], str] | None:
+    """Payroll name → Slack @mention: the account saved in Store Tasks, else a name match.
+    None (bold names) when neither list can be read."""
+    from skills.slack_chat import list_members
+    from skills.slack_chat.accounts import saved_accounts
+    from skills.slack_chat.match import mention_for
+
+    accounts = saved_accounts(store)
+    try:
+        members = list_members()
+    except Exception as exc:  # noqa: BLE001 — the post still goes out
+        logger.warning("team_pulse: Slack members unavailable: %s", exc)
+        members = []
+    if not members and not accounts:
+        return None
+    return lambda employee: mention_for(employee, members, accounts)
 
 
 def run_team_pulse(
@@ -500,7 +517,14 @@ def run_team_pulse(
         return {"status": "skipped", "reason": msg, "post_date_ct": post_date.isoformat()}
 
     rows = fetch_open_leaderboard(store)
-    leaderboard = format_leaderboard(rows)
+    if not dry_run and not any(float(r.get("total_bonus") or 0) > 0 for r in rows):
+        from agents.bhaga.scripts.review_source import CONNECTED
+
+        why = "" if CONNECTED else " (no review source connected: docs/google-reviews-source.md)"
+        msg = f"skip: no review bonuses this pay period{why}; an empty leaderboard is not posted"
+        logger.info("team_pulse: %s", msg)
+        return {"status": "skipped", "reason": msg, "post_date_ct": post_date.isoformat()}
+    leaderboard = format_leaderboard(rows, _slack_labeller(store))
     base = compose_message(str(cfg.get("template") or DEFAULT_TEMPLATE), leaderboard)
     content, varied = vary_motivational_copy(base, leaderboard)
 
@@ -515,8 +539,7 @@ def run_team_pulse(
         }
 
     dest, channel_id = resolve_target_channel(cfg, store)
-    workspace = str(cfg.get("workspace_id") or DEFAULT_WORKSPACE_ID)
-    message_id = send(dest, channel_id, content, workspace)
+    message_id = send(channel_id, content)
     record_post(
         store=store,
         post_date_ct=post_date,

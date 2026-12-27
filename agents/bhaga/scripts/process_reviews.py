@@ -1,45 +1,28 @@
 #!/usr/bin/env python3
-"""BHAGA Google review processor — fetch from ClickUp, allocate bonuses.
+"""BHAGA Google review processor — allocate review bonuses.
 
 End-to-end flow:
-    1. Read `last_processed_ts_ms` from BHAGA Review Raw sheet's config tab.
-       (Source-of-truth for incremental fetches.)
-    2. Fetch new messages from ClickUp channel #running-austin-palmetto
-       via skills/clickup_chat (REST direct, PAT in Keychain).
-    3. For each message that starts with "### Google Review":
-         a. Parse structured fields (post time, rating, reviewer, comment).
-         b. If unparseable -> log to `unparseable` tab.
-         c. Else: determine shift_date + on-shift employees per these rules:
-              - If post-time is within an active punch -> in-hours mode.
-              - Else -> "last shift" mode (most recent punch before post).
-            For named-shoutouts: scan the comment for first-names of any
-            employee who worked ANY punch on shift_date (whole-day search).
-         d. Apply exclusions (permanent + training_through). Excluded
-            employees get $0 (no redistribution — review bonus is per-person,
-            not a pool).
-         e. Compute bonuses (updated 2026-05-17):
-              - Shoutout reviews (named non-empty): ONLY the named
-                people get $20 each. Shoutouts OVERRIDE exclusions —
-                if a customer names a manager (e.g. Lindsay) or a
-                trainee (e.g. Juan, Emely), they still earn the $20.
-                Other shift members not named earn nothing.
-              - No-shoutout 5★ reviews: every non-excluded shift
-                member gets $10 base. Permanent and training
-                exclusions DO apply here.
-    4. Append parsed reviews to `reviews` tab (idempotent by review_id).
-    5. Rebuild `review_bonus_period` tab on the Model sheet — per-employee
-       per-payroll-cycle rollup that joins naturally with tip_alloc_period.
-    6. Update config tab high-water marks.
-    7. Send Slack summary (success or anomaly alert).
+    1. High-water mark = latest ``post_ts_ct`` in BQ ``google_reviews``.
+    2. Fetch newer reviews from ``review_source.fetch_new_reviews`` (the Google
+       Business Profile seam; nothing is connected yet).
+    3. No new reviews -> stop: no BQ, Sheet or Slack writes, exit 0. Stored reviews
+       and past bonuses are never touched.
+    4. For each new review: find the shift and on-shift team from ADP punches
+       (in-hours post -> that shift, else the last shift before it), match named
+       shoutouts, apply permanent + training exclusions and compute bonuses:
+         - posted on/after 2026-06-08: a $20 pool split among in-hours, non-excluded
+           members of the shift;
+         - earlier: $20 to each named person (overrides exclusions), else $10 base
+           to each non-excluded shift member.
+    5. Upsert ``google_reviews`` (idempotent by review_id), rebuild
+       ``model_review_bonus_period`` + the Model ``review_bonus_period`` tab, and
+       send the Slack summary.
 
-INCREMENTAL CONTRACT:
-    The Review Raw sheet's config tab is the source of truth for what we've
-    already processed. Never re-credits the same review_id twice. For an
-    explicit backfill from a specific date, use --since YYYY-MM-DD.
+``--rebuild`` recomputes the period rollup from stored reviews with no new input.
 
 CLI:
     python3 -m agents.bhaga.scripts.process_reviews --store palmetto
-    python3 -m agents.bhaga.scripts.process_reviews --store palmetto --since 2026-05-11
+    python3 -m agents.bhaga.scripts.process_reviews --store palmetto --since 2026-10-30
     python3 -m agents.bhaga.scripts.process_reviews --store palmetto --dry-run --no-slack
 """
 
@@ -82,19 +65,13 @@ from skills.bhaga_config.dates import (  # noqa: E402
     coerce_iso_date,
 )
 from skills.tip_ledger_writer import read_raw_adp_punches  # noqa: E402
-from skills.clickup_chat import fetch_messages  # noqa: E402
+from agents.bhaga.scripts import review_source  # noqa: E402
 
 PROJECT_ROOT = pathlib.Path(__file__).resolve().parents[3]
 STORE_PROFILES = PROJECT_ROOT / "agents" / "bhaga" / "knowledge-base" / "store-profiles"
 DOWNLOADS = PROJECT_ROOT / "extracted" / "downloads"
 CT = ZoneInfo("America/Chicago")
 SHEETS_API = "https://sheets.googleapis.com/v4"
-
-# Source channel for the auto-posted reviews. Hardcoded because there's only
-# ever one. If the channel id ever changes, update both places consistently.
-REVIEW_CHANNEL_ID = "8cr6661-737"
-REVIEW_CHANNEL_NAME = "running-austin-palmetto"
-CLICKUP_TEAM_ID = "9017956545"
 
 # Bonus dollar amounts (matches the May 11 announcement examples; the "$5"
 # in the announcement header text is treated as a typo per user confirmation).
@@ -121,15 +98,6 @@ MODEL_CFG_NAMED_BONUS = "review_named_bonus_dollars"
 # Pool-model config keys (effective 2026-06-08).
 MODEL_CFG_POOL_EFFECTIVE = "review_pool_effective_date"
 MODEL_CFG_POOL_DOLLARS = "review_pool_dollars"
-
-# Marker that identifies an automated review post in the channel.
-REVIEW_HEADER = "### Google Review"
-
-# Word -> star count for the Rating field (covers both casing variants seen).
-RATING_WORDS = {
-    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
-}
-
 
 # ── Profile + sheet helpers ──────────────────────────────────────────
 
@@ -237,159 +205,67 @@ def _read_training_excluded(spreadsheet_id: str, token: str) -> dict[str, dateti
     return out
 
 
-# ── Review message parsing ────────────────────────────────────────────
+# ── Review records ────────────────────────────────────────────────────
 
 
-_FIELD_RE = re.compile(
-    r"^\*\s+\*\*(?P<key>[^:*]+?):\*\*\s*(?P<val>.*?)$",
-    re.MULTILINE,
-)
-
-
-def _extract_fields(content: str) -> dict[str, str]:
-    """Parse `*   **<key>:** <value>` blocks where the value may span multiple lines.
-
-    The ClickUp review-poster sometimes formats reviews like:
-
-        *   **Comment:** Great bowl choices! I loved it
-
-        Thank you Emily, Miles and Lavette. Really sweet girls
-
-        *   **Google Reviews Page:** [...]
-
-    The single-line `_FIELD_RE` would capture only "Great bowl choices! I loved it"
-    and drop the second paragraph (where the named-shoutouts live!). This
-    function instead finds each field-marker and treats the value as the span
-    from that marker to the NEXT field-marker (or end of message), with
-    blank-line and stray-* stripping.
-    """
-    matches = list(_FIELD_RE.finditer(content))
-    out: dict[str, str] = {}
-    for i, m in enumerate(matches):
-        key = m.group("key").strip().lower()
-        first_line_val = m.group("val").strip()
-        start = m.end()
-        end = matches[i + 1].start() if i + 1 < len(matches) else len(content)
-        continuation = content[start:end]
-        # Strip stray markdown bullets / horizontal rules on continuation lines
-        # so we don't pollute the captured value.
-        cont_lines = [
-            ln.strip() for ln in continuation.split("\n")
-            if ln.strip() and not ln.strip().startswith(("---", "===", "***"))
-        ]
-        if first_line_val:
-            parts = [first_line_val] + cont_lines
-        else:
-            parts = cont_lines
-        out[key] = " ".join(p for p in parts if p).strip()
-    return out
-
-
-def _is_review_message(content: str) -> bool:
-    """A message is a candidate review if it starts with the standard header."""
-    return content.lstrip().startswith(REVIEW_HEADER)
-
-
-def _is_held_back_review(content: str, ts_ms: int, window_end_ts_ms: int) -> bool:
-    """True iff a message is a genuine review posted after end-of-day CT on
-    data_window_end (so it is held back, not operational chatter).
-
-    The held-back counter must only count actual review-bot posts — the ClickUp
-    channel also carries duty checklists, package photos, and team messages that
-    must never inflate the counter (2026-06-25 incident: 11 chatter posts on both
-    6/24 and 6/25 triggered HELD-BACK: 11 when 0 real reviews were deferred).
-    """
-    return _is_review_message(content) and ts_ms > window_end_ts_ms
-
-
-def count_held_back(msgs: list[dict], window_end_ts_ms: int) -> int:
-    """Return the number of genuine reviews in msgs posted after window_end_ts_ms.
-
-    Extracted from the message loop so tests can exercise the actual counter
-    logic (including the guard ordering) without running all of main(). The
-    production loop calls this indirectly via _is_held_back_review at the same
-    site that used to contain the ordering bug.
-
-    A message is counted iff it is a genuine review-bot post (_is_review_message)
-    AND its timestamp exceeds window_end_ts_ms (_is_held_back_review). Operational
-    chatter does NOT count regardless of timestamp.
-    """
-    count = 0
-    for m in msgs:
-        ts_ms = m.get("date") or 0
-        content = m.get("content") or ""
-        if not _is_review_message(content):
-            continue
-        if _is_held_back_review(content, ts_ms, window_end_ts_ms):
-            count += 1
-    return count
-
-
-def parse_review_message(
-    *, message_id: str, post_ts_ms: int, content: str,
-) -> Optional[dict]:
-    """Parse a ClickUp review-bot post into structured fields.
-
-    Returns a dict on success, or None if any required field is missing
-    (caller should route that message to the unparseable tab).
-    """
-    fields = _extract_fields(content)
-
-    time_str = fields.get("time of comment")
-    rating_str = fields.get("rating")
-    reviewer = fields.get("commented by")
-    comment = fields.get("comment", "").strip()
-    # Either label has been seen; accept both.
-    url_field = fields.get("google reviews page") or fields.get("google review") or ""
-
-    if not (time_str and rating_str and reviewer):
+def review_from_record(record: dict) -> Optional[dict]:
+    """Normalise one ``review_source`` record; None when a required field is missing."""
+    reviewer = str(record.get("reviewer") or "").strip()
+    comment = str(record.get("comment") or "").strip()
+    try:
+        post_dt = datetime.datetime.fromisoformat(str(record.get("posted_at") or "").replace("Z", "+00:00"))
+        rating = int(record.get("rating") or 0)
+    except ValueError:
         return None
-
-    # Parse "May 16, 2026 7:27 PM CT" -> aware datetime in CT.
-    cleaned_time = time_str.replace(" CT", "").strip()
-    post_dt_ct: Optional[datetime.datetime] = None
-    for fmt in ("%B %d, %Y %I:%M %p", "%b %d, %Y %I:%M %p", "%B %d, %Y %H:%M"):
-        try:
-            naive = datetime.datetime.strptime(cleaned_time, fmt)
-            post_dt_ct = naive.replace(tzinfo=CT)
-            break
-        except ValueError:
-            continue
-    if post_dt_ct is None:
-        # If the bot's timestamp doesn't parse, fall back to the ClickUp post
-        # epoch (still timezone-correct). Log it but don't drop the review.
-        post_dt_ct = datetime.datetime.fromtimestamp(post_ts_ms / 1000, tz=CT)
-
-    rating_token = rating_str.split()[0].strip().lower()
-    rating = RATING_WORDS.get(rating_token)
-    if rating is None:
-        digits = "".join(c for c in rating_str if c.isdigit())
-        rating = int(digits) if digits else None
-
-    # Strip a markdown link wrapper from the URL if present:
-    # "[Open Google Reviews](https://...)" -> "https://..."
-    url_match = re.search(r"\(([^)]+)\)", url_field)
-    review_url = url_match.group(1) if url_match else url_field.strip()
-
-    # Stable review_id: hash post_ts + reviewer + comment-prefix.
-    # Survives the same review being posted twice via different ClickUp
-    # message ids (which would happen if the upstream automation re-fires).
+    if post_dt.tzinfo is None or not reviewer or not 1 <= rating <= 5:
+        return None
+    post_dt_ct = post_dt.astimezone(CT)
+    # Stable id: survives the same review being delivered twice.
     review_id = hashlib.sha1(
         f"{post_dt_ct.isoformat()}|{reviewer}|{comment[:64]}".encode("utf-8")
     ).hexdigest()[:16]
-
     return {
         "review_id": review_id,
-        "clickup_message_id": message_id,
-        "post_ts_ms": post_ts_ms,
+        "post_ts_ms": int(post_dt_ct.timestamp() * 1000),
         "post_dt_ct": post_dt_ct,
         "post_date_ct": post_dt_ct.date(),
         "post_time_ct": post_dt_ct.strftime("%H:%M"),
         "rating": rating,
         "reviewer": reviewer,
         "comment": comment,
-        "review_url": review_url,
+        "review_url": str(record.get("review_url") or "").strip(),
     }
+
+
+# Reviews stored before the source changed carry a slightly different post time, so a
+# backfill also matches on who wrote what within this many days.
+_DUPLICATE_DAYS = 2
+
+
+def drop_stored(reviews: list[dict], stored: list[dict]) -> list[dict]:
+    """Reviews not already in ``google_reviews`` (by id, or same reviewer + comment + date)."""
+    ids = {str(r.get("review_id") or "") for r in stored}
+    by_text: dict[tuple[str, str], list[datetime.date]] = {}
+    for r in stored:
+        try:
+            day = datetime.date.fromisoformat(str(r.get("post_date_ct") or "")[:10])
+        except ValueError:
+            continue
+        key = (str(r.get("reviewer") or "").strip().lower(), str(r.get("comment") or "").strip()[:64].lower())
+        by_text.setdefault(key, []).append(day)
+    fresh = []
+    for r in reviews:
+        key = (r["reviewer"].lower(), r["comment"][:64].lower())
+        near = any(abs((r["post_date_ct"] - d).days) <= _DUPLICATE_DAYS for d in by_text.get(key, []))
+        if r["review_id"] not in ids and not near:
+            fresh.append(r)
+    return fresh
+
+
+def _stored_review_keys() -> list[dict]:
+    return [dict(r) for r in read_query(
+        f"SELECT review_id, post_date_ct, reviewer, comment FROM {fq('google_reviews')}"
+    )]
 
 
 # ── Shift assignment + name resolution ────────────────────────────────
@@ -774,12 +650,7 @@ REVIEW_HEADER_ROW = [
     "comment", "named_baristas", "named_status", "shift_date_credited",
     "shift_assignment_reason", "shift_members", "trainees_on_shift",
     "named_credit_each", "base_credit_each", "total_bonus",
-    "review_url", "clickup_message_id", "ingested_at_utc",
-]
-
-UNPARSEABLE_HEADER_ROW = [
-    "clickup_message_id", "post_ts_ms", "post_dt_ct", "content_preview",
-    "ingested_at_utc",
+    "review_url", "source_message_id", "ingested_at_utc",
 ]
 
 REVIEW_PERIOD_HEADER_ROW = [
@@ -840,7 +711,7 @@ def build_review_row(rec: dict) -> list:
         base_credit_display,
         rec.get("total_bonus_dollars", 0),
         rec.get("review_url", ""),
-        rec.get("clickup_message_id", ""),
+        rec.get("source_message_id", ""),
         rec.get("ingested_at_utc", ""),
     ]
 
@@ -964,32 +835,13 @@ def rebuild_review_bonus_period(
 # ── Main orchestration ───────────────────────────────────────────────
 
 
-def fetch_review_messages(
-    *,
-    since_ts_ms: int,
-    max_pages: int = 40,
-) -> list[dict]:
-    """Fetch review messages from ClickUp (stateless, no Sheets dependency).
-
-    Returns raw ClickUp message dicts. Safe to call from a background thread
-    during parallel data gathering — no Google Sheets or profile I/O. The
-    orchestrator's ``_run_review_fetch`` thread calls this, caches the result
-    to JSON, and later passes that file to ``main`` via ``--prefetched-messages``.
-    """
-    return fetch_messages(
-        REVIEW_CHANNEL_ID, team_id=CLICKUP_TEAM_ID,
-        since_ts_ms=since_ts_ms, max_pages=max_pages,
-    )
-
-
 def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--store", default="palmetto")
     cli.add_argument(
         "--since", default=None,
-        help="Override start date for fetch (YYYY-MM-DD). Default: read "
-             "last_processed_ts_ms from Review Raw config tab; if missing, "
-             "use the bonus_start_date (2026-05-11).",
+        help="Override start date for fetch (YYYY-MM-DD). Default: the latest "
+             "stored review; if none, the bonus_start_date (2026-05-11).",
     )
     cli.add_argument(
         "--until", default=None,
@@ -997,14 +849,8 @@ def main() -> int:
              "after end-of-day CT on this date are skipped. Default: "
              "data_window_end from the model config tab.",
     )
-    cli.add_argument("--max-pages", type=int, default=40,
-                     help="Cap on ClickUp pagination depth (default 40).")
-    cli.add_argument(
-        "--prefetched-messages", default=None, metavar="PATH",
-        help="Path to a JSON file containing pre-fetched ClickUp messages. "
-             "Skips the ClickUp API fetch and reads from this file instead. "
-             "Used by the orchestrator to pass messages fetched in parallel.",
-    )
+    cli.add_argument("--rebuild", action="store_true",
+                     help="Recompute the period rollup from stored reviews, even with no new ones.")
     cli.add_argument("--dry-run", action="store_true",
                      help="Parse + compute but do NOT write to sheets or Slack.")
     cli.add_argument("--no-slack", action="store_true")
@@ -1020,19 +866,6 @@ def main() -> int:
     aliases = load_aliases(args.store)
     _excl_sheet = load_exclusions(args.store)
     excluded_permanent = set(_excl_sheet["permanent"])
-    model_sid = resolve_sheet_id("bhaga_model", profile)
-
-    raw_sheet_cfg = profile["google_sheets"].get("bhaga_review_raw")
-    if not raw_sheet_cfg or not raw_sheet_cfg.get("spreadsheet_id"):
-        print(
-            "ERROR: profile is missing google_sheets.bhaga_review_raw.spreadsheet_id. "
-            "Create the sheet first (one-time) and add it to the profile."
-        )
-        return 2
-    raw_sid = resolve_sheet_id("bhaga_review_raw", profile)
-
-    token = refresh_access_token(args.store)
-
     # ── Read tunable constants from store_config BQ (BQ-canonical). ──
     global BASE_BONUS_DOLLARS, NAMED_BONUS_DOLLARS, BONUS_START_DATE, POOL_EFFECTIVE_DATE, POOL_DOLLARS
     from core.store_config import get_config as _get_cfg
@@ -1127,6 +960,20 @@ def main() -> int:
     print(f"# model data_window_end: {data_window_end} "
           f"(reviews after {end_of_window_dt.isoformat()} held back)")
 
+    records = review_source.fetch_new_reviews(args.store, since_ts_ms)
+    fetched = [review_from_record(r) for r in records]
+    invalid = [r for r, parsed in zip(records, fetched) if parsed is None]
+    new_reviews = [r for r in fetched if r is not None]
+    if new_reviews:
+        new_reviews = drop_stored(new_reviews, _stored_review_keys())
+    if not new_reviews and not invalid and not args.rebuild:
+        why = ("no new reviews" if review_source.CONNECTED else
+               "no review source connected (docs/google-reviews-source.md)")
+        print(f"# {why}: nothing written; stored reviews and past bonuses are unchanged.")
+        return 0
+
+    info_ping(f"process_reviews starting (since {datetime.datetime.fromtimestamp(since_ts_ms/1000, tz=CT).date()})")
+
     # Punches come from BQ adp_punches (BQ-canonical path).
     from agents.bhaga.scripts.model_inputs import read_punches_bq
     print(f"# loading punches from BQ adp_punches")
@@ -1155,57 +1002,18 @@ def main() -> int:
     print(f"  dry_run:           {args.dry_run}")
     print(f"{'='*60}")
 
-    info_ping(f"process_reviews starting (since {datetime.datetime.fromtimestamp(since_ts_ms/1000, tz=CT).date()})")
-
-    # Fetch new messages (or load from pre-fetched file).
-    if args.prefetched_messages:
-        prefetch_path = pathlib.Path(args.prefetched_messages)
-        with prefetch_path.open() as fh:
-            msgs = json.load(fh)
-        print(f"# loaded {len(msgs)} pre-fetched messages from {prefetch_path.name}")
-    else:
-        msgs = fetch_review_messages(
-            since_ts_ms=since_ts_ms, max_pages=args.max_pages,
-        )
-        print(f"# fetched {len(msgs)} new messages from #{REVIEW_CHANNEL_NAME}")
-
     first_name_index = _build_first_name_index(aliases)
 
     parsed_reviews: list[dict] = []
-    unparseable_rows: list[list] = []
     anomalies: list[str] = []
     ingested_at = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 
-    # Count held-back genuine reviews in a dedicated pass through count_held_back()
-    # so that function IS the live code path — unit tests for count_held_back()
-    # therefore exercise the actual guard ordering, not a parallel helper.
-    held_back = count_held_back(msgs, window_end_ts_ms)
+    anomalies += [f"review record missing required fields: {json.dumps(r, default=str)[:160]}" for r in invalid]
+    # Reviews posted after data_window_end wait for the punches that cover them.
+    in_window = [r for r in new_reviews if r["post_ts_ms"] <= window_end_ts_ms]
+    held_back = len(new_reviews) - len(in_window)
 
-    for m in msgs:
-        msg_id = m.get("id", "")
-        ts_ms = m.get("date") or 0
-        content = m.get("content") or ""
-
-        # Skip non-reviews and post-window genuine reviews; the counter already
-        # captured the held-back count in the pass above.
-        if not _is_review_message(content):
-            continue
-        if _is_held_back_review(content, ts_ms, window_end_ts_ms):
-            continue
-
-        parsed = parse_review_message(
-            message_id=msg_id, post_ts_ms=ts_ms, content=content,
-        )
-        if parsed is None:
-            unparseable_rows.append([
-                msg_id, ts_ms,
-                datetime.datetime.fromtimestamp(ts_ms / 1000, tz=CT).isoformat(),
-                content[:200].replace("\n", " | "),
-                ingested_at,
-            ])
-            anomalies.append(f"unparseable review msg_id={msg_id} (ts={ts_ms})")
-            continue
-
+    for parsed in in_window:
         # Shift assignment.
         shift_info = find_shift_for_post(parsed["post_dt_ct"], punches)
         # Named-search ONLY across employees who worked the assigned date
@@ -1291,7 +1099,7 @@ def main() -> int:
                 f"\"{parsed['comment'][:160]}\""
             )
 
-    print(f"# parsed: {len(parsed_reviews)} reviews | unparseable: {len(unparseable_rows)} "
+    print(f"# parsed: {len(parsed_reviews)} reviews | invalid: {len(invalid)} "
           f"| anomalies: {len(anomalies)} | held-back (post-window): {held_back}")
     for rec in parsed_reviews:
         print(f"  [{rec['post_dt_ct'].isoformat()}] {rec['rating']}★ "
@@ -1333,16 +1141,6 @@ def main() -> int:
     print(f"# google_reviews (BQ): {n_bq_loaded} rows upserted "
           f"({len(bq_review_rows)} parsed reviews)")
 
-    # ── Write unparseable tab (operator triage surface, not mirrored to BQ) ──
-    _ensure_review_raw_tabs(raw_sid, token)
-    if unparseable_rows:
-        _append_rows(raw_sid, token, tab="unparseable", rows=unparseable_rows)
-
-    # Note: there is intentionally NO config tab on bhaga_review_raw.
-    # The incremental high-water mark is derived from google_reviews BQ on
-    # each run; the bonus constants and bonus_started_date live in
-    # bhaga_model > config. Architecture rule: one config, on the model.
-
     # ── Rebuild review_bonus_period on Model sheet ──
     # Pull the FULL reviews tab back, then clamp to data_window_end so the
     # rollup never includes credited-shifts past what the rest of the model
@@ -1365,6 +1163,8 @@ def main() -> int:
     print(f"# Model rollup source: {len(all_reviews)} reviews "
           f"(window ≤ {window_end_iso}).")
 
+    model_sid = resolve_sheet_id("bhaga_model", profile)
+    token = refresh_access_token(args.store)
     n_rollup = rebuild_review_bonus_period(
         model_sid=model_sid,
         token=token,
@@ -1378,8 +1178,7 @@ def main() -> int:
     # Build the summary line-by-line so HELD-BACK is prominent. The
     # `held_back` count is genuine reviews (not chatter) posted AFTER the
     # model's data_window_end — they are waiting for upstream data to advance
-    # the window. Counting only reviews prevents operational channel messages
-    # (duty checklists, package photos) from inflating this figure.
+    # the window.
     parts = [f"Reviews: +{n_bq_loaded} BQ upserted (master now {len(all_reviews)} in BQ)"]
     if held_back > 0:
         parts.append(
@@ -1388,15 +1187,15 @@ def main() -> int:
             f"upstream data didn't advance; reviews will land on next "
             f"successful daily refresh)"
         )
-    if unparseable_rows:
-        parts.append(f"unparseable: +{len(unparseable_rows)}")
+    if invalid:
+        parts.append(f"invalid records: +{len(invalid)}")
     if anomalies:
         parts.append(f"anomalies: {len(anomalies)}")
     summary = "; ".join(parts)
     review_anomaly_alert(anomalies)
     success_heartbeat(
         date=datetime.datetime.now(CT).date().isoformat(),
-        tabs_written=2,
+        tabs_written=1,
         runtime_s=0.0,
         extra=summary,
     )
@@ -1421,50 +1220,6 @@ def _rec_to_bq_shape(rec: dict) -> dict:
         if isinstance(v, str):
             sheet_dict[col] = v.lstrip("'")
     return map_google_review(sheet_dict)
-
-
-# ── Sheet I/O helpers (Review Raw specific) ──────────────────────────
-
-
-def _ensure_review_raw_tabs(spreadsheet_id: str, token: str) -> None:
-    """Create the unparseable tab if missing.
-
-    The reviews tab is no longer created here — it is rendered from BQ by
-    render_raw_sheet_from_bq.py (reviews spec) after process_reviews completes.
-
-    No config tab — by architecture, all config lives in bhaga_model. The
-    incremental high-water mark is derived from google_reviews BQ on each run.
-    """
-    sid_unparseable = add_sheet_if_missing(spreadsheet_id, token, tab_name="unparseable",
-                                           column_count=len(UNPARSEABLE_HEADER_ROW))
-    if not _tab_has_any_data(spreadsheet_id, token, "unparseable"):
-        clear_and_write_tab(spreadsheet_id, token, tab_name="unparseable",
-                            values=[UNPARSEABLE_HEADER_ROW])
-        bold_header_row(spreadsheet_id, token, sheet_id=sid_unparseable)
-
-
-def _tab_has_any_data(spreadsheet_id: str, token: str, tab: str) -> bool:
-    rng = urllib.parse.quote(f"{tab}!A1:A2", safe="!:")
-    url = f"{SHEETS_API}/spreadsheets/{spreadsheet_id}/values/{rng}"
-    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
-    try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            data = json.loads(resp.read())
-        return bool(data.get("values"))
-    except urllib.error.HTTPError:
-        return False
-
-
-def _read_existing_review_ids(spreadsheet_id: str, token: str) -> set[str]:
-    rng = urllib.parse.quote("reviews!A2:A100000", safe="!:")
-    url = f"{SHEETS_API}/spreadsheets/{spreadsheet_id}/values/{rng}"
-    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
-    try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            data = json.loads(resp.read())
-    except urllib.error.HTTPError:
-        return set()
-    return {row[0] for row in data.get("values", []) if row and row[0]}
 
 
 def _split_names(blob: str) -> list[str]:
@@ -1606,24 +1361,6 @@ def _read_all_reviews(
             d["allocations"] = {}
         out.append(d)
     return out
-
-
-def _append_rows(spreadsheet_id: str, token: str, *, tab: str, rows: list[list]) -> None:
-    """Append rows to a tab (uses USER_ENTERED so dates render right)."""
-    if not rows:
-        return
-    rng = urllib.parse.quote(f"{tab}!A1", safe="!:")
-    url = (
-        f"{SHEETS_API}/spreadsheets/{spreadsheet_id}/values/{rng}:append"
-        f"?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS"
-    )
-    body = json.dumps({"values": rows}).encode("utf-8")
-    req = urllib.request.Request(
-        url, data=body, method="POST",
-        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-    )
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        resp.read()
 
 
 if __name__ == "__main__":

@@ -5,7 +5,7 @@ from __future__ import annotations
 import calendar
 import datetime
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from zoneinfo import ZoneInfo
 
 OPEN = "open"
@@ -52,9 +52,8 @@ class StoreConfig:
     name: str
     tz: str
     shifts: tuple[ShiftConfig, ...]
-    cutover_date: str | None = None  # first date generated here instead of mirrored from ClickUp
+    cutover_date: str | None = None  # first date built here; earlier days are read-only history
     count_items: tuple[dict, ...] = ()  # closing-count fields: id, name, kind, section?, unit?, example?
-    clickup: dict = field(default_factory=dict)
     shifts_dataset: str = ""  # BigQuery dataset holding this store's ADP schedule (shared data)
 
     @staticmethod
@@ -64,14 +63,14 @@ class StoreConfig:
             shifts=tuple(ShiftConfig.from_dict(s) for s in d["shifts"]),
             cutover_date=d.get("cutover_date"),
             count_items=tuple(d.get("count_items") or ()),
-            clickup=d.get("clickup") or {}, shifts_dataset=d.get("shifts_dataset") or "",
+            shifts_dataset=d.get("shifts_dataset") or "",
         )
 
     def to_dict(self) -> dict:
         return {"id": self.id, "name": self.name, "tz": self.tz,
                 "shifts": [s.to_dict() for s in self.shifts],
                 "cutover_date": self.cutover_date, "count_items": list(self.count_items),
-                "clickup": self.clickup, "shifts_dataset": self.shifts_dataset}
+                "shifts_dataset": self.shifts_dataset}
 
     def shift(self, shift_id: str) -> ShiftConfig:
         for s in self.shifts:
@@ -83,8 +82,8 @@ class StoreConfig:
         return (now or datetime.datetime.now(datetime.timezone.utc)).astimezone(ZoneInfo(self.tz)).date()
 
     def generated(self, day: datetime.date) -> bool:
-        """True when this day's list is built from templates rather than mirrored from ClickUp."""
-        return self.cutover_date is not None and day.isoformat() >= self.cutover_date
+        """True when this day's list is built from templates; False for read-only history."""
+        return self.cutover_date is None or day.isoformat() >= self.cutover_date
 
 
 @dataclass(frozen=True)

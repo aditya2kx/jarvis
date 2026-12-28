@@ -258,6 +258,8 @@ export interface TrackerItem extends TrackerDraft {
   started_at?: string | null;
   notes: TrackerNote[];
   photos?: Photo[];
+  /** Each change, oldest first: what the changed fields said before it. */
+  log?: { at: string; by: string; was: Partial<Pick<TrackerItem, "title" | "detail" | "owners" | "tags" | "due" | "repeat" | "priority" | "status">> }[];
 }
 
 /** Someone on a project. `emails` (their Google accounts) is sent only to the project's admin. */

@@ -1,3 +1,7 @@
+## 2026-12-28 — Store Tasks: change due dates and priority on the leadership list (Issue #656)
+
+Auditing due dates meant opening every task. Due date and priority are now changed on the list, and a changed row keeps its place. Every leadership task must have a due date, and each task shows its activity: who moved the date or reassigned it, from what to what.
+
 ## 2026-12-27 — Recognition: nominations picked up from the store channels every morning (Issue #654)
 
 Good work mentioned in a store's running or shift-coverage channel only counted if someone retyped it in the recognition thread. After the 08:00 CT kick opens any missing thread, it now reads the finished day, asks Gemini who went beyond their job, and adds one `From Daily check:` reply each, linked to the message. Code checks every pick; a failed day posts nothing and is retried for 3 days. RUNBOOK § Monthly recognition.

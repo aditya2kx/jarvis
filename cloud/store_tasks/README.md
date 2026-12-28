@@ -117,7 +117,7 @@ nightly inventory (BHAGA) ──GET /internal/stores/<s>/closing-counts──▶
   A project is built from the same pieces as a store's day (`parts.tsx`: task row, search, All / Mine /
   Unassigned with the Done filter, the side panel or sheet, done bar, who is doing it, notes; `People.tsx`
   picker, which picks several people on a project; `Photos.tsx` grid, viewer and Add photo), so both
-  work alike. A task has the people doing it, store tags, an optional due date, points, photos and
+  work alike. A task has the people doing it, store tags, a due date (mandatory), points, photos and
   notes, an optional priority (Urgent / High / Normal / Low), and Duplicate; it
   stays open until ticked, and Start marks it In progress (`started_by`) on the way; Undo on a tick goes
   back to In progress if it had been started.   Who is doing it is one choice — the tabs All / Mine / Unassigned / Person ▾ (`PersonSegment`; picking someone lights that
@@ -129,7 +129,7 @@ nightly inventory (BHAGA) ──GET /internal/stores/<s>/closing-counts──▶
   date and today, and undoing the tick takes that copy back unless someone has noted, changed or
   photographed it. Its photos are kept under `_projects/<id>/` and
   served only to members (`GET /v1/projects/<id>/photos/<path>`), never by a store's photo route; Done
-  starts on the last 7 days, and the list is open work by due date (none last) then priority, done work below, as a project never starts over like a day. A task added with no due date or priority is due a week out and Normal (`Tracker.add`); `admin project-defaults --id <project> [--apply]` fills the same on open items that lack them (done items and set values untouched; `updated_at` unchanged). **Add a task** opens one form (title, points,
+  starts on the last 7 days, and the list is open work by due date (none last) then priority, done work below, as a project never starts over like a day. A task can't be added without a due date, or have it cleared; a repeating one takes its first day from the schedule. No priority means Normal (`Tracker.add`). The task's **Activity** lists every change from its `log`, such as a moved due date or a new assignee, with who and when (`taskActivity.ts`). Due date, priority and who is doing it can be changed right on the list (`RowFields.tsx`); a changed row keeps its place until the filter changes. `admin project-defaults --id <project> [--apply]` fills the same on open items that lack them (done items and set values untouched; `updated_at` unchanged). **Add a task** opens one form (title, points,
   who, priority, store, due, repeat) and saves in one step. **Or add several from meeting notes…**
   still uses `tracker.parse` (a line of only names starts a group, numbered/plain lines are tasks,
   indented lines are points) and a **Review tasks** step before anything is added. Report a problem

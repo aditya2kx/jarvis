@@ -3468,6 +3468,7 @@ curl -sS -X POST "$URL/telemetry" -H "X-Garage-Token: $GARAGE_ADMIN_TOKEN" \
 Design, access rules, history days and Slack setup: [`cloud/store_tasks/README.md`](cloud/store_tasks/README.md).
 Day-list select/bulk and the Done filter (incl. manager `POST /v1/tasks/photo-rule`) are documented there.
 Store days and project lists (`/p/<id>`) share one Done filter: open work always shows; done work by Hide / 1 / 3 / 7 days / date range / All.
+Project tasks need a due date: adding one without it, or clearing it, returns 400 `pick a due date` (a repeating task takes its first day from the schedule). Who moved a date or reassigned a task is under Activity in the task.
 
 | What | Where |
 |---|---|

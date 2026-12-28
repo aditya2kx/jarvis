@@ -6,7 +6,8 @@ Direct Web API calls, no SDK.
 
 | Function | What |
 |---|---|
-| `post_message(channel, markdown)` | `chat.postMessage`; converts the templates' markdown (`**bold**`, `*   ` bullets, `@everyone`) to mrkdwn |
+| `post_message(channel, markdown, thread_ts=None)` | `chat.postMessage`; converts the templates' markdown (`**bold**`, `*   ` bullets, `@everyone`) to mrkdwn |
+| `list_messages(channel, oldest="")` / `list_replies(channel, thread_ts)` | A channel's top-level messages / one thread, every page |
 | `open_dm(user_id)` | `conversations.open`, returns the DM channel id |
 | `list_members()` | Non-bot, non-deleted members as `{id, username, email}` |
 | `match.mention_for(name, members)` | Payroll name → `<@id>`, else plain `@First Last` |

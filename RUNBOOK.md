@@ -678,6 +678,16 @@ Operator Console `/automations/monthly-recognition`, per store (the header's sto
   `🧵 <Store> · <Month> <Year> Recognition` unless that thread already exists (a hand-started
   `🧵 … <Store> … <Month> Nominations` also counts, and one that names no store is Austin's).
   Each nomination is its own reply, and so are results, e.g. `MVP → @Name` / `High Five → @Name + @Name`.
+- **Daily nominations:** after the threads, the same 08:00 CT kick runs
+  `agents/bhaga/scripts/recognition_nominations.py`. It reads the finished day in each store's running and
+  shift-coverage channels, asks Gemini who went beyond their job (covered a shift, came early or stayed late, ran
+  the shop alone, fixed a problem, helped or was praised by name), and adds one reply each to that month's thread:
+  `From Daily check: <First name> for … (Dec 27) <link to the message>`. Only people with a saved Slack account
+  can be nominated. A nomination that should not count: delete the reply in Slack. Each store and day is done once
+  (`automation_posts`, `recognition-nominations`); a failed day is retried for 3 days (grep
+  `recognition_nominations`). Show what it would pick, posting nothing:
+  `python3 -m agents.bhaga.scripts.recognition_nominations --since YYYY-MM-DD` (add `--post` to add them).
+  Needs `NOMINATIONS_GEMINI_TOKEN` (secret `operator-console-gemini-token`).
 - **Relayed replies:** a bot-posted nomination counts only when it opens `From <name>:`. A trailing
   `*Sent using* …` is ignored, `From <name>:` makes that person the
   nominator, and a reply opening `Alex for …` / `Alex: …` is about Alex only.
@@ -893,7 +903,7 @@ gcloud run services update bhaga-webhook \
 | `adp_palmetto_login` | refresh job (ADP scrape) | ADP RUN username + password (timecards / earnings) |
 | `square_palmetto_oauth` | refresh job (Square API) | Square OAuth 2.0 access + refresh tokens for production Square API |
 | `google_palmetto` | refresh job (Sheets/Drive) | Google OAuth creds for the `palmetto` account |
-| `operator-console-gemini-token` | operator-console (`GEMINI_TOKEN`) | Gemini API key (Generative Language API), restricted to that one API — restock photo parsing (`lib/restock/gemini.ts`). Wired via `--set-secrets` in `operator-console-deploy.yml`; default compute SA holds `secretAccessor` on it. |
+| `operator-console-gemini-token` | operator-console (`GEMINI_TOKEN`); bhaga-webhook (`NOMINATIONS_GEMINI_TOKEN`, daily nominations; `bhaga-orchestrator` needs `secretAccessor`) | Gemini API key (Generative Language API), restricted to that one API — restock photo parsing (`lib/restock/gemini.ts`). Wired via `--set-secrets` in `operator-console-deploy.yml`; default compute SA holds `secretAccessor` on it. |
 | `operator-console-server-actions-key` | operator-console build (`NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`) | 32-byte base64 key that keeps Server Action ids stable across deploys (Issue #401). Read by the deploy job (WIF SA, project-level `secretAccessor`) and passed as a builder-stage build arg. |
 | `plaid_client_id` | operator-console + bhaga-webhook (`PLAID_CLIENT_ID`) | Plaid dashboard client_id (Issue #158 Accounting). |
 | `plaid_secret` | operator-console + bhaga-webhook (`PLAID_SECRET`) | Plaid secret (sandbox or production per `PLAID_ENV`). |

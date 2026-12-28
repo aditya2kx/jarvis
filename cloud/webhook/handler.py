@@ -1954,7 +1954,7 @@ def _run_team_pulse_job() -> None:
 
 
 def _run_recognition_threads_job() -> None:
-    """Background: open this month's recognition threads if they are missing (Issue #650)."""
+    """Background: open this month's recognition threads if missing (#650), then add yesterday's nominations (#654)."""
     try:
         os.environ.setdefault("BHAGA_DATASTORE", "bigquery")
         from agents.bhaga.scripts.recognition_threads import ensure_month_threads
@@ -1962,6 +1962,12 @@ def _run_recognition_threads_job() -> None:
         ensure_month_threads()
     except Exception as exc:  # noqa: BLE001
         log.error("BREADCRUMB recognition_threads failed: %s", exc)
+    try:
+        from agents.bhaga.scripts.recognition_nominations import run_daily
+
+        run_daily()
+    except Exception as exc:  # noqa: BLE001
+        log.error("BREADCRUMB recognition_nominations failed: %s", exc)
 
 
 # Days the model may lag before the morning alarm fires. One day is normal

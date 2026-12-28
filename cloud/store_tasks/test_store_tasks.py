@@ -949,7 +949,7 @@ def test_a_problem_reported_in_a_project_goes_to_the_store_of_whoever_runs_it(en
 def test_project_tasks_take_photos_that_only_members_can_see(env):
     lee, sam = _project(env)
     c = env.client
-    item = c.post("/v1/projects/leads/items", json={"items": [{"title": "Fix the sign"}]}, headers=lee).get_json()["items"][0]
+    item = c.post("/v1/projects/leads/items", json={"items": [{"title": "Fix the sign", "due": "2026-11-26"}]}, headers=lee).get_json()["items"][0]
     url = f"/v1/projects/leads/items/{item['id']}"
     shot = lambda: {"photo": (io.BytesIO(JPEG), "shot.jpg", "image/jpeg")}
     got = c.post(f"{url}/photo", data=shot(), headers=sam, content_type="multipart/form-data").get_json()
@@ -1015,7 +1015,7 @@ def test_store_not_on_the_account_is_refused(env):
 def test_a_repeating_project_task_comes_back_due_on_its_next_day(env):
     lee, _ = _project(env)
     c = env.client
-    item = c.post("/v1/projects/leads/items", json={"items": [{"title": "Weekly 1:1s", "owners": ["cu77"]}]},
+    item = c.post("/v1/projects/leads/items", json={"items": [{"title": "Weekly 1:1s", "owners": ["cu77"], "due": "2026-11-23"}]},
                   headers=lee).get_json()["items"][0]
     weekly = {"weekdays": [0], "every_weeks": 1, "month_days": [], "start_date": None, "end_date": None}
     item = c.patch(f"/v1/projects/leads/items/{item['id']}", json={"repeat": weekly, "priority": "high"}, headers=lee).get_json()
@@ -1052,7 +1052,7 @@ def test_a_used_copy_stays_when_the_tick_is_undone(env):
 def test_a_project_task_has_one_of_four_priorities_or_none(env):
     lee, _ = _project(env)
     c = env.client
-    item = c.post("/v1/projects/leads/items", json={"items": [{"title": "Fix the walk-in", "priority": "urgent"}]},
+    item = c.post("/v1/projects/leads/items", json={"items": [{"title": "Fix the walk-in", "priority": "urgent", "due": "2026-11-26"}]},
                   headers=lee).get_json()["items"][0]
     assert item["priority"] == "urgent"
     url = f"/v1/projects/leads/items/{item['id']}"
@@ -1064,7 +1064,7 @@ def test_a_project_task_has_one_of_four_priorities_or_none(env):
 def test_a_project_task_can_be_in_progress_before_it_is_done(env):
     lee, sam = _project(env)
     c = env.client
-    item = c.post("/v1/projects/leads/items", json={"items": [{"title": "Hire a closer"}]}, headers=lee).get_json()["items"][0]
+    item = c.post("/v1/projects/leads/items", json={"items": [{"title": "Hire a closer", "due": "2026-11-26"}]}, headers=lee).get_json()["items"][0]
     url = f"/v1/projects/leads/items/{item['id']}"
     assert c.patch(url, json={"status": "in_progress"}, headers=sam).status_code == 400
     c.patch(url, json={"owners": ["m2"]}, headers=sam)
@@ -1265,18 +1265,22 @@ def test_promote_one_off_to_repeating_removes_the_day_copy(env):
     assert env.tasks.docs.get(st.TEMPLATES, saved["id"]) is not None
 
 
-def test_an_open_project_task_with_no_date_or_priority_gets_a_week_and_normal(env):
+def test_a_project_task_must_have_a_due_date(env):
     lee, _ = _project(env)
     c = env.client  # the clock is Thu Nov 19
-    bare = c.post("/v1/projects/leads/items", json={"items": [{"title": "Bare"}]}, headers=lee).get_json()["items"][0]
-    assert (bare["due"], bare["priority"]) == ("2026-11-26", "normal")
-    set_ = c.post("/v1/projects/leads/items", json={"items": [{"title": "Set", "due": "2026-12-02", "priority": "urgent"}]},
-                  headers=lee).get_json()["items"][0]
-    assert (set_["due"], set_["priority"]) == ("2026-12-02", "urgent")
-    # A repeat's first day replaces a date the app filled in, but not one a person chose.
+    add = lambda **f: c.post("/v1/projects/leads/items", json={"items": [{"title": "T", **f}]}, headers=lee)
     weekly = {"weekdays": [0], "every_weeks": 1, "month_days": [], "start_date": None, "end_date": None}
-    assert c.patch(f"/v1/projects/leads/items/{bare['id']}", json={"repeat": weekly}, headers=lee).get_json()["due"] == "2026-11-23"
-    assert c.patch(f"/v1/projects/leads/items/{set_['id']}", json={"repeat": weekly}, headers=lee).get_json()["due"] == "2026-12-02"
+    assert add().status_code == add(due=None).status_code == add(due="").status_code == 400
+    assert add(repeat=weekly).get_json()["items"][0]["due"] == "2026-11-23"  # a repeat's first day is its due date
+    item = add(due="2026-12-02").get_json()["items"][0]
+    assert (item["due"], item["priority"]) == ("2026-12-02", "normal")
+    url = f"/v1/projects/leads/items/{item['id']}"
+    assert c.patch(url, json={"due": None}, headers=lee).status_code == 400
+    assert c.patch(url, json={"due": None, "repeat": weekly}, headers=lee).get_json()["due"] == "2026-12-02"
+    # Moving the date or handing it over is kept with who did it, for the task's activity.
+    c.patch(url, json={"due": "2026-12-05"}, headers=lee)
+    log = c.patch(url, json={"owners": ["cu77"]}, headers=lee).get_json()["log"]
+    assert [(e["by"], e["was"]) for e in log[-2:]] == [("cu77", {"due": "2026-12-02"}), ("cu77", {"owners": []})]
 
 
 def test_filling_defaults_touches_only_open_items_missing_them(env):

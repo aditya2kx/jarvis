@@ -33,6 +33,8 @@ interface RowProps {
   people: Person[];
   /** The show/hide steps button, for a task with steps. */
   expander?: ReactNode;
+  /** Fields that can be changed right on the row. */
+  fields?: ReactNode;
   /** Projects: left control still marks done. Store day list uses onPick instead. */
   onToggle?: () => void;
   onPick?: () => void;
@@ -41,7 +43,7 @@ interface RowProps {
 }
 
 /** One task in a list: the tick or select box, the title and its details, and who is doing it. */
-export function TaskRow({ title, done, pending, sub, selected, picked, readOnly, meta, people, expander, onToggle, onPick, onOpen, onAssign }: RowProps) {
+export function TaskRow({ title, done, pending, sub, selected, picked, readOnly, meta, people, expander, fields, onToggle, onPick, onOpen, onAssign }: RowProps) {
   const who = people.map((p) => firstName(p.name)).join(" + ");
   const selecting = Boolean(onPick);
   return (
@@ -68,7 +70,7 @@ export function TaskRow({ title, done, pending, sub, selected, picked, readOnly,
         )}
       </button>
       <button onClick={onOpen} className={cx("flex min-h-15 min-w-0 flex-1 flex-col justify-center gap-0.5 py-2.5 pr-2 text-left", !selected && !picked && "hover:bg-muted/70")}>
-        <span className="text-[16px] leading-snug">
+        <span className={cx("text-[16px] leading-snug", Boolean(fields) && "line-clamp-3 break-words")}>
           <span className="strike" data-done={done}>
             {title}
           </span>
@@ -76,6 +78,7 @@ export function TaskRow({ title, done, pending, sub, selected, picked, readOnly,
         <span className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[13px] text-muted-foreground empty:hidden">{meta}</span>
       </button>
       {expander}
+      {fields}
       <button
         disabled={readOnly}
         onClick={onAssign}

@@ -26,7 +26,8 @@ EDITABLE = ("title", "detail", "owners", "tags", "due", "repeat", "priority")
 STATUSES = ("open", "in_progress", "done")
 PRIORITIES = ("urgent", "high", "normal", "low")  # unset = no priority
 TZ = ZoneInfo("America/Chicago")  # a project belongs to no store; the leads all work in Texas
-DEFAULT_DUE_DAYS = 7  # an open task with no date is due a week out; no priority means Normal
+NO_DUE = "pick a due date"  # every task has one; a repeating task takes its first day from the schedule
+DEFAULT_DUE_DAYS = 7  # what `fill_defaults` gives an old open task with no date; no priority means Normal
 DEFAULT_PRIORITY = "normal"
 MAX_LOOKAHEAD_DAYS = 400  # a schedule with no day in the next year (it ended) makes no next copy
 # Photo paths start with this instead of a store id, so no store's photo route can reach them.
@@ -180,6 +181,8 @@ class Tracker:
         if "tags" in data:
             out["tags"] = [t for t in p.get("tags") or [] if t in (data["tags"] or [])]
         if "due" in data:
+            if not data["due"] and not data.get("repeat"):
+                raise svc.Invalid(NO_DUE)
             out["due"] = datetime.date.fromisoformat(data["due"]).isoformat() if data["due"] else None
         if "priority" in data:
             if data["priority"] not in (None, *PRIORITIES):
@@ -234,7 +237,7 @@ class Tracker:
             if fields.get("repeat") and not fields["due"]:
                 fields["due"] = next_due(fields["repeat"], self.today() - datetime.timedelta(days=1))
             if not fields["due"]:
-                fields.update(due=self._default_due(), due_default=True)
+                raise svc.Invalid(NO_DUE)
             fields["priority"] = fields.get("priority") or DEFAULT_PRIORITY
             made.append({"id": f"a{uuid.uuid4().hex[:12]}", "project": pid, **fields, "status": "open",
                          "order": order + n, "created_by": me, "created_at": stamp, "updated_at": stamp,
@@ -264,6 +267,8 @@ class Tracker:
                 patch.update(started_by=me, started_at=stamp)
             elif status == "open":
                 patch.update(started_by=None, started_at=None)
+        if patch.get("due", "") is None:
+            del patch["due"]  # sent with a repeat: the schedule sets it below, and a task keeps the date it has
         # A date the app filled in gives way to a repeat's first day; one a person set does not.
         if patch.get("repeat") and "due" not in patch and (item.get("due_default") or not item.get("due")):
             patch["due"] = next_due(patch["repeat"], self.today() - datetime.timedelta(days=1))

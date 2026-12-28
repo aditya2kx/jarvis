@@ -8,7 +8,9 @@ import { PersonPicker } from "./People";
 import { AddPhotos, PhotoGrid } from "./Photos";
 import { ProjectSwitch, usePlaces } from "./Projects";
 import { RepeatFields, repeatLabel } from "./Repeat";
+import { RowDue, RowPriority } from "./RowFields";
 import { setWhere, track } from "./steps";
+import { activityOf, needsDue } from "./taskActivity";
 import { Avatar, Button, cx, dayLabel, doneShown, type DoneWindow, Field, firstName, Input, inputClass, Notice, Sheet, time, updatedLabel, useWide } from "./ui";
 
 const said = (e: unknown, offline: string) => (isOffline(e) ? offline : (e as Error).message);
@@ -63,7 +65,11 @@ export function ProjectScreen({ id, signInError }: { id: string; signInError: st
   const [priority, setPriority] = useState<PriorityPick>("any");
   const [doneFrom, setDoneFrom] = useState("");
   const [doneTo, setDoneTo] = useState("");
-  const [open, setOpen] = useState<string | null>(null);
+  // `?task=<id>` opens that task, so a link can point at one.
+  const [open, setOpen] = useState<string | null>(() => new URLSearchParams(location.search).get("task"));
+  // What a task changed on its row said before, so it keeps its place while the rest are gone through.
+  const [held, setHeld] = useState<Map<string, TrackerItem>>(() => new Map());
+  useEffect(() => setHeld(new Map()), [filter, priority, query]);
   const [picking, setPicking] = useState<TrackerItem | null>(null);
   const [adding, setAdding] = useState<TrackerDraft[] | null>(null);
   const [sharing, setSharing] = useState(false);
@@ -115,6 +121,12 @@ export function ProjectScreen({ id, signInError }: { id: string; signInError: st
     }
   };
 
+  const saveOnRow = (item: TrackerItem, patch: Partial<TrackerDraft>) => {
+    track("action", `${Object.keys(patch).join()} of ${item.title} from the list`);
+    setHeld((h) => (h.has(item.id) ? h : new Map(h).set(item.id, item)));
+    save(item, patch, `No connection. “${item.title}” was not changed.`);
+  };
+
   const setStatus = async (item: TrackerItem, status: TrackerItem["status"]) => {
     if ((status === "done" || status === "in_progress") && !item.owners.length) {
       setPicking(item);
@@ -162,9 +174,10 @@ export function ProjectScreen({ id, signInError }: { id: string; signInError: st
   const count = (f: Filter) => data.items.filter((i) => found(i) && visible(i) && inFilter(i, f)).length;
   // Open work first, soonest due first (no date last), then most urgent; done work sits below, newest first.
   const byDue = (a: TrackerItem, b: TrackerItem) => (a.due ?? "9999").localeCompare(b.due ?? "9999");
+  const at = (i: TrackerItem) => held.get(i.id) ?? i;
   const order = (a: TrackerItem, b: TrackerItem) =>
     Number(a.status === "done") - Number(b.status === "done") ||
-    (a.status === "done" ? (b.done_at ?? "").localeCompare(a.done_at ?? "") : byDue(a, b) || priorityRank(a) - priorityRank(b));
+    (a.status === "done" ? (b.done_at ?? "").localeCompare(a.done_at ?? "") : byDue(at(a), at(b)) || priorityRank(at(a)) - priorityRank(at(b)));
   const shown = data.items.filter((i) => found(i) && visible(i) && inFilter(i, filter)).sort(order);
   const left = data.items.filter((i) => i.status !== "done" && inFilter(i, filter)).length;
   const item = data.items.find((i) => i.id === open) ?? null;
@@ -245,6 +258,7 @@ export function ProjectScreen({ id, signInError }: { id: string; signInError: st
                   onToggle={() => toggle(i)}
                   onOpen={() => setOpen(open === i.id && wide ? null : i.id)}
                   onAssign={() => setPicking(i)}
+                  onSave={(patch) => saveOnRow(i, patch)}
                 />
               </li>
             ))}
@@ -357,9 +371,10 @@ interface RowProps {
   onToggle: () => void;
   onOpen: () => void;
   onAssign: () => void;
+  onSave: (patch: Partial<TrackerDraft>) => void;
 }
 
-function ProjectRow({ item, names, selected, onToggle, onOpen, onAssign }: RowProps) {
+function ProjectRow({ item, names, selected, onToggle, onOpen, onAssign, onSave }: RowProps) {
   const done = item.status === "done";
   const sub = points(item.detail);
   const late = !done && item.due !== null && item.due < today();
@@ -373,6 +388,20 @@ function ProjectRow({ item, names, selected, onToggle, onOpen, onAssign }: RowPr
       onToggle={onToggle}
       onOpen={onOpen}
       onAssign={onAssign}
+      fields={
+        !done && (
+          <div className="flex shrink-0 flex-col justify-center gap-1.5 py-2.5 lg:flex-row lg:items-center">
+            <RowDue title={item.title} due={item.due} late={late} onSave={(due) => onSave({ due })} />
+            <RowPriority
+              title={item.title}
+              value={item.priority ?? null}
+              options={PRIORITIES.map((p) => ({ id: p, label: PRIORITY[p].label }))}
+              tone={item.priority ? PRIORITY[item.priority].tone : undefined}
+              onSave={(priority) => onSave({ priority })}
+            />
+          </div>
+        )
+      }
       meta={
         <>
           {item.status === "in_progress" && (
@@ -383,7 +412,7 @@ function ProjectRow({ item, names, selected, onToggle, onOpen, onAssign }: RowPr
           )}
           {done && item.done_at && <span className={cx(meta, "text-success")}>{[firstName(names.get(item.done_by ?? "")), when(item.done_at)].filter(Boolean).join(" · ")}</span>}
           {!done && touchedAt(item) && <span className="text-muted-foreground">{updatedLabel(touchedAt(item), today())}</span>}
-          {item.priority && (
+          {done && item.priority && (
             <span className={cx(meta, "font-medium", PRIORITY[item.priority].tone)}>
               <Flag className="size-3.5 fill-current" />
               {PRIORITY[item.priority].label}
@@ -394,10 +423,10 @@ function ProjectRow({ item, names, selected, onToggle, onOpen, onAssign }: RowPr
               {t}
             </span>
           ))}
-          {item.due && (
-            <span className={cx(meta, late && "font-medium text-destructive")}>
+          {done && item.due && (
+            <span className={meta}>
               <CalendarDays className="size-3.5" />
-              {late ? "Was due" : "Due"} {dayLabel(item.due)}
+              Due {dayLabel(item.due)}
             </span>
           )}
           {item.repeat && (
@@ -582,8 +611,10 @@ function ProjectDetail({ project, item, names, onSave, onChanged, onToggle, onSt
           <Input
             type="date"
             aria-label="Due date"
+            required
             value={item.due ?? ""}
-            onChange={(e) => onSave({ due: e.target.value || null }, "No connection. The due date was not saved.")}
+            // A task always has a due date: clearing the box leaves the one it had.
+            onChange={(e) => e.target.value && onSave({ due: e.target.value }, "No connection. The due date was not saved.")}
             className="w-44"
           />
         </div>
@@ -616,6 +647,8 @@ function ProjectDetail({ project, item, names, onSave, onChanged, onToggle, onSt
 
       <Notes notes={item.notes} names={names} readOnly={false} when={when} onSend={sendNote} />
 
+      <ActivityList item={item} names={names} />
+
       <div className="flex flex-wrap gap-2 border-t border-border pt-5">
         <Button variant="outline" onClick={onDuplicate}>
           <Copy className="size-4" />
@@ -629,6 +662,28 @@ function ProjectDetail({ project, item, names, onSave, onChanged, onToggle, onSt
         )}
       </div>
     </div>
+  );
+}
+
+/** What changed on a task, newest first, ending with who added it. */
+function ActivityList({ item, names }: { item: TrackerItem; names: Map<string, string> }) {
+  const [all, setAll] = useState(false);
+  const nameOf = (id: string) => firstName(names.get(id)) || "Someone";
+  const rows = [...activityOf(item, nameOf), { at: item.created_at, by: nameOf(item.created_by), what: "added it" }];
+  const shown = all ? rows : rows.slice(0, 5);
+  return (
+    <Section title="Activity">
+      <ul className="space-y-2 text-[14px]">
+        {shown.map((a, i) => (
+          <li key={i} className="break-words">
+            <span className="font-medium">{a.by}</span> {a.what} <span className="whitespace-nowrap text-[12px] text-muted-foreground">· {when(a.at)}</span>
+          </li>
+        ))}
+      </ul>
+      {rows.length > shown.length && (
+        <button onClick={() => setAll(true)} className="mt-1 min-h-9 text-[13px] font-medium text-primary hover:underline">Show all {rows.length}</button>
+      )}
+    </Section>
   );
 }
 
@@ -743,6 +798,9 @@ function AddSheet({ project, initial, onAdded, onClose }: AddSheetProps) {
                   </button>
                 </div>
                 {d.detail && <p className="whitespace-pre-wrap pl-1 text-sm text-muted-foreground">{d.detail}</p>}
+                <Field label="Due date">
+                  <Input type="date" required value={d.due ?? ""} onChange={(e) => editMany(n, { due: e.target.value || null })} className="w-44" />
+                </Field>
                 <div className="flex flex-wrap gap-2">
                   {members.map((m) => (
                     <Chip key={m.id} on={d.owners.includes(m.id)} onClick={() => editMany(n, { owners: flip(d.owners, m.id) })}>
@@ -759,6 +817,7 @@ function AddSheet({ project, initial, onAdded, onClose }: AddSheetProps) {
             ))}
           </ul>
           {error && <Notice tone="error">{error}</Notice>}
+          {drafts.some(needsDue) && <p className="text-sm text-muted-foreground">Every task needs a due date.</p>}
           <div className="flex gap-2">
             <Button
               variant="outline"
@@ -769,7 +828,7 @@ function AddSheet({ project, initial, onAdded, onClose }: AddSheetProps) {
             >
               Back
             </Button>
-            <Button className="min-h-12 flex-1 text-base" disabled={busy || drafts.length === 0 || drafts.some((d) => !d.title.trim())} onClick={addMany}>
+            <Button className="min-h-12 flex-1 text-base" disabled={busy || drafts.length === 0 || drafts.some((d) => !d.title.trim() || needsDue(d))} onClick={addMany}>
               {busy ? "Adding…" : `Add ${drafts.length} ${drafts.length === 1 ? "task" : "tasks"}`}
             </Button>
           </div>
@@ -826,7 +885,7 @@ function AddSheet({ project, initial, onAdded, onClose }: AddSheetProps) {
                 {t}
               </Chip>
             ))}
-            <Input type="date" aria-label="Due date" value={draft.due ?? ""} onChange={(e) => patch({ due: e.target.value || null })} className="w-44" />
+            <Input type="date" required aria-label="Due date" value={draft.due ?? ""} onChange={(e) => patch({ due: e.target.value || null })} className="w-44" />
           </div>
           <div className="mt-4">
             <RepeatFields
@@ -841,7 +900,8 @@ function AddSheet({ project, initial, onAdded, onClose }: AddSheetProps) {
           </div>
         </Section>
         {error && <Notice tone="error">{error}</Notice>}
-        <Button className="min-h-12 w-full text-base" disabled={busy || !draft.title.trim()} onClick={addOne}>
+        {draft.title.trim() && needsDue(draft) && <p className="text-sm text-muted-foreground">Pick a due date to add it.</p>}
+        <Button className="min-h-12 w-full text-base" disabled={busy || !draft.title.trim() || needsDue(draft)} onClick={addOne}>
           {busy ? "Adding…" : "Add task"}
         </Button>
         <button

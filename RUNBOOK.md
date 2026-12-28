@@ -2125,7 +2125,8 @@ shifts every day from `staffing.shiftSets`, one set per store hours, whatever th
 a starter set for the store's usual hours to edit. A day whose Square hours have no set uses the closest one (starts
 stay, the opener and closers follow the staffed window) and the editor offers to add one. The whole week is assigned at once: shifts filled → people's own
 minimums (`min_week_hours` / `target_week_hours`; their shifts may stretch up to the unpaid-meal limit) →
-everyone's `minWeekHours` where availability allows → few hours lost against ADP → an even share. At most 5 days
+everyone's `minWeekHours` where availability allows → few hours lost against ADP → an even share. For a week
+cleared in ADP, "what people had" is what its last clear deleted (`adp_shift_changes`, applied `shift-delete`). At most 5 days
 a week unless the person has their own *At most … shifts / week* rule (`max_shifts_per_week`). Busy hours can
 add shifts on top, up to the cap. Everything comes from the store's saved rules; **Update weeks** re-plans weeks already in ADP.
 In every mode, someone's own weekly minimum lifts the common max hours / week when it is higher.
@@ -2242,7 +2243,8 @@ Every change made from Coverage waits in one sticky **Changes to ADP** tray (loc
   suggestions (Review & add). One Apply takes at most 160 changes. Agents run the same clear
   with `/prod-ops clear-weeks <from> <through> [limit=N] [dry-run]` (`clear_adp_weeks.py`: same rows, one
   batch, starts the Apply job, refuses while another schedule write runs; `limit=1` = one-shift canary;
-  counts only in the log).
+  counts only in the log). For Houston set `BHAGA_BQ_DATASET=bhaga_houston` and pass `--store houston`;
+  the script refuses when the store and dataset disagree, and starts the job with that store's own settings.
 - Unavailability changes (#427) stage into the same tray (`CONSOLE_ADP_UNAVAIL_WRITE`, on since
   2026-12-23). The job does all five kinds (#431, `unavailability_write_backend.py`): **approve / deny** press
   the matching request card's APPROVE / REJECT; **add** fills Actions › Create unavailability; **delete** uses

@@ -41,6 +41,8 @@ import { CollapsibleSection } from "@/components/shell/CollapsibleSection";
 import { ManageAccess } from "@/components/access/ManageAccess";
 import { pageDenied, sectionAccess } from "@/components/access/guards";
 import { weekStartOf } from "@/lib/labor/week-options";
+import { clearedShifts } from "@/lib/labor/adp-change-store";
+import type { WeekShift } from "@/lib/labor/adp-changes";
 import { upcomingPushRows } from "@/lib/labor/schedule-push-store";
 import type { PushRow } from "@/lib/labor/schedule-push";
 import { LaborHoursChart } from "@/components/labor/LaborHoursChart";
@@ -220,6 +222,7 @@ export default async function LaborPage({
   let coverageDemand: DemandCell[] = [];
   let trendDays: TrendDay[] = [];
   let soloOrders: { p90: number | null; hours: number } | null = null;
+  let clearedAdpShifts: WeekShift[] = [];
   let deliveryDates: string[] = [];
   let rulesHistory: RulesVersion[] = [];
   let openingHours: StoreHours | null = null;
@@ -316,6 +319,7 @@ export default async function LaborPage({
       trend,
       hours,
       soloHistory,
+      cleared,
     ] = await Promise.all([
       punchWin ? laborByGrain(punchWin, grain, stat) : Promise.resolve([]),
       storeConfig(store),
@@ -388,9 +392,14 @@ export default async function LaborPage({
       laborTrendDays(todayIso).catch(() => []),
       storeHours(store),
       can("coverage") ? soloOrdersHandled(todayIso).catch(() => null) : Promise.resolve(null),
+      can("coverage") ? clearedShifts(store, todayIso).catch((e) => {
+            console.error(`BREADCRUMB labor_cleared_shifts store=${store} error=${e instanceof Error ? e.message : e}`);
+            return [];
+          }) : Promise.resolve([]),
     ]);
     trendDays = trend;
     soloOrders = soloHistory;
+    clearedAdpShifts = cleared;
     openingHours = hours;
     hireDates = hires;
     trainingActuals = pastShifts;
@@ -887,6 +896,7 @@ export default async function LaborPage({
               demand={coverageDemand}
               trendDays={trendDays}
               soloOrders={soloOrders}
+              clearedShifts={clearedAdpShifts}
               goalHoursWeek={goalLaborHoursWeek}
               deliveryDates={deliveryDates}
               rulesHistory={rulesHistory}

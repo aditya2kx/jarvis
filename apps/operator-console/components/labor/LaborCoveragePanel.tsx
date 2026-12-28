@@ -122,6 +122,7 @@ import {
   unstageAdp,
   type AdpChange,
   type ShiftChange,
+  type WeekShift,
 } from "@/lib/labor/adp-changes";
 import { parseShiftRangesJson } from "@/lib/labor/shift-ranges";
 import { AdpChangesTray } from "@/components/labor/AdpChangesTray";
@@ -244,6 +245,7 @@ const GUTTER = "w-[7rem] sm:w-32";
 const NO_OPEN: OpenShiftInput[] = [];
 const NO_RULES_HISTORY: RulesVersion[] = [];
 const NO_UNAVAILABILITY: UnavailabilityRow[] = [];
+const NO_CLEARED: WeekShift[] = [];
 const NO_BLOCKS: LaneOff[] = [];
 const NO_PUSH_ROWS: PushRow[] = [];
 const NO_TREND: TrendDay[] = [];
@@ -1208,6 +1210,7 @@ export function LaborCoveragePanel({
   demand,
   trendDays = NO_TREND,
   soloOrders = null,
+  clearedShifts = NO_CLEARED,
   goalHoursWeek,
   deliveryDates,
   rulesHistory = NO_RULES_HISTORY,
@@ -1235,6 +1238,8 @@ export function LaborCoveragePanel({
   trendDays?: TrendDay[];
   /** Orders one person handled alone (p90 of solo hours, last 8 weeks) — the labor cap's auto orders per person. */
   soloOrders?: SoloHistory | null;
+  /** Shifts the last clear of each upcoming week took out of ADP. */
+  clearedShifts?: WeekShift[];
   goalHoursWeek?: number;
   /** Upcoming frozen delivery dates (restock schedule). */
   deliveryDates?: string[];
@@ -1835,6 +1840,12 @@ export function LaborCoveragePanel({
             previous.set(p.employee, [...(previous.get(p.employee) ?? []), { iso, startMin, endMin }]);
           }
         }
+        // A week cleared to be re-planned: what people had is what the clear removed.
+        if (!previous.size) {
+          for (const { date: iso, employee, startMin, endMin } of clearedShifts) {
+            if (days.includes(iso)) previous.set(employee, [...(previous.get(employee) ?? []), { iso, startMin, endMin }]);
+          }
+        }
         const byIso = new Map(state.map((d) => [d.iso, d]));
         const drafted = assignFixedWeek({
           slots,
@@ -2143,6 +2154,7 @@ export function LaborCoveragePanel({
     trainingDays,
     storeHours,
     soloOrders,
+    clearedShifts,
   ]);
   const drafts = useMemo(() => buildDrafts(rules), [buildDrafts, rules]);
   const allCuts = useMemo(() => [...(drafts?.weeks.values() ?? [])].flatMap((w) => w.capped?.cuts ?? []), [drafts]);

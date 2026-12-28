@@ -21,7 +21,7 @@ import sys
 import uuid
 
 from agents.bhaga.scripts import adp_schedule_write as w
-from core.datastore import fq
+from core.datastore import dataset, fq
 from skills.bhaga_labor.punch_gaps import parse_range, to_minutes
 
 _MAX_DAYS = 35
@@ -76,6 +76,11 @@ def main(argv: list[str] | None = None) -> int:
     today = w._today_ct()
     if a.start <= today or a.through < a.start or (a.through - a.start).days >= _MAX_DAYS or a.limit < 0:
         print(f"clear-weeks: refused — dates must run from after today ({today}) for at most {_MAX_DAYS} days")
+        return 2
+    # The dataset is fixed at import; reading another store's rows would clear the wrong people.
+    want = w.store_env(a.store).get("BHAGA_BQ_DATASET", "bhaga")
+    if dataset() != want:
+        print(f"clear-weeks: refused — {a.store} needs BHAGA_BQ_DATASET={want}, not {dataset()}")
         return 2
     os.environ.setdefault("BHAGA_DATASTORE", "bigquery")
     params = [("store", "STRING", a.store), ("a", "DATE", a.start), ("b", "DATE", a.through)]

@@ -1,3 +1,7 @@
+## 2026-12-27 — Recognition: nominations picked up from the store channels every morning (Issue #654)
+
+Good work mentioned in a store's running or shift-coverage channel only counted if someone retyped it in the recognition thread. After the 08:00 CT kick opens any missing thread, it now reads the finished day, asks Gemini who went beyond their job, and adds one `From Daily check:` reply each, linked to the message. Code checks every pick; a failed day posts nothing and is retried for 3 days. RUNBOOK § Monthly recognition.
+
 ## 2026-12-26 — Store Tasks: duty summaries link to the list, tag everyone, and credit the right person (Issue #648)
 
 First day live showed three gaps. A finished list had no link, and the link only opened the front page: every post now opens its store, day and list. Six of the people ADP employs were not tagged because Slack knows them by another name: each person now has one saved Slack account, never shared, linked hourly by name or picked in Manage → People, which lists anyone unmatched on either side. Austin's opening credited one person with a task that had been switched to a colleague two seconds after the tick: reassigning a done task now moves the credit.

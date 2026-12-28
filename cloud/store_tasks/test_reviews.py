@@ -73,7 +73,7 @@ def test_a_review_is_saved_and_posted_once_to_drafts(env):
     assert got["added"] == 1 and len(got["posted"]) == 1
     assert env.client.post(url, json={"reviews": [review()]}, headers=H).get_json() == {"added": 0, "posted": []}
     [e] = [e for e in env.tasks.events.sent if e["type"] == "reviews.new"]
-    assert (e["to"], e["store_name"], e["reviews"][0]["bonus"]) == ("drafts", "Austin", 20)
+    assert (e["channel"], e["store_name"], e["reviews"][0]["bonus"]) == (None, "Austin", 20)
     assert env.client.post(url, json={"reviews": [review(rating=6)]}, headers=H).status_code == 400
 
 
@@ -90,15 +90,15 @@ def test_a_failed_publish_is_tried_again_and_old_news_is_not_posted(env, monkeyp
 
 def test_once_a_day_waits_and_sends_them_together(env):
     url = "/internal/stores/palmetto/review-settings"
-    assert env.client.put(url, json={"mode": "daily", "at": "8:00 PM", "to": "crew"}, headers=H).get_json()["at"] == "20:00"
+    assert env.client.put(url, json={"mode": "daily", "at": "8:00 PM", "channel_id": "C9", "channel_name": "crew"}, headers=H).get_json()["at"] == "20:00"
     env.clock.at = datetime.datetime(2027, 1, 5, 19, 59, tzinfo=TZ)
     reviews.save(env.tasks, "palmetto", [review(), review("k2", rating=2)])
     assert reviews.publish_due(env.tasks, "palmetto") == []
     env.clock.at = datetime.datetime(2027, 1, 5, 20, 0, tzinfo=TZ)
     assert len(reviews.publish_due(env.tasks, "palmetto")) == 2
     [e] = env.tasks.events.sent
-    assert e["to"] == "crew" and [r["bonus"] for r in e["reviews"]] == [20, 0]
-    for bad in ({"mode": "hourly"}, {"to": "everyone"}, {"bonus": 5000}, {"at": "soon"}):
+    assert e["channel"] == "C9" and [r["bonus"] for r in e["reviews"]] == [20, 0]
+    for bad in ({"mode": "hourly"}, {"enabled": "yes"}, {"bonus": 5000}, {"at": "soon"}):
         assert env.client.put(url, json=bad, headers=H).status_code == 400
     env.client.put(url, json={"mode": "right_away"}, headers=H)
     assert env.tasks.docs.get(st.REVIEW_SETTINGS, "palmetto")["history"][0]["mode"] == "daily"
@@ -121,11 +121,24 @@ def test_posts_thank_share_and_never_blame():
     assert say(rating=None, comment="") == "*New Google review · Austin*\n> Jane D left a rating without a comment"
 
 
-def test_reviews_go_to_drafts_until_the_setting_says_crew(monkeypatch):
+def test_off_saves_without_posting_and_the_console_sees_it(env):
+    url = "/internal/stores/palmetto/review-settings"
+    env.clock.at = datetime.datetime(2027, 1, 5, 14, 5, tzinfo=TZ)
+    env.client.put(url, json={"enabled": False}, headers=H)
+    reviews.save(env.tasks, "palmetto", [review()])
+    assert reviews.publish_due(env.tasks, "palmetto") == []
+    got = env.client.get(url, headers=H).get_json()
+    assert got["name"] == "Austin" and got["settings"]["enabled"] is False and got["recent"][0]["slack_at"] is None
+    env.client.put(url, json={"enabled": True}, headers=H)
+    assert len(reviews.publish_due(env.tasks, "palmetto")) == 1
+    assert env.client.get(url, headers=H).get_json()["recent"][0]["slack_at"]
+
+
+def test_reviews_go_to_drafts_until_a_channel_is_picked(monkeypatch):
     monkeypatch.setenv("STORE_TASKS_SLACK_CHANNELS", '{"houston": "C1"}')
     drafts = bridge.internal_access("post")["houston_drafts"]
-    assert bridge.review_channel({"store": "houston", "to": "drafts"}) == drafts == bridge.review_channel({"store": "houston"})
-    assert bridge.review_channel({"store": "houston", "to": "crew"}) == "C1"
+    assert bridge.review_channel({"store": "houston", "channel": None}) == drafts == bridge.review_channel({"store": "houston"})
+    assert bridge.review_channel({"store": "houston", "channel": "C9"}) == "C9"
 
 
 def test_the_soft_nudge_is_once_per_post_and_not_on_a_low_review():

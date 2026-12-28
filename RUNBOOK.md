@@ -3515,8 +3515,8 @@ gcloud logging read 'resource.labels.service_name="store-tasks-api" AND textPayl
   "Customer reviews" emails are on in Google Business Profile → Notifications for adi@mypalmetto.co. Reviews older than
   3 days are saved but not posted. Run it now: `gcloud run jobs execute store-tasks-reviews --region us-central1
   --project jarvis-bhaga-prod --wait` (safe to repeat; a review posts once).
-- **Move a store's reviews to its crew channel**, or to once a day: `PUT /internal/stores/<store>/review-settings` with
-  `{"to": "crew"}` or `{"mode": "daily", "at": "20:00"}` (internal token). New stores and unset ones post to drafts.
+- **Review post settings:** Operator Console `/automations/google-reviews`, per store: on/off, Slack channel (drafts until
+  one is picked), right away or once a day. Nothing to deploy. A channel is offered only once the bot is in it.
 - **Duty summary settings:** Operator Console `/automations/duty-summaries` (on/off, time, channel and
   task due times per store; preview; test to drafts). The page needs `STORE_TASKS_API_URL`,
   `STORE_TASKS_SLACK_URL` and `STORE_TASKS_INTERNAL_TOKEN` on `operator-console`; its service account

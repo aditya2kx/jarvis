@@ -1,7 +1,8 @@
 """Customer reviews: every one is saved, whatever its stars, and posted to Slack through the bridge.
 
 Sources (Google today; Yelp, Instagram later) send ``POST /internal/stores/<s>/reviews``. When and where
-they post is a setting per store: right away or once a day, to the drafts or the crew channel. A review is
+they post is a setting per store, changed in the Operator Console: on or off, right away or once a day, and
+the channel (none = the drafts channel). A review is
 recorded in ``posts`` before it is published, so it never posts twice; the record is removed when publishing
 fails, so the next tick tries again.
 """
@@ -14,8 +15,8 @@ from zoneinfo import ZoneInfo
 from cloud.store_tasks import auth, events as ev, model, service as svc, store as st
 
 RIGHT_AWAY, DAILY = "right_away", "daily"
-DRAFTS, CREW = "drafts", "crew"
-DEFAULTS = {"mode": RIGHT_AWAY, "at": "20:00", "to": DRAFTS, "bonus": 20, "bonus_from": "2027-01-01"}
+DEFAULTS = {"enabled": True, "mode": RIGHT_AWAY, "at": "20:00", "channel_id": None, "channel_name": None, "bonus": 20,
+            "bonus_from": "2027-01-01"}
 MAX_BONUS = 200
 KEPT = 20
 TOO_LATE = datetime.timedelta(days=3)  # after an outage: older news is saved, not posted
@@ -31,8 +32,9 @@ def save_settings(tasks: svc.Tasks, store_id: str, change: dict, by: str) -> dic
     new = {**settings(tasks, store_id), **{k: v for k, v in change.items() if k in DEFAULTS}}
     if new["mode"] not in (RIGHT_AWAY, DAILY):
         raise svc.Invalid("reviews post right away, or once a day")
-    if new["to"] not in (DRAFTS, CREW):
-        raise svc.Invalid("reviews go to the drafts or the crew channel")
+    if not isinstance(new["enabled"], bool):
+        raise svc.Invalid("posting is on or off")
+    new["channel_id"], new["channel_name"] = new["channel_id"] or None, new["channel_name"] or None
     if not isinstance(new["bonus"], int) or isinstance(new["bonus"], bool) or not 0 <= new["bonus"] <= MAX_BONUS:
         raise svc.Invalid(f"the shared bonus is a whole number of dollars, 0 to {MAX_BONUS}")
     m = model.minutes(str(new["at"]))
@@ -43,6 +45,13 @@ def save_settings(tasks: svc.Tasks, store_id: str, change: dict, by: str) -> dic
     tasks.docs.set(st.REVIEW_SETTINGS, store_id, {**new, "id": store_id, "history": history[-KEPT:],
                                                   "updated_at": tasks.now().isoformat(), "updated_by": by})
     return new
+
+
+def overview(tasks: svc.Tasks, store_id: str) -> dict:
+    """What the console page shows: the settings and the latest reviews, with when each was posted."""
+    rows = sorted(tasks.docs.query(st.REVIEWS, store=store_id), key=lambda r: r["seen_at"], reverse=True)
+    return {"store": store_id, "name": tasks.store(store_id).name, "settings": settings(tasks, store_id),
+            "recent": [{k: r[k] for k in ("id", "reviewer", "rating", "seen_at", "slack_at", "url")} for r in rows[:KEPT]]}
 
 
 def save(tasks: svc.Tasks, store_id: str, rows: list[dict]) -> int:
@@ -77,6 +86,8 @@ def earns(review: dict, how: dict, tz: datetime.tzinfo) -> int:
 def publish_due(tasks: svc.Tasks, store_id: str) -> list[str]:
     """Publish every saved review due now and not posted yet; returns their ids."""
     cfg, how, now = tasks.store(store_id), settings(tasks, store_id), tasks.now()
+    if not how["enabled"]:
+        return []
     zone = ZoneInfo(cfg.tz)
     local = now.astimezone(zone)
     if how["mode"] == DAILY and local.hour * 60 + local.minute < model.minutes(how["at"]):
@@ -90,7 +101,7 @@ def publish_due(tasks: svc.Tasks, store_id: str) -> list[str]:
         rows = [{**{k: r[k] for k in ("id", "source", "reviewer", "rating", "comment", "url")},
                  "bonus": earns(r, how, zone), "pool": how["bonus"],
                  "pool_from": None if now.astimezone(zone).date().isoformat() >= how["bonus_from"] else how["bonus_from"]} for r in group]
-        ok = tasks.events.publish(ev.REVIEWS_NEW, store_id, {"store_name": cfg.name, "to": how["to"], "reviews": rows})
+        ok = tasks.events.publish(ev.REVIEWS_NEW, store_id, {"store_name": cfg.name, "channel": how["channel_id"], "reviews": rows})
         for r in group:
             if ok:
                 tasks.docs.set(st.REVIEWS, r["id"], {"slack_at": now.isoformat()}, merge=True)

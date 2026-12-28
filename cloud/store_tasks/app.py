@@ -625,8 +625,7 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
     @app.get("/internal/stores/<store_id>/review-settings")
     @internal_required
     def review_settings(store_id: str):
-        tasks.store(store_id)
-        return jsonify(reviews.settings(tasks, store_id))
+        return jsonify(reviews.overview(tasks, store_id))
 
     @app.put("/internal/stores/<store_id>/review-settings")
     @internal_required

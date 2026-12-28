@@ -132,6 +132,21 @@ export default async function AutomationsPage() {
         </Link>
       )}
 
+      {can("google-reviews") && (
+        <Link
+          href="/automations/google-reviews"
+          className="block rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Card className="transition-colors hover:bg-muted/40">
+            <CardHeader>
+              <CardTitle className="text-base">Google reviews (Slack)</CardTitle>
+              <p className="text-sm text-muted-foreground">Each new customer review → the channel you pick</p>
+            </CardHeader>
+            <CardContent className="text-sm text-muted-foreground">Turn it on or off, and set the channel and when it posts.</CardContent>
+          </Card>
+        </Link>
+      )}
+
       {!error && can("unavailability-reminder") && (
         <Link
           href="/automations/unavailability-reminder"

@@ -317,11 +317,8 @@ def review_blocks(event: dict) -> list[dict] | None:
 
 
 def review_channel(event: dict) -> str | None:
-    """Drafts until the store's setting says the crew channel."""
-    store = event.get("store") or ""
-    if event.get("to") == "crew":
-        return channels().get(store)
-    return internal_access("post").get(f"{store}_drafts")
+    """The channel picked in the console, else drafts: never the crew's by default."""
+    return event.get("channel") or internal_access("post").get(f"{event.get('store')}_drafts")
 
 
 def format_event(event: dict) -> str | None:

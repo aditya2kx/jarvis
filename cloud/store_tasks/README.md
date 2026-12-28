@@ -269,8 +269,9 @@ soft-nudge reminder unless the review is low). Each links to that one review on 
   the inbox. It needs "Customer reviews" emails on in Google Business Profile → Notifications. Long comments arrive
   cut short (`cut`), and the exact time a review was posted is not in the email (`posted_at` stays empty).
   Another source uses the same route with its own `source` and `key`; sending a review twice changes nothing.
-- **Settings** per store (`review_settings`, last 20 versions kept), `GET|PUT /internal/stores/<s>/review-settings`:
-  `mode` `right_away` or `daily` with `at`; `to` `drafts` (the default) or `crew`; `bonus`, the dollars shared by the
+- **Settings** per store (`review_settings`, last 20 versions kept), changed in the Operator Console (`/automations/google-reviews`) through
+  `GET|PUT /internal/stores/<s>/review-settings`: `enabled`; `mode` `right_away` or `daily` with `at`; `channel_id` and
+  `channel_name` (none = the drafts channel). Not on that page: `bonus`, the dollars shared by the
   crew on shift for a 5-star review with a comment, and `bonus_from`.
 - **Bonus:** the post only announces it. Nothing here pays it.
 - **Failures:** `reason=review_mail` (could not read or send) and `reason=review_mail_partial` (an email it could not

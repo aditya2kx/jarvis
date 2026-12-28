@@ -60,10 +60,11 @@ def mention(user_id: str) -> str:
     return f"<@{user_id}>"
 
 
-def post_message(channel_id: str, content: str, *, token: str | None = None) -> dict:
+def post_message(channel_id: str, content: str, *, thread_ts: str | None = None, token: str | None = None) -> dict:
     """Post ``content`` (converted to mrkdwn); returns ``{"id": ts, "channel": id}``."""
     out = _call("chat.postMessage", token=token, payload={
         "channel": channel_id, "text": to_mrkdwn(content), "unfurl_links": False,
+        **({"thread_ts": thread_ts} if thread_ts else {}),
     })
     return {"id": out.get("ts"), "channel": out.get("channel")}
 
@@ -72,17 +73,25 @@ def open_dm(user_id: str, *, token: str | None = None) -> str:
     return _call("conversations.open", token=token, payload={"users": user_id})["channel"]["id"]
 
 
-def list_messages(channel_id: str, *, oldest: str = "", token: str | None = None) -> list[dict]:
-    """A channel's top-level messages since ``oldest`` (a Slack ts), as Slack returns them."""
+def _messages(method: str, query: dict, token: str | None) -> list[dict]:
     out: list[dict] = []
     cursor = ""
     while True:
-        page = _call("conversations.history", token=token, query={
-            "channel": channel_id, "oldest": oldest, "limit": 200, "cursor": cursor})
+        page = _call(method, token=token, query={**query, "limit": 200, "cursor": cursor})
         out.extend(page.get("messages", []))
         cursor = (page.get("response_metadata") or {}).get("next_cursor") or ""
         if not cursor:
             return out
+
+
+def list_messages(channel_id: str, *, oldest: str = "", token: str | None = None) -> list[dict]:
+    """A channel's top-level messages since ``oldest`` (a Slack ts), as Slack returns them."""
+    return _messages("conversations.history", {"channel": channel_id, "oldest": oldest}, token)
+
+
+def list_replies(channel_id: str, thread_ts: str, *, token: str | None = None) -> list[dict]:
+    """A thread: its first message, then the replies."""
+    return _messages("conversations.replies", {"channel": channel_id, "ts": thread_ts}, token)
 
 
 def list_members(*, token: str | None = None) -> list[dict]:

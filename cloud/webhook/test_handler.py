@@ -2083,6 +2083,20 @@ class TestTeamPulseKick:
             "_run_recognition_threads_job",
         ]
 
+    def test_nominations_run_after_the_threads_even_if_those_fail(self, monkeypatch):
+        from agents.bhaga.scripts import recognition_nominations, recognition_threads
+
+        ran = []
+
+        def threads():
+            ran.append("threads")
+            raise RuntimeError("slack down")
+
+        monkeypatch.setattr(recognition_threads, "ensure_month_threads", threads)
+        monkeypatch.setattr(recognition_nominations, "run_daily", lambda: ran.append("nominations"))
+        handler._run_recognition_threads_job()
+        assert ran == ["threads", "nominations"]
+
 
 class TestUnavailabilityReminderKick:
     def test_wrong_token_returns_403(self, monkeypatch):

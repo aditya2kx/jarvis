@@ -33,3 +33,18 @@ def test_post_message_sends_mrkdwn_and_returns_ts():
     with mock.patch.object(runner, "_call", return_value={"ok": True, "ts": "1.2", "channel": "C1"}) as call:
         assert runner.post_message("C1", "**hi**", token="x") == {"id": "1.2", "channel": "C1"}
     assert call.call_args.kwargs["payload"]["text"] == "*hi*"
+
+
+def test_post_message_replies_in_a_thread_only_when_asked():
+    with mock.patch.object(runner, "_call", return_value={"ok": True}) as call:
+        runner.post_message("C1", "hi", thread_ts="1.0", token="x")
+        runner.post_message("C1", "hi", token="x")
+    assert [c.kwargs["payload"].get("thread_ts") for c in call.call_args_list] == ["1.0", None]
+
+
+def test_list_replies_reads_every_page_of_the_thread():
+    pages = [{"messages": [{"ts": "1"}], "response_metadata": {"next_cursor": "c2"}}, {"messages": [{"ts": "2"}]}]
+    with mock.patch.object(runner, "_call", side_effect=pages) as call:
+        assert runner.list_replies("C1", "1", token="x") == [{"ts": "1"}, {"ts": "2"}]
+    assert call.call_args.args[0] == "conversations.replies"
+    assert call.call_args.kwargs["query"] == {"channel": "C1", "ts": "1", "limit": 200, "cursor": "c2"}

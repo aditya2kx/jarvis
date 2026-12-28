@@ -27,6 +27,7 @@ export type StaffRuleKind =
   | "max_day_hours"
   | "min_shifts_per_week"
   | "min_week_hours"
+  | "max_shifts_per_week"
   | "max_shifts_per_period"
   | "last_day"
   | "unavailable"
@@ -60,6 +61,8 @@ export type StaffLimits = {
   minWeekShifts?: number;
   /** Fewest paid hours a week before others take more (soft; replaces the store-wide minimum). */
   minWeekHours?: number;
+  /** Most shifts a week. */
+  maxShiftsPerWeek?: number;
   maxShiftsPerPeriod?: number;
   lastDay?: string;
   shiftWindows?: ShiftWindowRule[];
@@ -109,8 +112,11 @@ export type StaffingBasics = {
    * "history": shifts fit past ADP open/mid/close blocks (handover ~2 PM).
    * "need": shifts start when someone is first short and run until the need
    * ends, split evenly when longer than `maxShiftMin`.
+   * "fixed": the same shifts every day from `shiftSets`, assigned across the whole week.
    */
   shiftTimes: ShiftTimes;
+  /** "fixed" shift times: one set per store hours, so starts move only when the hours do. */
+  shiftSets: ShiftSet[];
   /** Minutes someone arriving overlaps someone leaving, so handovers are staggered. */
   handoverOverlapMin: number;
   /** Most hours anyone is drafted to in a week (scheduled + draft); a person's target rule overrides it. */
@@ -154,7 +160,12 @@ export type TrainingRules = {
 
 export type TrainKind = "open" | "close";
 
-export type ShiftTimes = "history" | "need";
+export type ShiftTimes = "history" | "need" | "fixed";
+
+export type ShiftSlot = { startMin: number; endMin: number };
+
+/** The shifts a store runs every day it is open `openMin`–`closeMin` — its minimum staffing. */
+export type ShiftSet = { openMin: number; closeMin: number; shifts: ShiftSlot[] };
 
 export type ScheduleRules = { staffing: StaffingBasics; dayRules: DayRule[]; staffRules: StaffRule[] };
 
@@ -226,6 +237,7 @@ export const DEFAULT_STAFFING: StaffingBasics = {
   minShiftMin: 270,
   maxShiftMin: 8 * 60,
   shiftTimes: "history",
+  shiftSets: [],
   handoverOverlapMin: 0,
   maxWeekHours: 40,
   firstMonthWeekHours: 20,
@@ -374,6 +386,22 @@ export function applyDayRules(
   });
 }
 
+/**
+ * Everyone's limits with one person's own rules on top. Their own weekly minimum also lifts the
+ * common weekly max when it is higher.
+ */
+export function withOwnLimits(
+  common: Pick<StaffingBasics, "maxWeekHours" | "minWeekShifts" | "minWeekHours">,
+  own: StaffLimits | undefined,
+): StaffLimits & { maxWeekHours: number } {
+  return {
+    minWeekShifts: common.minWeekShifts,
+    minWeekHours: common.minWeekHours,
+    ...own,
+    maxWeekHours: Math.max(common.maxWeekHours, own?.minWeekHours ?? 0),
+  };
+}
+
 /** Per-employee limits derived from staff rules (last rule of a kind wins). */
 export function staffLimits(rules: StaffRule[]): Map<string, StaffLimits> {
   const out = new Map<string, StaffLimits>();
@@ -393,6 +421,7 @@ export function staffLimits(rules: StaffRule[]): Map<string, StaffLimits> {
     else if (r.kind === "max_day_hours") cur.maxShiftMin = Math.round(r.value * 60);
     else if (r.kind === "min_shifts_per_week") cur.minWeekShifts = r.value;
     else if (r.kind === "min_week_hours") cur.minWeekHours = r.value;
+    else if (r.kind === "max_shifts_per_week") cur.maxShiftsPerWeek = r.value;
     else cur.maxShiftsPerPeriod = r.value;
     out.set(r.employee, cur);
   }
@@ -441,6 +470,7 @@ const KINDS = new Set<string>([
   "max_day_hours",
   "min_shifts_per_week",
   "min_week_hours",
+  "max_shifts_per_week",
   "max_shifts_per_period",
   "last_day",
   "unavailable",
@@ -568,7 +598,11 @@ function parseStaffing(raw: unknown): StaffingBasics {
     throw new Error("Longest shift must be at least the shortest shift and at most 16 hours");
   }
   const shiftTimes = s.shiftTimes ?? DEFAULT_STAFFING.shiftTimes;
-  if (shiftTimes !== "history" && shiftTimes !== "need") throw new Error("Shift times must be history or need");
+  if (shiftTimes !== "history" && shiftTimes !== "need" && shiftTimes !== "fixed") {
+    throw new Error("Shift times must be history, need or fixed");
+  }
+  const shiftSets = parseShiftSets(s.shiftSets);
+  if (shiftTimes === "fixed" && !shiftSets.length) throw new Error("Fixed shifts need at least one shift set");
   const handoverOverlapMin = s.handoverOverlapMin ?? DEFAULT_STAFFING.handoverOverlapMin;
   if (!Number.isInteger(handoverOverlapMin) || handoverOverlapMin < 0 || handoverOverlapMin > 180 || handoverOverlapMin % 15) {
     throw new Error("Handover overlap must be 0–3 hours in 15-minute steps");
@@ -645,6 +679,7 @@ function parseStaffing(raw: unknown): StaffingBasics {
     minShiftMin: s.minShiftMin!,
     maxShiftMin,
     shiftTimes,
+    shiftSets,
     handoverOverlapMin,
     maxWeekHours,
     firstMonthWeekHours,
@@ -654,6 +689,31 @@ function parseStaffing(raw: unknown): StaffingBasics {
     mealAfterMin,
     training: parseTraining(s.training),
   };
+}
+
+function parseShiftSets(raw: unknown): ShiftSet[] {
+  if (raw == null) return [];
+  if (!Array.isArray(raw)) throw new Error("Shift sets must be a list");
+  const sets = (raw as Partial<ShiftSet>[]).map((x): ShiftSet => {
+    if (!isMin(x?.openMin) || !isMin(x?.closeMin) || x.closeMin <= x.openMin) {
+      throw new Error("Each shift set needs an open time before its close time");
+    }
+    const shifts = Array.isArray(x.shifts) ? x.shifts : [];
+    if (!shifts.length || shifts.length > 12 || shifts.some((s) => !isMin(s?.startMin) || !isMin(s?.endMin) || s.endMin <= s.startMin)) {
+      throw new Error("Each shift set needs 1–12 shifts, each starting before it ends");
+    }
+    return {
+      openMin: x.openMin,
+      closeMin: x.closeMin,
+      shifts: shifts
+        .map((s) => ({ startMin: s.startMin, endMin: s.endMin }))
+        .sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin),
+    };
+  });
+  if (new Set(sets.map((s) => `${s.openMin}-${s.closeMin}`)).size < sets.length) {
+    throw new Error("Two shift sets have the same store hours");
+  }
+  return sets;
 }
 
 /** Versions saved before Issue #450 load the defaults. */

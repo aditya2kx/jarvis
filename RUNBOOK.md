@@ -2120,6 +2120,15 @@ draft still schedules the floor and says so. *Follow recent weeks* (`staffing.tr
 orders-per-open-day ÷ the 8-week average (closed days ignored); the factor shows in the Staffing-basics
 hint and the **Needed** tooltip. Weeks already saved to ADP are never re-drafted.
 **Weekly cap mode:** Scheduling rules › Weekly cap has *No cap / % of sales / Fixed hours*. *Fixed hours* (`staffing.capHoursWeek`) is an absolute weekly paid-hours cap for a store with no sales history (Houston, week one); *% of sales* wins when both are set and forecastable. Switching clears the other. The old Labor-page header "Hours goal" control is gone (the goal is still edited on the Home scorecard and remains the fallback ceiling).
+**Fixed shifts:** Scheduling rules › Shift times › *Fixed shifts* (`staffing.shiftTimes = "fixed"`) drafts the same
+shifts every day from `staffing.shiftSets`, one set per store hours, whatever the order volume. Choosing it adds
+a starter set for the store's usual hours to edit. A day whose Square hours have no set uses the closest one (starts
+stay, the opener and closers follow the staffed window) and the editor offers to add one. The whole week is assigned at once: shifts filled → people's own
+minimums (`min_week_hours` / `target_week_hours`; their shifts may stretch up to the unpaid-meal limit) →
+everyone's `minWeekHours` where availability allows → few hours lost against ADP → an even share. At most 5 days
+a week unless the person has their own *At most … shifts / week* rule (`max_shifts_per_week`). Busy hours can
+add shifts on top, up to the cap. Everything comes from the store's saved rules; **Update weeks** re-plans weeks already in ADP.
+In every mode, someone's own weekly minimum lifts the common max hours / week when it is higher.
 **Hard cap (Issue #596, `staffing.hardCap`, off in versions saved before it):** with a cap set (either mode) and **Hard cap**
 on, the cap is a ceiling on the week's paid hours (ADP + draft). Priority: labor cost → `minPeople` coverage
 (always drafted; the card says *Over cap* when it alone needs more) → day & solo rules → busy hours, only what's

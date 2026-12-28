@@ -1,5 +1,7 @@
 "use client";
 
+import { resolveShiftSet, starterSet } from "@/lib/labor/fixed-shifts";
+import { paidHours } from "@/lib/labor/shift-draft";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -47,6 +49,8 @@ import {
   type StaffingBasics,
   type StaffRule,
   type StaffRuleKind,
+  type ShiftSet,
+  type ShiftSlot,
   type StoreHours,
   type OpenHours,
   type TimeWindow,
@@ -301,6 +305,7 @@ const KINDS: { value: StaffRuleKind; label: string; unit: string; initial: numbe
   { value: "min_week_hours", label: "At least … hours / week", unit: "h / week", initial: 10 },
   { value: "max_day_hours", label: "At most … hours / day", unit: "h / day · longest shift for this person", initial: 9 },
   { value: "min_shifts_per_week", label: "At least … shifts / week", unit: "shifts / week · replaces Everyone", initial: 2 },
+  { value: "max_shifts_per_week", label: "At most … shifts / week", unit: "shifts / week", initial: 2 },
   { value: "max_shifts_per_period", label: "At most … shifts / pay period", unit: "shifts / pay period", initial: 1 },
   { value: "last_day", label: "Last working day", unit: "not drafted after this day", initial: 0 },
   { value: "unavailable", label: "Unavailable on dates", unit: "not drafted these days · until they can mark it in ADP", initial: 0 },
@@ -316,7 +321,7 @@ const kindDefaults = (k: StaffRuleKind, r?: StaffRule): Partial<StaffRule> =>
       : {};
 const todayCt = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Chicago" });
 const kindOrder = (k: StaffRuleKind) => KINDS.findIndex((x) => x.value === k);
-const valueMax = (k: StaffRuleKind) => (k === "max_day_hours" ? 16 : k === "min_shifts_per_week" ? 7 : 80);
+const valueMax = (k: StaffRuleKind) => (k === "max_day_hours" ? 16 : k === "min_shifts_per_week" || k === "max_shifts_per_week" ? 7 : 80);
 
 /** Staff rules per person (A–Z, rule types in a fixed order); each unassigned rule on its own. */
 function staffGroups(rules: StaffRule[]): [string, StaffRule[]][] {
@@ -386,7 +391,7 @@ function trainingSummary(t: TrainingRules): string {
 }
 
 function staffingSummary(s: StaffingBasics): string {
-  return `${s.autoOrdersPerPerson ? "orders/person from history" : `${s.ordersPerPerson} orders/person`} · min ${s.minPeople}${s.soloMaxOrders != null ? ` · alone only ≤${s.soloMaxOrders} orders/h for ≥${s.soloMinMin}m` : ""}${s.laborCapPct != null ? ` · ${s.hardCap ? "hard " : ""}cap ${Math.round(s.laborCapPct * 100)}% of sales` : s.capHoursWeek != null ? ` · ${s.hardCap ? "hard " : ""}cap ${s.capHoursWeek}h/week` : ""}${s.trendWeights ? ` · trend ${s.trendWeights.join("/")}` : ""} · staffed ${s.prepMin}m before open to ${s.closeoutMin}m after close · ${s.minShiftMin / 60}–${s.maxShiftMin / 60}h shifts · ≤${s.maxWeekHours}h/week each${s.firstMonthWeekHours != null ? ` · ≤${s.firstMonthWeekHours}h/week in first month` : ""}${s.minWeekShifts ? ` · ≥${s.minWeekShifts} shifts/week each` : ""}${s.minWeekHours ? ` · ≥${s.minWeekHours}h/week each` : ""}${s.shiftTimes === "need" ? " · follow the need" : ""}${s.unpaidMealMin ? ` · ${s.unpaidMealMin}m unpaid meal over ${s.mealAfterMin / 60}h` : ""}${trainingSummary(s.training)}`;
+  return `${s.autoOrdersPerPerson ? "orders/person from history" : `${s.ordersPerPerson} orders/person`} · min ${s.minPeople}${s.soloMaxOrders != null ? ` · alone only ≤${s.soloMaxOrders} orders/h for ≥${s.soloMinMin}m` : ""}${s.laborCapPct != null ? ` · ${s.hardCap ? "hard " : ""}cap ${Math.round(s.laborCapPct * 100)}% of sales` : s.capHoursWeek != null ? ` · ${s.hardCap ? "hard " : ""}cap ${s.capHoursWeek}h/week` : ""}${s.trendWeights ? ` · trend ${s.trendWeights.join("/")}` : ""} · staffed ${s.prepMin}m before open to ${s.closeoutMin}m after close · ${s.minShiftMin / 60}–${s.maxShiftMin / 60}h shifts · ≤${s.maxWeekHours}h/week each${s.firstMonthWeekHours != null ? ` · ≤${s.firstMonthWeekHours}h/week in first month` : ""}${s.minWeekShifts ? ` · ≥${s.minWeekShifts} shifts/week each` : ""}${s.minWeekHours ? ` · ≥${s.minWeekHours}h/week each` : ""}${s.shiftTimes === "need" ? " · follow the need" : s.shiftTimes === "fixed" ? " · fixed shifts" : ""}${s.unpaidMealMin ? ` · ${s.unpaidMealMin}m unpaid meal over ${s.mealAfterMin / 60}h` : ""}${trainingSummary(s.training)}`;
 }
 
 function rulesSummary(v: RulesVersion): string {
@@ -560,6 +565,94 @@ function WeightsInput({ value, onChange }: { value: number[]; onChange: (w: numb
       className="h-7 w-40 text-xs tabular-nums"
       aria-label="Recent week weights, newest first"
     />
+  );
+}
+
+/** Opening hours used on most days, else the fixed staffed window less prep and closeout. */
+function usualHours(s: StaffingBasics, hours: StoreHours | null | undefined): { openMin: number; closeMin: number } {
+  const days = (hours?.days ?? []).flatMap((d) => (d ? [d] : []));
+  const count = (d: { openMin: number; closeMin: number }) =>
+    days.filter((x) => x.openMin === d.openMin && x.closeMin === d.closeMin).length;
+  return [...days].sort((a, b) => count(b) - count(a))[0] ?? { openMin: s.openMin + s.prepMin, closeMin: s.closeMin - s.closeoutMin };
+}
+
+/** One card per store hours: the shifts that run every day the store keeps those hours. */
+function ShiftSetsEditor({
+  staffing,
+  hours,
+  onChange,
+}: {
+  staffing: StaffingBasics;
+  hours: StoreHours | null | undefined;
+  onChange: (sets: ShiftSet[]) => void;
+}) {
+  const sets = staffing.shiftSets;
+  const live = (hours?.days ?? []).flatMap((d) => (d ? [d] : []));
+  const has = (d: { openMin: number; closeMin: number }) => sets.some((x) => x.openMin === d.openMin && x.closeMin === d.closeMin);
+  const missing = live.filter((d, i) => !has(d) && live.findIndex((x) => x.openMin === d.openMin && x.closeMin === d.closeMin) === i);
+  const patch = (i: number, next: Partial<ShiftSet>) => onChange(sets.map((x, j) => (j === i ? { ...x, ...next } : x)));
+  const meal = { afterMin: staffing.mealAfterMin, unpaidMin: staffing.unpaidMealMin };
+  return (
+    <div className="flex flex-col gap-3" data-testid="shift-sets">
+      {sets.map((set, i) => {
+        const inUse = live.filter((d) => d.openMin === set.openMin && d.closeMin === set.closeMin).length;
+        const week = set.shifts.reduce((h, x) => h + paidHours(x.startMin, x.endMin, meal), 0) * 7;
+        const patchShift = (k: number, next: Partial<ShiftSlot>) =>
+          patch(i, { shifts: set.shifts.map((x, j) => (j === k ? { ...x, ...next } : x)) });
+        return (
+          <div key={i} className="flex flex-col gap-2 rounded-md border border-border/80 p-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-muted-foreground">When open</span>
+              <TimeInput value={set.openMin} onChange={(openMin) => patch(i, { openMin })} label={`Set ${i + 1} opens`} />
+              <span className="text-xs text-muted-foreground">to</span>
+              <TimeInput value={set.closeMin} onChange={(closeMin) => patch(i, { closeMin })} label={`Set ${i + 1} closes`} />
+              {inUse ? <Badge variant="secondary" className="font-normal">In use</Badge> : null}
+              <span className="text-xs tabular-nums text-foreground">{Math.round(week * 10) / 10} h a week</span>
+              {sets.length > 1 ? (
+                <RemoveButton label={`Remove shift set ${i + 1}`} onClick={() => onChange(sets.filter((_, j) => j !== i))} />
+              ) : null}
+            </div>
+            <div className="flex flex-wrap gap-x-4 gap-y-2">
+              {set.shifts.map((x, k) => (
+                <span key={k} className="inline-flex items-center gap-1">
+                  <TimeInput value={x.startMin} onChange={(startMin) => patchShift(k, { startMin })} label={`Set ${i + 1} shift ${k + 1} starts`} />
+                  <span className="text-xs text-muted-foreground">to</span>
+                  <TimeInput value={x.endMin} onChange={(endMin) => patchShift(k, { endMin })} label={`Set ${i + 1} shift ${k + 1} ends`} />
+                  {set.shifts.length > 1 ? (
+                    <RemoveButton label={`Remove shift ${k + 1}`} onClick={() => patch(i, { shifts: set.shifts.filter((_, j) => j !== k) })} />
+                  ) : null}
+                </span>
+              ))}
+              {set.shifts.length < 12 ? (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  className="text-muted-foreground"
+                  onClick={() => patch(i, { shifts: [...set.shifts, { startMin: set.openMin, endMin: set.openMin + staffing.minShiftMin }] })}
+                >
+                  <Plus /> Shift
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        );
+      })}
+      {missing.map((d) => (
+        <div key={`${d.openMin}-${d.closeMin}`} className="flex flex-wrap items-center gap-2 text-xs text-amber-700 dark:text-amber-300">
+          No shifts set for {clock(d.openMin)}–{clock(d.closeMin)}. The draft adjusts the closest set until you add one.
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() => {
+              const near = resolveShiftSet(sets, d.openMin, d.closeMin, [d.openMin - staffing.prepMin, d.closeMin + staffing.closeoutMin], staffing.minShiftMin);
+              onChange([...sets, { ...d, shifts: near?.shifts.length ? near.shifts : starterSet(d, staffing).shifts }]);
+            }}
+          >
+            Add from closest set
+          </Button>
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -977,13 +1070,21 @@ export function ScheduleInputsPanel({
                       [
                         ["history", "Usual handover"],
                         ["need", "Follow the need"],
+                        ["fixed", "Fixed shifts"],
                       ] as const
                     ).map(([value, label]) => (
                       <button
                         key={value}
                         type="button"
                         aria-pressed={rules.staffing.shiftTimes === value}
-                        onClick={() => setStaffing({ shiftTimes: value })}
+                        onClick={() =>
+                          setStaffing({
+                            shiftTimes: value,
+                            ...(value === "fixed" && !rules.staffing.shiftSets.length
+                              ? { shiftSets: [starterSet(usualHours(rules.staffing, storeHours), rules.staffing)] }
+                              : {}),
+                          })
+                        }
                         className={cn(
                           "h-6 rounded-md px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                           rules.staffing.shiftTimes === value
@@ -997,8 +1098,13 @@ export function ScheduleInputsPanel({
                   </div>
                 </div>
               </div>
+              {rules.staffing.shiftTimes === "fixed" ? (
+                <ShiftSetsEditor staffing={rules.staffing} hours={storeHours} onChange={(shiftSets) => setStaffing({ shiftSets })} />
+              ) : null}
               <p className="text-xs text-muted-foreground">
-                {rules.staffing.shiftTimes === "need"
+                {rules.staffing.shiftTimes === "fixed"
+                  ? "The same shifts every day, even when orders are low. People with their own weekly minimum are placed first, then everyone gets to the weekly minimum where their availability allows. Busy hours can add shifts on top, up to the cap."
+                  : rules.staffing.shiftTimes === "need"
                   ? `Each shift starts when someone is first needed and runs until the need ends; stretches longer than ${rules.staffing.maxShiftMin / 60}h split into equal shifts.`
                   : "Openers, mids and closers fit the usual ADP blocks (handover about 2 PM), trimmed to when someone is needed. Longest shift applies to Follow the need."}
                 {rules.staffing.handoverOverlapMin > 0

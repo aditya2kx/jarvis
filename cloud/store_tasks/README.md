@@ -274,7 +274,7 @@ soft-nudge reminder unless the review is low). Each links to that one review on 
   crew on shift for a 5-star review with a comment, and `bonus_from`.
 - **Bonus:** the post only announces it. Nothing here pays it.
 - **Failures:** `reason=review_mail` (could not read or send) and `reason=review_mail_partial` (an email it could not
-  read in full; a batch that mixes stars is saved with no rating).
+  read in full; a batch that mixes stars is saved with no rating). `review_mail skipped` is an email it did not recognise.
 
 ## Slack
 

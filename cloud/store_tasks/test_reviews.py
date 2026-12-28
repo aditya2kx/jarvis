@@ -149,3 +149,15 @@ def test_reviews_are_spaced_and_kept_apart():
     assert [b["type"] for b in blocks] == ["section", "divider", "section", "context", "divider"]
     assert all(b["text"]["text"].count("\n\n") == 3 and len(b["text"]["text"]) < 3000 for b in blocks if b["type"] == "section")
     assert bridge.review_blocks({**event, "reviews": [r] * 30}) is None  # over Slack's limit: plain text instead
+
+
+def test_an_email_it_does_not_recognise_leaves_a_trace(monkeypatch, caplog):
+    odd = one()
+    for h in odd["payload"]["headers"]:
+        if h["name"].lower() == "subject":
+            h["value"] = "Something new about your store"
+    odd["id"] = "odd1"
+    monkeypatch.setenv("REVIEW_INBOX_GRANT", "{}")
+    monkeypatch.setattr(review_mail.inbox, "token", lambda grant: "t")
+    monkeypatch.setattr(review_mail.inbox, "search", lambda query, token: [odd])
+    assert review_mail.main(["--dry-run"]) == 0 and "review_mail skipped mail=odd1" in caplog.text

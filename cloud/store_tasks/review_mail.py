@@ -79,6 +79,7 @@ def parse(message: dict, stores: dict[str, str]) -> tuple[str, list[dict]] | Non
         comment = "" if comment == NO_COMMENT else comment
         rows.append({"source": "google", "key": ids[n][0] if ids else f"{message['id']}-{n}", "reviewer": block[0], "rating": rating, "comment": comment,
                      "cut": comment.endswith(("...", "…")), "seen_at": seen, "url": ONE_REVIEW.format(ids[n][0], int(ids[n][1])) if ids else LISTING + m[1]})
+    # What was read still goes out: a review without its stars or link beats one nobody hears about.
     expected = int(m[2] or 1)
     if len(rows) != expected or not ids or any(r["rating"] is None for r in rows):
         log.error("store-tasks fail reason=review_mail_partial store=%s mail=%s expected=%s read=%s links=%s stars=%s",
@@ -106,7 +107,9 @@ def main(argv: list[str] | None = None) -> int:
         found: dict[str, list[dict]] = {}
         for message in inbox.search(args.query, inbox.token(json.loads(os.environ["REVIEW_INBOX_GRANT"]))):
             parsed = parse(message, stores)
-            if parsed and parsed[1]:
+            if parsed is None:  # a reply notice, a new store, or Google changed its wording
+                log.warning("store-tasks review_mail skipped mail=%s", message["id"])
+            elif parsed[1]:
                 found.setdefault(parsed[0], []).extend(parsed[1])
         for store, rows in found.items():
             log.info("store-tasks review_mail store=%s read=%s result=%s", store, len(rows),

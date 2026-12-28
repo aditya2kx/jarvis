@@ -3476,6 +3476,7 @@ Project tasks need a due date: adding one without it, or clearing it, returns 40
 | Tasks API | Cloud Run `store-tasks-api`, runtime identity `store-tasks@` (its database, bucket and topic only; read-only on `adp_scheduled_shifts` and `adp_directory_status`) |
 | Data | Firestore database `storetasks`; photos in `gs://jarvis-store-tasks-photos` |
 | Schedule | Cloud Scheduler `store-tasks-tick`, every 10 minutes → `POST /internal/tick` |
+| Google reviews | Cloud Run job `store-tasks-reviews`, every 15 minutes (Cloud Scheduler job of the same name), own identity `store-tasks-reviews@`: the only one here that reads the inbox (`gmail_adi_palmetto`) |
 | Secrets | `store-tasks-signing-key`, `store-tasks-internal-token`, `store-tasks-push-token` |
 
 ```bash
@@ -3508,6 +3509,14 @@ gcloud logging read 'resource.labels.service_name="store-tasks-api" AND textPayl
   `admin manager --store <id> --name "<name>"`), then add their own Google account on each store's
   Sign-in page (or `admin account --store <id> --email … --staff "<name>"`). The second store is
   added to the same account; removing it there leaves their other stores and their Google sign-in.
+- **New Google reviews are not posting:** they come from Google's emails, which can be hours late. Look for
+  `reason=review_mail` or `review_mail skipped` (an email it did not recognise) in the job's log
+  (`resource.labels.job_name="store-tasks-reviews"`); if there is neither, check that
+  "Customer reviews" emails are on in Google Business Profile → Notifications for adi@mypalmetto.co. Reviews older than
+  3 days are saved but not posted. Run it now: `gcloud run jobs execute store-tasks-reviews --region us-central1
+  --project jarvis-bhaga-prod --wait` (safe to repeat; a review posts once).
+- **Move a store's reviews to its crew channel**, or to once a day: `PUT /internal/stores/<store>/review-settings` with
+  `{"to": "crew"}` or `{"mode": "daily", "at": "20:00"}` (internal token). New stores and unset ones post to drafts.
 - **Duty summary settings:** Operator Console `/automations/duty-summaries` (on/off, time, channel and
   task due times per store; preview; test to drafts). The page needs `STORE_TASKS_API_URL`,
   `STORE_TASKS_SLACK_URL` and `STORE_TASKS_INTERNAL_TOKEN` on `operator-console`; its service account

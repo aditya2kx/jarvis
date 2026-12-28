@@ -54,6 +54,12 @@ HEADLINES = {
     "none": ("let's build momentum! ✨", "time to get the first wins! 💪"),
 }
 SHIFT_EMOJI = {"opening": "🌅", "shift_change": "🔄", "closing": "🌙"}
+THANKS = ("Way to go, team! 🎉 You made someone's day.", "Amazing work, team! 🙌 This is what it's all about.",
+          "Thank you, team! 🌟 Guests notice the care you put in.")
+MAX_QUOTE = 1500  # Slack refuses a section over 3,000 characters
+MAX_BLOCKS = 50
+# Google's rules: ask, never push, and never ask for a particular rating.
+NUDGE = "🌱 _Keep it a soft nudge, never a push: “We'd love to hear how it was on Google.” There's a script by the POS._"
 CHEERS = ("Awesome work!", "Fantastic teamwork!", "Thank you, team!", "Way to go!")
 MOST = 0.8
 _members: dict = {"at": 0.0, "rows": []}
@@ -103,9 +109,11 @@ def _post_json(url: str, token: str, payload: dict) -> dict:
         return json.loads(resp.read().decode())
 
 
-def slack_post(channel: str, text: str, thread_ts: str | None = None) -> str:
+def slack_post(channel: str, text: str, thread_ts: str | None = None, blocks: list[dict] | None = None) -> str:
+    """``blocks`` lay the message out; ``text`` is then what the notification shows."""
     out = _post_json("https://slack.com/api/chat.postMessage", os.environ["SLACK_BOT_TOKEN"],
-                     {"channel": channel, "text": text, "thread_ts": thread_ts, "unfurl_links": False})
+                     {"channel": channel, "text": text, "thread_ts": thread_ts, "unfurl_links": False,
+                      **({"blocks": blocks} if blocks else {})})
     if not out.get("ok"):
         raise SlackError("chat.postMessage", out.get("error") or "unknown")
     return out.get("ts", "")
@@ -258,8 +266,69 @@ def create_task(store: str, title: str, shift: str | None, source: str, key: str
                       {"title": title, "shift": shift, "source": source, "key": key})
 
 
+def format_review(r: dict, store_name: str) -> str:
+    """One customer review for the team. Never names staff and never blames anyone.
+
+    Every post has the bonus: that this review earns it, or else how one does. It never says who was on
+    shift, because the exact time a review was posted is not known yet."""
+    stars = r.get("rating")
+    head = f"{'⭐' * stars + ' ' if stars else ''}*New {_escape(r['source'].title())} review · {_escape(store_name)}*"
+    said = " ".join((r.get("comment") or "").split())
+    if len(said) > MAX_QUOTE:
+        said = said[:MAX_QUOTE].rstrip() + "…"  # the link has all of it
+    quote = f"> “{_escape(said)}” – {_escape(r['reviewer'])}" if said else f"> {_escape(r['reviewer'])} left a rating without a comment"
+    seed = zlib.crc32(r["id"].encode())
+    if stars == 5:
+        note = THANKS[seed % len(THANKS)]
+    elif stars == 4:
+        note = "Thank you, team! So close to a 5. *What would have made it one?* Share ideas in the thread 💜"
+    elif stars:
+        note = ("Not the visit we want for our guests. Let's understand what happened and do better next time.\n"
+                "*What could have caused this, and what would help?* Share ideas in the thread 💜")
+    else:
+        note = ""
+    money = ""
+    if r.get("bonus"):
+        money = f"💵 If you were on shift when it was posted, you're sharing *${r['bonus']}*."
+    elif r.get("pool"):
+        start = r.get("pool_from")
+        when = f"From {datetime.date.fromisoformat(start):%B %-d}, every" if start else "Every"
+        money = f"💵 {when} 5-star review with a comment means *${r['pool']}* shared by the crew on shift."
+    link = f"<{_escape(r['url'])}|See this review on Google Maps>" if r.get("url") else ""
+    return "\n\n".join(part for part in (f"{head}\n{quote}", note, money, link) if part)
+
+
+def review_texts(event: dict) -> tuple[list[str], str]:
+    """Each review's text, and the reminder that closes the post ("" when every review in it is low)."""
+    happy = any((r.get("rating") or 0) >= 4 for r in event["reviews"])
+    return [format_review(r, event["store_name"]) for r in event["reviews"]], NUDGE if happy else ""
+
+
+def review_blocks(event: dict) -> list[dict] | None:
+    """A line after each review, so ones posted back to back stay apart. None when Slack would refuse that many."""
+    texts, nudge = review_texts(event)
+    blocks: list[dict] = []
+    for i, text in enumerate(texts):
+        blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": text}})
+        if nudge and i == len(texts) - 1:
+            blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": nudge}]})
+        blocks.append({"type": "divider"})
+    return blocks if len(blocks) <= MAX_BLOCKS else None
+
+
+def review_channel(event: dict) -> str | None:
+    """Drafts until the store's setting says the crew channel."""
+    store = event.get("store") or ""
+    if event.get("to") == "crew":
+        return channels().get(store)
+    return internal_access("post").get(f"{store}_drafts")
+
+
 def format_event(event: dict) -> str | None:
-    """Slack text for an event. Only duty summaries post; every other event would be noise in the crew's channel."""
+    """Slack text for an event. Only duty summaries and customer reviews post; every other event would be noise."""
+    if event.get("type") == "reviews.new":
+        texts, nudge = review_texts(event)
+        return "\n\n\n".join(texts) + (f"\n\n{nudge}" if nudge else "")
     if event.get("type") != "shift.summary":
         return None
     try:
@@ -298,12 +367,18 @@ def create_app() -> Flask:
             return jsonify(ok=True, skipped="bad payload")  # ack: a retry cannot fix it
         if _age_seconds(message) > STALE_SECONDS:
             return jsonify(ok=True, skipped="too old")
-        channel = event.get("channel") or channels().get(event.get("store") or "")
+        if event.get("type") == "reviews.new":
+            channel = review_channel(event)
+        else:
+            channel = event.get("channel") or channels().get(event.get("store") or "")
         text = format_event(event) if channel else None
         if not channel or not text:
             return jsonify(ok=True, skipped="no channel or nothing to post")
         try:
-            slack_post(channel, text)
+            if event.get("type") == "reviews.new":
+                slack_post(channel, text, blocks=review_blocks(event))
+            else:
+                slack_post(channel, text)
         except Exception as e:
             log.error("store-tasks-slack fail reason=post type=%s store=%s err=%r", event.get("type"), event.get("store"), e)
             if isinstance(e, SlackError) and e.code in PERMANENT:

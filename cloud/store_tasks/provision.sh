@@ -56,7 +56,20 @@ for SECRET in store-tasks-signing-key store-tasks-internal-token store-tasks-pus
     --member "serviceAccount:$SA_EMAIL" --role roles/secretmanager.secretAccessor >/dev/null
 done
 
+# The review email job is the only thing here that can read the operator's inbox, so it has its own
+# identity with just that grant and the token to hand reviews to the API.
+MAIL_SA=store-tasks-reviews
+MAIL_SA_EMAIL="$MAIL_SA@$PROJECT.iam.gserviceaccount.com"
+have gcloud iam service-accounts describe "$MAIL_SA_EMAIL" --project "$PROJECT" \
+  || gcloud iam service-accounts create "$MAIL_SA" --project "$PROJECT" --display-name "Store Tasks review emails"
+for SECRET in gmail_adi_palmetto store-tasks-internal-token; do
+  gcloud secrets add-iam-policy-binding "$SECRET" --project "$PROJECT" \
+    --member "serviceAccount:$MAIL_SA_EMAIL" --role roles/secretmanager.secretAccessor >/dev/null
+done
+
 if [ -n "$DEPLOYER" ]; then
+  gcloud iam service-accounts add-iam-policy-binding "$MAIL_SA_EMAIL" --project "$PROJECT" \
+    --member "serviceAccount:$DEPLOYER" --role roles/iam.serviceAccountUser >/dev/null
   gcloud iam service-accounts add-iam-policy-binding "$SA_EMAIL" --project "$PROJECT" \
     --member "serviceAccount:$DEPLOYER" --role roles/iam.serviceAccountUser >/dev/null
   # The deploy workflow puts the internal token on the Cloud Scheduler job.

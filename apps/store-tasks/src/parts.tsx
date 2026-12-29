@@ -1,4 +1,4 @@
-import { Check, ChevronDown, CircleDot, MousePointerClick, Play, Plus, Search, Send, UserPlus, X } from "lucide-react";
+import { Check, ChevronDown, CircleDot, ExternalLink, MousePointerClick, Play, Plus, Search, Send, UserPlus, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { addDays, Avatar, Button, cx, type DoneWindow, firstName, inputClass, Sheet, Tick, time } from "./ui";
 
@@ -16,6 +16,31 @@ export interface NoteLike {
   text: string;
   reply_to?: string | null;
 }
+
+/** A readable name for a pasted link, so people see "Slack message" rather than a long address. */
+export function linkLabel(url: string): string {
+  const host = URL.canParse(url) ? new URL(url).hostname.replace(/^www\./, "") : url;
+  if (host.endsWith("slack.com")) return "Slack message";
+  if (/^(maps\.app\.goo\.gl|g\.page|goo\.gl|maps\.google\.com)$/.test(host) || (host === "google.com" && url.includes("/maps"))) return "Google review";
+  if (host.endsWith("instagram.com")) return "Instagram post";
+  if (host.endsWith("clickup.com")) return "ClickUp";
+  if (host === "amazon.com") return "Amazon order";
+  if (host === "webstaurantstore.com") return "Webstaurant order";
+  if (host.startsWith("store-tasks") && url.includes("?task=")) return "Open task";
+  return host;
+}
+
+export const OutLink = ({ url }: { url: string }) => (
+  <a href={url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-primary hover:underline">
+    {linkLabel(url)}
+    <ExternalLink aria-hidden className="size-3" />
+  </a>
+);
+
+/** Text with any web address in it turned into a link. */
+export const LinkText = ({ text }: { text: string }) => (
+  <>{text.split(/(https?:\/\/[^\s<>]+[^\s<>.,;:!?)])/).map((t, i) => (i % 2 ? <OutLink key={i} url={t} /> : t))}</>
+);
 
 interface RowProps {
   title: string;
@@ -289,8 +314,12 @@ export function WhoButton({ people, readOnly, onClick }: { people: Person[]; rea
 const noteRows = (text: string) => Math.min(8, text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 40)), 0));
 
 /** A task's notes, oldest first, and the box to add one. `onSend` throws to keep the text. */
-export function Notes({ notes, names, readOnly, when = time, onSend }: {
+export function Notes({ notes, names, readOnly, when = time, onSend, title = "Notes", hint, placeholder = "Add a note for the team…" }: {
   notes: NoteLike[];
+  title?: string;
+  /** Who can read these, shown above the box. */
+  hint?: ReactNode;
+  placeholder?: string;
   names: Map<string, string>;
   readOnly: boolean;
   when?: (iso: string) => string;
@@ -303,8 +332,9 @@ export function Notes({ notes, names, readOnly, when = time, onSend }: {
     setText("");
   };
   return (
-    <Section title={notes.length ? `Notes · ${notes.length}` : "Notes"}>
+    <Section title={notes.length ? `${title} · ${notes.length}` : title}>
       <div className="space-y-3">
+        {hint && <p className="flex items-center gap-1.5 text-[13px] text-muted-foreground">{hint}</p>}
         {notes.length > 0 && (
           <ul className="space-y-3">
             {notes.map((c) => (
@@ -314,7 +344,7 @@ export function Notes({ notes, names, readOnly, when = time, onSend }: {
                   <p className="text-sm text-muted-foreground">
                     {firstName(names.get(c.by)) || "Someone"} · {when(c.at)}
                   </p>
-                  <p className="whitespace-pre-wrap break-words">{c.text}</p>
+                  <p className="whitespace-pre-wrap break-words"><LinkText text={c.text} /></p>
                 </div>
               </li>
             ))}
@@ -341,7 +371,7 @@ export function Notes({ notes, names, readOnly, when = time, onSend }: {
               }}
               rows={noteRows(text)}
               aria-label="Add a note"
-              placeholder="Add a note for the team…"
+              placeholder={placeholder}
               className={cx(inputClass, "resize-none py-2 leading-snug")}
             />
             <Button type="submit" aria-label="Send note" disabled={!text.trim()} className="shrink-0 px-3">

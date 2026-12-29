@@ -1,5 +1,5 @@
 import { Moon, Sun, Sunrise, X, type LucideIcon } from "lucide-react";
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type CSSProperties, type ReactNode } from "react";
 
 export const cx = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(" ");
 
@@ -91,6 +91,21 @@ export function Sheet({
     </div>
   );
 }
+
+/** Açaí, mango, banana, palm leaf, pitaya, berry. */
+const CONFETTI = ["oklch(0.42 0.15 305)", "oklch(0.77 0.16 62)", "oklch(0.9 0.15 98)", "var(--success)", "oklch(0.68 0.2 355)", "var(--primary)"];
+
+/** One burst from the middle of its (relative) parent, for something worth celebrating. */
+export const Confetti = () => (
+  <>
+    {Array.from({ length: 22 }, (_, i) => {
+      const angle = (i / 22) * 2 * Math.PI;
+      const reach = 70 + ((i * 37) % 80);
+      const style = { "--dx": `${Math.cos(angle) * reach * 1.6}px`, "--dy": `${Math.sin(angle) * reach - 30}px`, "--rot": `${(i % 2 ? 1 : -1) * (200 + i * 20)}deg`, "--c": CONFETTI[i % CONFETTI.length], "--delay": `${(i % 5) * 25}ms` };
+      return <span key={i} aria-hidden className="confetti" style={style as CSSProperties} />;
+    })}
+  </>
+);
 
 /** The round checkbox. The check draws itself when a task is done. */
 export function Tick({ done, dim, small }: { done: boolean; dim?: boolean; small?: boolean }) {

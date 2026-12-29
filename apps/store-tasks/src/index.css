@@ -19,6 +19,7 @@
   --color-ring: var(--ring);
   --color-destructive: var(--destructive);
   --color-success: var(--success);
+  --color-success-ink: var(--success-ink);
   --color-tone: var(--tone);
   --color-tone-soft: var(--tone-soft);
   --color-tone-ink: var(--tone-ink);
@@ -43,6 +44,7 @@
   --ring: oklch(0.72 0.05 15);
   --destructive: oklch(0.56 0.21 27);
   --success: oklch(0.62 0.16 148);
+  --success-ink: oklch(0.44 0.12 150);
   --tone: var(--primary);
   --tone-soft: var(--accent);
   --tone-ink: var(--accent-foreground);

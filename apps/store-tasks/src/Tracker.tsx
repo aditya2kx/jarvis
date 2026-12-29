@@ -30,7 +30,7 @@ export function Door({ next, what = "this project", notice }: { next: string; wh
           <span role="img" aria-label="Palmetto Superfoods" className="brand-mark brand-word mx-auto block w-60" />
           <p className="mt-4 text-[15px] text-primary-foreground/80">Sign in with your own Google account to see {what}</p>
         </div>
-        {notice && <Notice tone="error">{notice}</Notice>}
+        {notice && <div className="rounded-lg bg-card"><Notice tone="error">{notice}</Notice></div>}
         <GoogleSignIn next={next} />
       </div>
     </div>

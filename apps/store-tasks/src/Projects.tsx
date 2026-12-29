@@ -29,7 +29,7 @@ function loadPlaces(): Promise<Place[]> {
         Icon: Store,
       })),
       ...projects.map((p) => ({ key: p.id, name: p.name, hint: "Private project", href: `/p/${p.id}`, Icon: ListTodo })),
-      ...(goals ? [{ key: GOALS, name: "Goals & bonus", hint: "How each goal is going and what it pays", href: "/goals", Icon: Trophy }] : []),
+      ...(goals ? [{ key: GOALS, name: "Goals & bonus", hint: "Your goals and what they pay", href: "/goals", Icon: Trophy }] : []),
     ])
     .catch(() => {
       places = null;

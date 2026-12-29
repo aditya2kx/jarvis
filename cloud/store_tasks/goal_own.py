@@ -59,12 +59,12 @@ def review_facts(rows: list[dict], store: str, period: str, shown: dict | None) 
               "detail": r["reviewer"], **({"links": [r["url"]]} if r.get("url") else {})}
              for r in sorted(rows, key=lambda r: r["seen_at"], reverse=True) if r["source"] == "google" and start <= day(r) <= end]
     if not shown:
-        return {"rating": {"items": items}, "count": {"items": items, "value": 0, "valueNote": "Google's total has not been read yet"}}
+        return {"new": {"items": items}, "rating": {"items": items}, "count": {"items": items, "value": 0, "valueNote": "Google's total has not been read yet"}}
     since = [r for r in rows if r["source"] == "google" and r["seen_at"] > shown["day"] and day(r) <= end]
     stars = [r["rating"] for r in since if r["rating"]]
     rating = round((shown["rating"] * shown["total"] + sum(stars)) / (shown["total"] + len(stars)), 2)
     note = f"On Google {day_name(datetime.datetime.fromisoformat(shown['day']).astimezone(gl.TZ).date())}" + (f", plus {len(since)} since" if since else "")
-    return {"rating": {"items": items, "value": rating, "valueNote": note}, "count": {"items": items, "value": shown["total"] + len(since), "valueNote": note}}
+    return {"new": {"items": items}, "rating": {"items": items, "value": rating, "valueNote": note}, "count": {"items": items, "value": shown["total"] + len(since), "valueNote": note}}
 
 
 def refresh(goals: gl.Goals) -> dict:

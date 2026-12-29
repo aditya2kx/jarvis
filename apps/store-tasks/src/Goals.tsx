@@ -12,7 +12,7 @@ import { GoalForm, type GoalDraft } from "./GoalForm";
 import { DetailPane, FilterBar, FilterSelect, LinkText, Notes, OutLink, Section, type NoteLike } from "./parts";
 import { GOALS, ProjectSwitch, usePlaces } from "./Projects";
 import { Door } from "./Tracker";
-import { Avatar, Button, Confetti, cx, dayLabel, Input, Notice, Sheet, time, Toast, useWide } from "./ui";
+import { Avatar, Button, chicagoDate, Confetti, cx, dayLabel, Input, Notice, Sheet, time, Toast, useWide } from "./ui";
 
 const KIND_ICON: Record<GoalKind, LucideIcon> = {
   coverage: CalendarCheck,
@@ -54,7 +54,7 @@ const team = (ids: string[]) => ids.map(firstOf).join(", ").replace(/, ([^,]*)$/
 const each = (goal: Goal) => (goal.people.length > 1 ? " each" : "");
 const storeNames = (ids: string[]) => STORES.filter((s) => ids.includes(s.id)).map((s) => s.name).join(" + ");
 const namesNow = () => new Map([[OWNER.id, OWNER.name], ...MANAGERS.map((m) => [m.id, m.name] as [string, string])]);
-const noteWhen = (iso: string) => `${dayLabel(iso.slice(0, 10))} · ${time(iso)}`;
+const noteWhen = (iso: string) => `${dayLabel(chicagoDate(iso))} · ${time(iso)}`;
 const monthShort = (month: string) => new Date(`${month}-01T12:00:00Z`).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
 
 const isAhead = (period: string) => periodRange(period)[0] > TODAY;
@@ -331,6 +331,8 @@ function PeriodHeader({ block, rows, mine, viewer, onSend, onWithdraw }: {
 
 interface Row {
   goal: Goal;
+  /** It stops after this period; a new version of it taking over is not a stop. */
+  last: boolean;
   progress?: GoalProgress;
   /** What the parts say on their own, before any award. */
   raw: GoalResult;
@@ -372,7 +374,7 @@ function PayrollRow({ block, viewer, onSend, onWithdraw }: { block: PayrollBlock
         <p>
           On the <span className="font-medium">{fmtDay(sub.paycheck.check)}</span> paycheck (pay period {dateRange(sub.paycheck.start, sub.paycheck.end, false)})
         </p>
-        <p className="text-muted-foreground">“{sub.description}” · {sub.by}, {dayLabel(sub.at.slice(0, 10))}</p>
+        <p className="text-muted-foreground">“{sub.description}” · {sub.by}, {dayLabel(chicagoDate(sub.at))}</p>
         {viewer.owner && (
           <button onClick={onWithdraw} className="font-medium text-primary hover:underline">
             Take back
@@ -644,7 +646,7 @@ function StoreGoals({ rows, month, managers, viewer, onOpen, openId }: {
                       <span>{step.text}</span>
                     </span>
                   )}
-                  {goal.retiredFrom && elapsedFraction(period, TODAY) < 1 && <span className="mt-1 block text-[13px] text-muted-foreground">Last {goal.cadence === "quarterly" ? "quarter" : "month"} for this goal</span>}
+                  {row.last && elapsedFraction(period, TODAY) < 1 && <span className="mt-1 block text-[13px] text-muted-foreground">Last {goal.cadence === "quarterly" ? "quarter" : "month"} for this goal</span>}
                   {(pending > 0 || notes.length > 0) && (
                     <span className="mt-1 flex flex-wrap items-center gap-x-3 text-[12px]">
                       {pending > 0 && (
@@ -1113,7 +1115,7 @@ function Payout({ goal, award, viewer, period, sent, onAward }: {
               <span className="font-semibold tabular-nums">{award.pct}% · {pay(award.pct)}</span> of {money(goal.bonus)}{viewer.owner && each(goal)} for {periodLabel(period)}
             </p>
             <p className="text-[13px] text-muted-foreground">
-              {award.by}, {dayLabel(award.at.slice(0, 10))}{award.reason ? `: “${award.reason}”` : ""}
+              {award.by}, {dayLabel(chicagoDate(award.at))}{award.reason ? `: “${award.reason}”` : ""}
               {sent && " · sent to payroll"}
             </p>
             {viewer.owner && (
@@ -1179,7 +1181,7 @@ function History({ changes }: { changes: Change[] }) {
       <ul className="space-y-1.5 text-[13px] text-muted-foreground">
         {[...changes].reverse().map((c, i) => (
           <li key={i}>
-            {dayLabel(c.at.slice(0, 10))} · {c.by}: {c.what}
+            {dayLabel(chicagoDate(c.at))} · {c.by}: {c.what}
           </li>
         ))}
       </ul>
@@ -1203,7 +1205,7 @@ function AccessSheet({ access, history, onToggle, onClose }: { access: Access; h
                       <Avatar id={m.id} name={m.name} />
                       <span className="min-w-0 flex-1">
                         <span className="block text-[15px] font-medium">{m.name}</span>
-                        <span className="block text-[12px] text-muted-foreground">{m.role} · {STORES.find((x) => x.id === m.store)?.name}</span>
+                        <span className="block text-[12px] text-muted-foreground">{m.role}</span>
                       </span>
                       <input type="checkbox" checked={on} onChange={() => onToggle(s.id, m.id)} className="size-5 accent-[var(--primary)]" />
                     </label>
@@ -1272,7 +1274,8 @@ function GoalsScreen({ data, onData }: { data: GoalsView; onData: (v: GoalsView)
               const now = goalResult(goal, p, elapsedFraction(period, TODAY), m);
               const raw = isAhead(period) ? notBegun(now) : now;
               const award = awards[key(goal, m)];
-              return { goal, progress: p, raw, result: awarded(goal, raw, award), award, pending: toReview(goal, p).length, hitHours: hitHours(p), comments: comments[key(goal, m)] ?? [] };
+              const last = Boolean(goal.retiredFrom) && !goals.some((g) => (g.series ?? g.id) === (goal.series ?? goal.id) && g.starts === goal.retiredFrom);
+              return { goal, last, progress: p, raw, result: awarded(goal, raw, award), award, pending: toReview(goal, p).length, hitHours: hitHours(p), comments: comments[key(goal, m)] ?? [] };
             }),
         );
       }

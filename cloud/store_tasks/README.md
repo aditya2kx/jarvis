@@ -277,6 +277,34 @@ soft-nudge reminder unless the review is low). Each links to that one review on 
 - **Failures:** `reason=review_mail` (could not read or send) and `reason=review_mail_partial` (an email it could not
   read in full; a batch that mixes stars is saved with no rating). `review_mail skipped` is an email it did not recognise.
 
+## Goals & bonus
+
+Each manager's monthly and quarterly goals, what happened, and what the owner decided, at `/goals`. What was agreed with
+the owner, and why: [`docs/plans/i643-goals-bonus-decisions.md`](../../docs/plans/i643-goals-bonus-decisions.md).
+
+- **Who sees it:** the owner, and managers he ticks under Access. A manager gets only their own goals and bonus. Anyone else
+  gets a 404 and no entry in Switch project. Only the owner excuses, counts, awards, edits goals and approves for payroll.
+- **Three records, kept apart** (`goals.py`): the program (`goals/main`, superseded versions in `goal_history`), facts
+  (`goal_facts`, written only by jobs) and what people said (`goal_says`, one document each, never edited; undo marks it).
+  Reading facts again can't lose a decision.
+- **Judging** is on the screen (`apps/store-tasks/src/goalRules.ts`); the payroll amount is worked out again in the API from
+  the owner's awards.
+
+| Facts | From | By |
+|---|---|---|
+| Shifts covered, late starts | Schedule against clock-ins (`goal_shifts.py`) | `goal_job facts` |
+| Store hours | First and last clock-in; Square's posted hours for planned changes | both jobs |
+| Sold-out items | Square's catalog (`goal_stock.py`); already off at the first reading is menu setup | `goal_job watch` |
+| Purchases | Bank and card charges, matched to order emails (`goal_buys.py`, `goal_orders.py`) | `goal_job facts` |
+| Leadership tasks, reviews | This service's own data (`goal_own.py`) | the tick |
+| Events | Entered in the goal, with photos | people |
+
+Limits: a callout is seen only through timecards, so a timecard that shows a shift nobody worked hides it. Google's total and
+rating are what was last read there (state `<store>.google`) plus the reviews since. Approving a bonus records it with its
+paycheck; it isn't entered in ADP.
+
+Set-up, once: `provision.sh`, then `python3 -m cloud.store_tasks.admin goals --file program.json` (people and amounts stay out of git).
+
 ## Slack
 
 The bridge posts as **Palmetto Texas Operator** (app `A0CKMG7KKHD`) in

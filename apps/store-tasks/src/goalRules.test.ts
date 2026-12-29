@@ -42,6 +42,30 @@ describe("partValue", () => {
   });
 });
 
+describe("early in a period", () => {
+  it("does not praise a count of nothing", () => {
+    expect(flagSummary({ unit: "late task", counts: 0, excused: 0, total: 0, kind: "task" })).toBe("No tasks due yet");
+    expect(flagSummary({ unit: "uncovered shift", counts: 0, excused: 0, total: 0, kind: "timed" })).toBe("No shifts to check yet");
+  });
+  it("says when a target has not been touched, starting from what was there already", () => {
+    const goal = { id: "g", people: ["a"], stores: ["s"], kind: "events", title: "t", cadence: "monthly", bonus: 50, history: [], parts: [{ id: "n", label: "n", measure: { kind: "atLeast", target: 4, unit: "event" } }] } as Goal;
+    const at = (p: object) => goalResult(goal, { n: p } as never, 0.03, "2027-02").parts[0];
+    const one = { id: "1", date: "2027-02-01", title: "x", source: "s", state: "counts" };
+    expect(at({ items: [] })).toMatchObject({ status: "on_track", untouched: true });
+    expect(at({ items: [one] }).untouched).toBe(false);
+    expect(at({ items: [], value: 2 }).untouched).toBe(true);
+  });
+});
+
+describe("a running total", () => {
+  it("is paced on what is left to add, not on what was there already", () => {
+    const m = { kind: "atLeast", target: 250, unit: "review" } as const;
+    expect(partStatus(m, 160, 0.5)).toBe("on_track");
+    expect(partStatus(m, 160, 0.5, 153)).toBe("at_risk");
+    expect(partStatus(m, 202, 0.5, 153)).toBe("on_track");
+  });
+});
+
 describe("partStatus", () => {
   it("zero tolerance: one counted miss loses it, even mid-period", () => {
     expect(partStatus({ kind: "zero", unit: "x" }, 1, 0.3)).toBe("missed");

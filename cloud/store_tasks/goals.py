@@ -236,8 +236,8 @@ class Goals:
             known = {i["id"]: i for part in self._progress(g, period, facts, [], self.docs.query(st.GOAL_EVENTS, period=period)).values() for i in part["items"]}
             if any(i not in known for i in items):
                 raise svc.NotFound("item")
-            if what in ("excuse", "count") and any(known[i]["state"] == "covered" for i in items):
-                raise svc.Invalid("a covered shift needs no decision")
+            if what in ("excuse", "count") and any(known[i]["state"] != "counts" and "event" not in known[i] for i in items):
+                raise svc.Invalid("only something flagged needs a decision")
         batch = uuid.uuid4().hex[:12]
         said = [{"id": f"{batch}-{n}", "batch": batch, "series": series(g), "goal": g["id"], "period": period, "item": item,
                  "act": what, "reason": reason, "by": me["id"], "by_name": me["name"], "at": self.stamp(), "undone_at": None, **extra}
@@ -492,7 +492,7 @@ def _told(item: dict, says: list[dict]) -> dict:
         note = {"by": s["by_name"], "at": s["at"], "reason": s["reason"], "batch": s["batch"]}
         if s["act"] == "comment":
             out["comments"] = [*out.get("comments", []), note]
-        elif s["act"] in ("excuse", "count") and item["state"] != "covered":
+        elif s["act"] in ("excuse", "count") and (item["state"] == "counts" or "event" in item):  # a task moved to a later day is not late any more
             ok = s["act"] == "excuse"
             out["decision"] = {**note, "approved": ok}
             if "event" in item:  # an event is dropped or put back, not excused

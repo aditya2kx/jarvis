@@ -87,6 +87,12 @@ def refresh(goals: gl.Goals) -> dict:
     for store in dict.fromkeys(m["store"] for m in p["people"]):
         rows, shown = docs.query(st.REVIEWS, store=store), (docs.get(st.GOAL_STATE, f"{store}.google") or {}).get("value")
         for quarter in dict.fromkeys(gl.period_of("quarterly", m) for m in months):
-            goals.save_facts(store, "reviews", quarter, review_facts(rows, store, quarter, shown))
+            parts = review_facts(rows, store, quarter, shown)
+            before = (docs.get(st.GOAL_FACTS, f"{store}.reviews@{quarter}") or {}).get("parts", {})
+            if shown and shown["day"][:10] > gl.period_range(quarter)[1].isoformat():
+                # Google only shows today's numbers; a quarter that is over keeps the last ones read in it.
+                for k in ("rating", "count"):
+                    parts[k] |= {x: before[k][x] for x in ("value", "valueNote") if x in before.get(k, {})}
+            goals.save_facts(store, "reviews", quarter, parts)
             wrote += 1
     return {"wrote": wrote}

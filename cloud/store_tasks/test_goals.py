@@ -277,6 +277,23 @@ def test_reviews_add_to_what_google_showed():
     assert (f["count"]["value"], f["rating"]["value"], [i["id"] for i in f["count"]["items"]]) == (10, 4.6, ["new"])
 
 
+def test_a_finished_quarter_keeps_the_last_numbers_read_in_it(g, clock):
+    g.save_state("austin.google", {"total": 240, "rating": 4.8, "day": "2027-03-31T12:00:00-05:00"})
+    clock.go("2027-03-31")
+    own.refresh(g)
+    g.save_state("austin.google", {"total": 260, "rating": 4.9, "day": "2027-04-05T12:00:00-05:00"})
+    clock.go("2027-04-05")
+    own.refresh(g)
+    value = lambda q: g.docs.get(st.GOAL_FACTS, f"austin.reviews@{q}")["parts"]["count"]["value"]
+    assert (value("2027-Q1"), value("2027-Q2")) == (240, 260)
+
+
+def test_a_late_task_moved_to_a_later_day_no_longer_counts():
+    said = [{"act": "count", "by_name": "Adi", "at": "x", "reason": "", "batch": "b"}]
+    assert gl._told({"state": "counts"}, said)["state"] == "counts"
+    assert gl._told({"state": "planned"}, said) == {"state": "planned"}
+
+
 def test_a_shift_deleted_after_a_callout_still_counts_and_a_moved_one_does_not():
     row = lambda n, r: {"date": DAY, "name": n, "ranges": [r]}
     was = {DAY: [row("Lane, Al", "3:00 PM - 7:00 PM"), row("Reyes, Jo", "9:00 AM - 3:00 PM")]}

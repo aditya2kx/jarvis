@@ -40,9 +40,9 @@ Trial on December data, owner's OK, PR, merge deploy.
 Verify: `python3 scripts/verify.py --full`; pass: green.
 
 ## Go-live
-After merge: both jobs point at the real API and get schedules (`store-tasks-deploy.yml`). Set the program start to
-January 2027, clear December's trial decisions, turn on access when the owner says, remove the weekly budget tasks,
-delete the three trial services.
+Before merge: set the program start to January 2027 and clear December's trial decisions, because the managers already
+have access. After merge: both jobs point at the real API and get schedules (`store-tasks-deploy.yml`); remove the weekly
+budget tasks; delete the three trial services.
 Rollback: pause `store-tasks-goals-watch` and `store-tasks-goals-facts`, revert the PR. Other projects are unaffected.
 
 ## Per-scenario evidence (PR §4)

@@ -292,7 +292,9 @@ $150 a quarter for each Austin AM, $200 for the Houston manager.
 - Link: `https://store-tasks-goals-private-887772634501.us-central1.run.app/goals`, behind Google sign-in for
   the owner's two accounts only. A trial service, deleted once the real screen ships.
 - Since 2026-12-28 it runs the real screen, API and jobs on the production `storetasks` database. What the owner
-  taps is saved there and shows on every device. Managers have no access yet.
+  taps is saved there and shows on every device.
+- **All three managers were given access on 2026-12-28 (owner asked).** The trial link itself stays open to the owner only; they
+  see goals in the real app once this ships, so December's trial decisions are cleared before the merge, not after.
 - The first program (names, amounts) loads from `apps/store-tasks/local/program.json`, ignored by git.
 - Entered by hand for December: sold-out items from Slack, the one Austin event and the Google totals.
-- **At go-live:** move the program's start from December to January 2027 and clear December's trial decisions.
+- **Before the merge:** move the program's start from December to January 2027 and clear December's trial decisions.

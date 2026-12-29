@@ -263,8 +263,9 @@ export function partValue(measure: Measure, progress: PartProgress | undefined):
   return measure.kind === "zero" ? items.length : items.reduce((sum, i) => sum + (i.value ?? 1), 0);
 }
 
-/** `elapsed` is the share of the period gone, 0 to 1; 1 means the period is over. */
-export function partStatus(measure: Measure, value: number, elapsed: number): Status {
+/** `elapsed` is the share of the period gone, 0 to 1; 1 means the period is over. `from` is where a running total
+ * stood when the period began: only what is left to add is paced. */
+export function partStatus(measure: Measure, value: number, elapsed: number, from = 0): Status {
   const closed = elapsed >= 1;
   switch (measure.kind) {
     case "zero":
@@ -273,7 +274,7 @@ export function partStatus(measure: Measure, value: number, elapsed: number): St
     case "atLeast":
       if (value >= measure.target) return "earned";
       if (closed) return "missed";
-      return value >= Math.floor(measure.target * elapsed) ? "on_track" : "at_risk";
+      return value >= Math.floor(from + (measure.target - from) * elapsed) ? "on_track" : "at_risk";
     case "atMost": {
       if (value > measure.target) return "missed";
       if (closed) return "earned";
@@ -292,6 +293,8 @@ export function partStatus(measure: Measure, value: number, elapsed: number): St
 export interface PartResult {
   part: Part;
   value: number;
+  /** Something still has to be done and none of it has been: not behind yet, but no money to count on either. */
+  untouched?: boolean;
   status: Status;
 }
 
@@ -311,10 +314,13 @@ export function goalResult(goal: Goal, progress: GoalProgress | undefined, elaps
     return { status: "not_started", parts: goal.parts.map((part) => ({ part, value: 0, status: "not_started" })), earned: 0, open: 0, lost: 0 };
   }
   const parts = goal.parts.map((part) => {
-    const value = partValue(part.measure, progress?.[part.id]);
-    const status = partStatus(part.measure, value, elapsed);
+    const p = progress?.[part.id];
+    const value = partValue(part.measure, p);
+    const from = p?.value === undefined ? 0 : Math.max(0, value - p.items.filter(counts).length);
+    const status = partStatus(part.measure, value, elapsed, from);
     // Buying ahead is allowed, so spending early is not a warning; only going over is.
-    return { part, value, status: part.source === PURCHASES && status === "at_risk" ? "on_track" : status };
+    const untouched = part.measure.kind === "atLeast" && value <= from && status !== "earned";
+    return { part, value, untouched, status: part.source === PURCHASES && status === "at_risk" ? "on_track" : status };
   });
   return { status: rollUp(parts.map((p) => p.status)), parts, earned: 0, open: goal.bonus, lost: 0 };
 }
@@ -375,6 +381,7 @@ export function flagSummary({ unit, counts, excused, total, kind }: { unit: stri
     if (counts) return `${s(counts, unit)}${excused ? ` · ${excused} excused` : ""}`;
     return excused ? `${s(excused, unit)}, all excused` : `No ${unit}s`;
   }
+  if (!total) return kind === "task" ? "No tasks due yet" : "No shifts to check yet";
   const good = kind === "task" ? "on time" : kind === "timed" && !excused ? "covered on time" : "covered";
   const how = `${good}${excused ? " or excused" : ""}`;
   return counts ? `${total - counts} of ${total} ${how} (${Math.floor(((total - counts) / total) * 100)}%)` : `All ${s(total, kind === "task" ? "task" : "shift")} ${how}`;

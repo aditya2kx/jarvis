@@ -254,12 +254,16 @@ function topStep(result: GoalResult, period: string) {
   return steps.sort((a, b) => Number(b.urgent) - Number(a.urgent))[0];
 }
 
-const standingOf = (r: Row, closed: boolean) => standing(r.result.status, closed, r.pending);
+const standingOf = (r: Row, closed: boolean): Standing => {
+  const s = standing(r.result.status, closed, r.pending);
+  return s === "on_track" && r.result.parts.some((p) => p.untouched) ? "open" : s;
+};
 
 /** A goal's own amount, in the same words as the person's total. */
-function amountText({ goal, result, award, pending }: Row, closed: boolean): string {
+function amountText(row: Row, closed: boolean): string {
+  const { goal, result, award } = row;
   if (award) return `${money(result.earned)} of ${money(goal.bonus)}`;
-  const s = standing(result.status, closed, pending);
+  const s = standingOf(row, closed);
   switch (s) {
     case "hit":
       return `${money(goal.bonus)} hit`;
@@ -1232,7 +1236,7 @@ function GoalsScreen({ data, onData }: { data: GoalsView; onData: (v: GoalsView)
   const [person, setPerson] = useState("all");
   const { goals, progress, awards, comments, payroll: submissions, access = {}, access_history: accessHistory = [] } = data;
   const places = usePlaces();
-  const [editing, setEditing] = useState<{ goal?: Goal } | null>(null);
+  const [editing, setEditing] = useState<{ goal?: Goal; version: number } | null>(null);
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [accessOpen, setAccessOpen] = useState(false);
   const [toast, setToast] = useState("");
@@ -1257,7 +1261,7 @@ function GoalsScreen({ data, onData }: { data: GoalsView; onData: (v: GoalsView)
     }
   };
   const storeOf = (id: string) => MANAGERS.find((m) => m.id === id)?.store ?? "";
-  const stores = STORES.filter((s) => viewer.owner || (data.me.owner ? canSee(viewer, s.id, access) : true));
+  const stores = STORES.filter((s) => viewer.owner || s.id === storeOf(as));
   const shownStores = stores.filter((s) => (store === "all" || s.id === store) && (person === "all" || storeOf(person) === s.id));
 
   const rowsAt = useMemo(() => {
@@ -1275,7 +1279,7 @@ function GoalsScreen({ data, onData }: { data: GoalsView; onData: (v: GoalsView)
               const raw = isAhead(period) ? notBegun(now) : now;
               const award = awards[key(goal, m)];
               const last = Boolean(goal.retiredFrom) && !goals.some((g) => (g.series ?? g.id) === (goal.series ?? goal.id) && g.starts === goal.retiredFrom);
-              return { goal, last, progress: p, raw, result: awarded(goal, raw, award), award, pending: toReview(goal, p).length, hitHours: hitHours(p), comments: comments[key(goal, m)] ?? [] };
+              return { goal, last, progress: p, raw, result: awarded(goal, raw, award), award, pending: award ? 0 : toReview(goal, p).length, hitHours: hitHours(p), comments: comments[key(goal, m)] ?? [] };
             }),
         );
       }
@@ -1283,8 +1287,8 @@ function GoalsScreen({ data, onData }: { data: GoalsView; onData: (v: GoalsView)
     };
   }, [goals, progress, awards, comments]);
   const mineAt = (person: string, m: string) => rowsAt(m).filter((r) => r.goal.people.includes(person));
-  /** At their own store a manager sees only the goals they are on. */
-  const theirs = (r: Row) => viewer.owner ? person === "all" || r.goal.people.includes(person) : r.goal.people.includes(as) || !r.goal.stores.includes(storeOf(as));
+  /** A manager sees only the goals they are on. */
+  const theirs = (r: Row) => viewer.owner ? person === "all" || r.goal.people.includes(person) : r.goal.people.includes(as);
   const storeRows = (s: string, m: string) => rowsAt(m).filter((r) => r.goal.stores.join() === s && theirs(r));
   const nextUp = monthsAhead(TODAY, 1)[0];
   /** Goals that start next month, so they are not a surprise on the 1st. */
@@ -1349,7 +1353,7 @@ function GoalsScreen({ data, onData }: { data: GoalsView; onData: (v: GoalsView)
 
   const peopleIn = (s: string) => MANAGERS.filter((m) => m.store === s);
   /** Whose bonus is shown: the owner sees everyone's, a manager their own. */
-  const cardsIn = (s: string) => peopleIn(s).filter((m) => viewer.owner ? person === "all" || m.id === person : m.id === as || storeOf(as) !== s);
+  const cardsIn = (s: string) => peopleIn(s).filter((m) => viewer.owner ? person === "all" || m.id === person : m.id === as);
   const visible = MANAGERS.filter((m) => stores.some((s) => s.id === m.store));
   /** Every period on record for a person that has goals in it, once each. */
   const blocksOf = (person: string) => {
@@ -1390,7 +1394,7 @@ function GoalsScreen({ data, onData }: { data: GoalsView; onData: (v: GoalsView)
     const storesOf = (who: string[]) => STORES.filter((s) => who.some((p) => storeOf(p) === s.id)).map((s) => s.id);
     const groups = teams(people, shared);
     const fresh = (who: string[], i: number, what: string): Goal => ({ ...draft, id: `g${Date.now()}-${i}`, people: who, stores: storesOf(who), starts: from, history: [{ by: OWNER.name, at, what }] });
-    const put = (next: Goal[]) => quietly(send(() => goalsApi.saveGoals(data.version, next)).then(() => setEditing(null)));
+    const put = (next: Goal[]) => quietly(send(() => goalsApi.saveGoals(editing?.version ?? data.version, next)).then(() => setEditing(null)));
     if (!base) {
       put([...goals, ...groups.map((who, i) => fresh(who, i, `Added from ${periodLabel(periodOf(draft.cadence, now))}`))]);
       return;
@@ -1419,7 +1423,7 @@ function GoalsScreen({ data, onData }: { data: GoalsView; onData: (v: GoalsView)
     const what = `Stopped after ${periodLabel(periodOf(base.cadence, editMonth))}`;
     const until = stopFrom(base.cadence, `${editMonth}-01`);
     const later = (g: Goal) => (g.series ?? g.id) === (base.series ?? base.id) && (g.starts ?? "") >= until;
-    quietly(send(() => goalsApi.saveGoals(data.version, goals.filter((g) => !later(g)).map((g) => (g.id === base.id ? { ...g, retiredFrom: until, history: [...g.history, { by: OWNER.name, at: new Date().toISOString(), what }] } : g)))).then(() => {
+    quietly(send(() => goalsApi.saveGoals(editing.version, goals.filter((g) => !later(g)).map((g) => (g.id === base.id ? { ...g, retiredFrom: until, history: [...g.history, { by: OWNER.name, at: new Date().toISOString(), what }] } : g)))).then(() => {
       setEditing(null);
       setOpenKey(null);
     }));
@@ -1445,7 +1449,7 @@ function GoalsScreen({ data, onData }: { data: GoalsView; onData: (v: GoalsView)
           )}
           {viewer.owner && (
             <div className="ml-auto flex gap-2 sm:order-last sm:ml-0">
-              <Button variant="outline" aria-label="New goal" className="h-10 min-h-10 shrink-0 px-3 text-sm" onClick={() => setEditing({})}>
+              <Button variant="outline" aria-label="New goal" className="h-10 min-h-10 shrink-0 px-3 text-sm" onClick={() => setEditing({ version: data.version })}>
                 <Plus className="size-4" />
                 <span className="hidden sm:inline">New goal</span>
               </Button>
@@ -1503,7 +1507,7 @@ function GoalsScreen({ data, onData }: { data: GoalsView; onData: (v: GoalsView)
                 <BonusCost rows={costs} month={month} monthClosed={elapsedFraction(month, TODAY) >= 1} quarterClosed={elapsedFraction(periodOf("quarterly", month), TODAY) >= 1} />
               </>
             )}
-            {stores.length === 0 && <Notice>{nameOf(as)} has not been given access to any store's goals yet.</Notice>}
+            {data.me.owner && !canSee(viewer, storeOf(as), access) && <Notice>This is what {firstOf(as)} will see. {firstOf(as)} can't open it yet; turn it on under Access.</Notice>}
             {acrossRows.length > 0 && (
               <Section title="Shared across stores">
                 <StoreGoals rows={acrossRows} month={month} managers={MANAGERS.length + 1} viewer={viewer} onOpen={setOpenKey} openId={openKey} />
@@ -1538,7 +1542,7 @@ function GoalsScreen({ data, onData }: { data: GoalsView; onData: (v: GoalsView)
               on={actions}
               onAward={saveAward}
               onComment={addComment}
-              onEdit={() => setEditing({ goal: open })}
+              onEdit={() => setEditing({ goal: open, version: data.version })}
             />
           )}
         </DetailPane>
@@ -1560,12 +1564,17 @@ function GoalsScreen({ data, onData }: { data: GoalsView; onData: (v: GoalsView)
   );
 }
 
+const REFRESH_MS = 60 * 1000;
+
 /** Loads what this person may see. Someone without access is told nothing is here for them. */
 export function GoalsPage({ signInError }: { signInError: string }) {
   const [data, setData] = useState<GoalsView | null>(null);
   const [door, setDoor] = useState<string | null>(null);
   const [error, setError] = useState("");
+  /** Counts what has been shown, so a slow refresh never replaces the result of a later tap. */
+  const shown = useRef(0);
   const show = useCallback((v: GoalsView) => {
+    shown.current += 1;
     if (v.device) device.set(v.device);
     applyView(v);
     setData(v);
@@ -1580,6 +1589,25 @@ export function GoalsPage({ signInError }: { signInError: string }) {
       else setError(e.message);
     });
   }, [show, signInError]);
+  // A page left open keeps up with the jobs, the other people on it and the date.
+  const ready = data !== null;
+  useEffect(() => {
+    if (!ready) return;
+    const refresh = () => {
+      if (document.visibilityState !== "visible") return;
+      const at = shown.current;
+      goalsApi.view().then(
+        (v) => { if (shown.current === at) show(v); },
+        (e: unknown) => { if (e instanceof ApiError && e.status === 404) setDoor("There is nothing here for this Google account."); },
+      );
+    };
+    const timer = window.setInterval(refresh, REFRESH_MS);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [ready, show]);
   if (door !== null) return <Door next="/goals" what="this page" notice={door} />;
   if (!data) return <div className="p-6">{error ? <Notice tone="error">{error}</Notice> : <p role="status" className="text-muted-foreground">Loading…</p>}</div>;
   return <GoalsScreen data={data} onData={show} />;

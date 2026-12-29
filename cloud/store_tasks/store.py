@@ -35,6 +35,7 @@ TRACKER_ITEMS = "tracker_items"
 GOALS = "goals"  # one document: the bonus program's owners, managers, access and goals
 GOAL_HISTORY = "goal_history"  # what the program said before each change, append-only
 GOAL_FACTS = "goal_facts"  # what happened, per store or person, goal kind and period; written by jobs only
+GOAL_STATE = "goal_state"  # what the goals jobs remember between runs
 GOAL_SAYS = "goal_says"  # excuses, comments and awards, one document each, never edited
 GOAL_EVENTS = "goal_events"
 GOAL_PAYROLL = "goal_payroll"  # bonuses the owner approved, per person and period

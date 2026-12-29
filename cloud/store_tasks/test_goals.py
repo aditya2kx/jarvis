@@ -4,7 +4,7 @@ import datetime
 
 import pytest
 
-from cloud.store_tasks import auth, goals as gl, service as svc, store as st
+from cloud.store_tasks import auth, goal_buys as gb, goal_job as job, goal_own as own, goal_shifts as gs, goal_stock as stock, goals as gl, service as svc, store as st
 
 OWNER, MAYA, PRIYA, JORDAN = "owner@example.com", "maya@example.com", "priya@example.com", "jordan@example.com"
 PAY = {"anchorEnd": "2026-05-17", "days": 14, "checkLagDays": 5}
@@ -182,3 +182,109 @@ def test_a_goal_split_off_keeps_the_earlier_comments_but_not_the_award(g):
     v = g.view(OWNER)
     assert [c["reason"] for c in v["progress"]["priya-cover@2027-01"]["shifts"]["items"][0]["comments"]] == ["before"]
     assert "priya-cover@2027-01" not in v["awards"] and v["awards"]["cover@2027-01"]["pct"] == 80
+
+
+# ── facts ───────────────────────────────────────────────────────────────────
+
+DAY = "2027-01-05"
+USUAL = [(540, 1140)] * 7
+
+
+def month(planned, worked, posted=None):
+    sched = gs.schedule([{"date": DAY, "name": n, "ranges": [r]} for n, r in planned])
+    punched = gs.punches([{"date": DAY, "name": n, "in": a, "out": b} for n, a, b in worked])
+    f = gs.month_facts("austin", [DAY], sched, punched, USUAL, "", {DAY: posted} if posted else None)
+    return [(i["title"], i["state"], i.get("lateMinutes")) for i in f["shifts"]["items"]], [i["title"] for i in f["hours"]["items"]]
+
+
+def test_the_same_person_spelled_two_ways_is_one_person():
+    assert month([("Reyes, Jo A", "9:00 AM - 7:00 PM")], [("Jo Reyes", "09:00", "19:00")]) == ([], [])
+
+
+def test_an_uncovered_shift_is_flagged_and_a_swap_is_not():
+    full = [("Reyes, Jo", "9:00 AM - 7:00 PM"), ("Lane, Al", "3:00 PM - 7:00 PM")]
+    assert month(full, [("Jo Reyes", "09:00", "19:00")])[0] == [("Al, Tue 3 – 7 PM", "counts", None)]
+    assert month(full, [("Jo Reyes", "09:00", "19:00"), ("Kit Moss", "15:00", "19:00")])[0] == [("Kit took Al's shift, Tue 3 – 7 PM", "covered", None)]
+
+
+def test_late_counts_only_while_short_and_leaving_early_never():
+    full = [("Reyes, Jo", "9:00 AM - 7:00 PM"), ("Lane, Al", "3:00 PM - 7:00 PM")]
+    assert month(full, [("Jo Reyes", "09:00", "19:00"), ("Al Lane", "16:30", "19:00")])[0] == [("Al started 1 hr 30 min late, Tue 3 – 7 PM", "counts", 90)]
+    assert month(full, [("Jo Reyes", "09:00", "19:00"), ("Al Lane", "15:00", "16:00")])[0] == []
+
+
+def test_a_meeting_does_not_open_the_store_and_square_wins_for_planned_hours():
+    full = [("Reyes, Jo", "9:00 AM - 7:00 PM")]
+    late = month(full, [("Kit Moss", "09:00", "10:00"), ("Jo Reyes", "13:00", "19:00")])
+    assert late[1] == ["Opened around 1 PM instead of 9 AM"]
+    assert month(full, [("Jo Reyes", "09:00", "18:50")], (540, 1080))[1] == ["Closed at 6 PM instead of 7 PM"]
+    assert month([], [], "closed")[1] == ["Closed all day"]
+
+
+def test_sold_out_items_are_noted_once_a_day_and_the_menu_setup_is_not():
+    at = lambda t, d="05": datetime.datetime.fromisoformat(f"2027-01-{d}T{t}:00-06:00")
+    w = stock.update(None, {"bag": "Bag"}, at("08:00"), USUAL[0])
+    w = stock.update(w, {"bag": "Bag", "k1": "Kiwi", "k2": "2x Kiwi"}, at("10:00"), USUAL[0])
+    w = stock.update(w, {"bag": "Bag"}, at("12:00"), USUAL[0])
+    w = stock.update(w, {"bag": "Bag", "k1": "Kiwi"}, at("15:00"), USUAL[0])
+    w = stock.update(w, {"bag": "Bag"}, at("09:30", "06"), USUAL[0])
+    w = stock.update(w, {"bag": "Bag", "m": "Mango"}, at("21:00", "06"), USUAL[0])
+    got = stock.items(w, "austin", "2027-01")
+    assert [(i["title"], i["detail"]) for i in got] == [("Kiwi", "Off from 10 AM to 12 PM, and again from 3 PM, back Jan 6 at 9:30 AM")]
+
+
+def charge(name, amount, store="austin", **kw):
+    return {"store": store, "date": DAY, "name": name, "merchant": "", "amount": amount, "pending": False, **kw}
+
+
+def test_spending_follows_the_delivery_and_adds_up_to_the_charge():
+    order = {"vendor": "Amazon", "store": "houston", "total": 33.0, "link": "https://a", "items": [{"title": "Food labels", "qty": 2, "value": 20.0}, {"title": "Coat rack", "value": 10.0}]}
+    s = gb.spending([charge("Amazon", 33.0), charge("DoorDash", -500.0), charge("DoorDash", 40.0), charge("DoorDash", 25.0, category="Inventory purchases"), charge("Brothers", 100.0), charge("Rent", 900.0)],
+                    [order], {"austin": "Austin", "houston": "Houston"})
+    assert [(x["title"], x["value"]) for x in s["austin"]] == [("Brothers produce", 100.0), ("DoorDash", 25.0)]
+    line = s["houston"][0]
+    assert line["note"] == "Paid with Austin's card, delivered to Houston" and sum(i["value"] for i in line["items"]) == 33.0
+    assert [i.get("skip", False) for i in line["items"]] == [False, True]
+
+
+def test_a_product_choice_is_remembered_in_later_months(g):
+    v = g.view(OWNER)
+    g.save_goals(OWNER, v["version"], [*v["goals"], goal("stock", ["maya"], "stock", [{"id": "budget", "label": "Budget", "measure": {"kind": "atMost", "target": 4000, "unit": "$"}}])])
+    for m in ("2027-01", "2027-02"):
+        g.save_facts("austin", "stock", m, {"budget": {"items": [gb.item("austin", m, [{"date": f"{m}-05", "title": "Amazon", "value": 9.0, "items": [{"title": "Lamp", "value": 9.0}]}])]}})
+    act(g, OWNER, "sort", ["budget-austin-2027-01"], goal="stock", product="Lamp", inventory=False)
+    assert g.view(MAYA)["progress"]["stock@2027-02"]["budget"]["items"][0]["sorted"] == {"Lamp": False}
+
+
+def test_tasks_late_open_and_measured_elsewhere():
+    today = datetime.date(2027, 1, 20)
+    t = lambda i, due, **kw: {"id": i, "title": i, "due": due, "owners": ["m1"], "status": "open", "log": [], **kw}
+    rows = [t("open-late", "2027-01-10"), t("done", "2027-01-12", status="done", done_by="m1", done_at="2027-01-12T20:00:00-06:00"),
+            t("done-late", "2027-01-12", status="done", done_by="m2", done_at="2027-01-15T20:00:00-06:00", owners=["m1", "m2"]),
+            t("later", "2027-01-28"), t("Weekly Food Supply Cost Budget", "2027-01-05"), t("other", "2027-01-05", owners=["m2"])]
+    f = own.task_facts(rows, {"store": "austin", "member": "m1"}, {"m1": "Maya", "m2": "Priya"}, "2027-01", today)["late"]
+    assert [(i["id"], i["state"], i.get("lateDays")) for i in f["items"]] == [("open-late", "counts", 10), ("done-late", "counts", 3), ("later", "planned", None)]
+    assert f["by_store"]["austin"]["total"] == 3 and f["items"][1]["detail"] == "Done Jan 15, 3 days late. Shared by Maya and Priya"
+
+
+def test_reviews_add_to_what_google_showed():
+    r = lambda i, at, stars: {"id": i, "source": "google", "seen_at": at, "rating": stars, "comment": "Nice", "reviewer": "A", "url": None}
+    rows = [r("old", "2026-12-20T12:00:00-06:00", 5), r("new", "2027-01-10T12:00:00-06:00", 1)]
+    f = own.review_facts(rows, "austin", "2027-Q1", {"total": 9, "rating": 5.0, "day": "2026-12-28T12:00:00-06:00"})
+    assert (f["count"]["value"], f["rating"]["value"], [i["id"] for i in f["count"]["items"]]) == (10, 4.6, ["new"])
+
+
+def test_a_shift_deleted_after_a_callout_still_counts_and_a_moved_one_does_not():
+    row = lambda n, r: {"date": DAY, "name": n, "ranges": [r]}
+    was = {DAY: [row("Lane, Al", "3:00 PM - 7:00 PM"), row("Reyes, Jo", "9:00 AM - 3:00 PM")]}
+    kept = row("Reyes, Jo", "9:00 AM - 3:00 PM")
+    assert [r["name"] for r in job.with_removed([kept], was)] == ["Reyes, Jo", "Lane, Al"]
+    assert [r["name"] for r in job.with_removed([kept, row("Moss, Kit", "3:00 PM - 7:00 PM")], was)] == ["Reyes, Jo", "Moss, Kit"]
+
+
+def test_one_job_never_wipes_what_another_found(g):
+    g.save_part("austin", "stock", "2027-01", "stockouts", {"items": [1]})
+    g.save_part("austin", "stock", "2027-01", "budget", {"items": [2]})
+    assert g.docs.get(st.GOAL_FACTS, "austin.stock@2027-01")["parts"] == {"stockouts": {"items": [1]}, "budget": {"items": [2]}}
+    with pytest.raises(svc.Invalid):
+        g.save_state("anything", {})

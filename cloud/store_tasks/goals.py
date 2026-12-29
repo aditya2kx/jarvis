@@ -36,6 +36,7 @@ CADENCES = ("monthly", "quarterly")
 MEASURES = ("zero", "atLeast", "atMost", "floor")
 EVENT_FIELDS = ("title", "date", "address", "about")
 
+STATE_KEY = re.compile(r"orders|[a-z0-9_-]+\.(stock|posted|planned|google)")
 _PERIOD = re.compile(r"\d{4}-(0[1-9]|1[0-2]|Q[1-4])")
 
 
@@ -131,6 +132,8 @@ class Goals:
         facts = {f["id"]: f for f in self.docs.query(st.GOAL_FACTS)}
         says = self._says()
         events = self.docs.query(st.GOAL_EVENTS)
+        # What the owner said about a product holds for every order of it, in any month and store.
+        products = {**p.get("products", {}), **{s["product"]: s["inventory"] for s in says if s["act"] == "sort"}}
         progress: dict[str, dict] = {}
         comments: dict[str, list] = {}
         awards: dict[str, dict] = {}
@@ -139,6 +142,9 @@ class Goals:
                 key = f"{g['id']}@{period}"
                 heard = self._heard(g, period, says)
                 progress[key] = self._progress(g, period, facts, heard, events)
+                for i in (i for part in progress[key].values() for i in part["items"] if i.get("lines")):
+                    names = {b["title"] for line in i["lines"] for b in line.get("items", [])}
+                    i["sorted"] = {n: products[n] for n in sorted(names & products.keys())}
                 comments[key] = [{"id": s["id"], "by": s["by"], "at": s["at"], "text": s["reason"]}
                                  for s in heard if s["act"] == "comment" and not s.get("item")]
                 for s in heard:
@@ -365,12 +371,15 @@ class Goals:
         self.docs.set(st.GOAL_HISTORY, f"{p['version']:06d}", {"id": f"{p['version']:06d}", "by": me["id"], "at": self.stamp(), "was": was})
         self.docs.set(st.GOALS, MAIN, p)
 
-    def set_up(self, owners: list[dict], people: list[dict], goals: list[dict], starts: str, pay: dict) -> dict:
-        """Provisioning (not a route): the first program. Never replaces one that is there."""
+    def set_up(self, owners: list[dict], people: list[dict], goals: list[dict], starts: str, pay: dict,
+               products: dict[str, bool] | None = None, sources: dict | None = None) -> dict:
+        """Provisioning (not a route): the first program. Never replaces one that is there. ``sources``: per store,
+        its Square ``location`` and ``usual`` hours, ``[open, close]`` in minutes per weekday, Monday first."""
         stores = {m["id"]: m["store"] for m in people}
         lower = lambda rows: [{**r, "emails": [e.strip().lower() for e in r["emails"]]} for r in rows]
         doc = {"id": MAIN, "version": 1, "owners": lower(owners), "people": lower(people), "access": {}, "access_history": [],
-               "goals": [_clean_goal(g, stores) for g in goals], "starts": starts, "pay": pay}
+               "goals": [_clean_goal(g, stores) for g in goals], "starts": starts, "pay": pay, "products": products or {},
+               "sources": sources or {}}
         if not self.docs.create(st.GOALS, MAIN, doc):
             raise svc.Invalid("the program is already set up")
         return doc
@@ -422,6 +431,28 @@ class Goals:
 
     # ── facts (jobs only) ───────────────────────────────────────────────────
 
+    def sources(self) -> dict:
+        """Where the jobs read each store, and the months still worth reading: last month to three ahead."""
+        p = self.program()
+        if p is None:
+            raise svc.NotFound("goals")
+        last = add_months(self.today().isoformat()[:7], -1)
+        return {"months": [m for m in self.months(p) if m >= max(last, p["starts"])],
+                "stores": {s: {**c, "name": self.tasks.store(s).name, "dataset": self.tasks.store(s).shifts_dataset} for s, c in p["sources"].items()}}
+
+    def state(self, key: str) -> dict:
+        return self.docs.get(st.GOAL_STATE, key) or {}
+
+    def save_state(self, key: str, value) -> None:
+        if not STATE_KEY.fullmatch(key):
+            raise svc.Invalid("unknown state")
+        self.docs.set(st.GOAL_STATE, key, {"id": key, "value": value, "at": self.stamp()})
+
+    def save_part(self, scope: str, kind: str, period: str, part: str, value: dict) -> None:
+        """One part of a goal's facts; jobs that read different sources leave each other's alone."""
+        cur = self.docs.get(st.GOAL_FACTS, f"{scope}.{kind}@{period}") or {}
+        self.save_facts(scope, kind, period, {**cur.get("parts", {}), part: value})
+
     def save_facts(self, scope: str, kind: str, period: str, parts: dict) -> None:
         """Replace what is known for a store or person, goal kind and period. What people said is stored elsewhere."""
         period_range(period)
@@ -450,8 +481,6 @@ def _told(item: dict, says: list[dict]) -> dict:
         note = {"by": s["by_name"], "at": s["at"], "reason": s["reason"]}
         if s["act"] == "comment":
             out["comments"] = [*out.get("comments", []), note]
-        elif s["act"] == "sort":
-            out["sorted"] = {**out.get("sorted", {}), s["product"]: s["inventory"]}
         elif s["act"] in ("excuse", "count") and item["state"] != "covered":
             ok = s["act"] == "excuse"
             out["decision"] = {**note, "approved": ok}

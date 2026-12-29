@@ -26,6 +26,7 @@ consume its events. See cloud/store_tasks/README.md.
     POST /internal/tick              scheduled: shared-shift sync, Slack accounts, duty summaries
     POST /internal/stores/<s>/reviews, GET|PUT …/review-settings   customer reviews in, and how they post
     POST /internal/stores/<s>/sync-shifts | tasks, GET|PUT …/duty-summaries, GET …/closing-counts
+    GET /internal/goals/sources, GET|PUT …/state/<key>, PUT …/facts   what the goals jobs read and found
 """
 
 from __future__ import annotations
@@ -43,7 +44,7 @@ from flask import Flask, Response, g, jsonify, redirect, request
 from skills.google_signin import access, identity
 
 
-from cloud.store_tasks import auth, goals as gl, notify, reviews, shared_sync, slack_people, summaries
+from cloud.store_tasks import auth, goal_own, goals as gl, notify, reviews, shared_sync, slack_people, summaries
 from cloud.store_tasks import service as svc
 from cloud.store_tasks import tracker as tr
 from cloud.store_tasks import store as st
@@ -735,6 +736,29 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
     def sync_shifts(store_id: str):
         return jsonify(shared_sync.sync(tasks, store_id))
 
+    @app.get("/internal/goals/sources")
+    @internal_required
+    def goals_sources():
+        return jsonify(goals.sources())
+
+    @app.get("/internal/goals/state/<key>")
+    @internal_required
+    def goals_state(key: str):
+        return jsonify(goals.state(key))
+
+    @app.put("/internal/goals/state/<key>")
+    @internal_required
+    def goals_save_state(key: str):
+        goals.save_state(key, body()["value"])
+        return jsonify(ok=True)
+
+    @app.put("/internal/goals/facts")
+    @internal_required
+    def goals_facts():
+        b = body()
+        goals.save_part(b["scope"], b["kind"], b["period"], b["part"], b["value"])
+        return jsonify(ok=True)
+
     @app.post("/internal/tick")
     @internal_required
     def tick():
@@ -766,6 +790,11 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
             except Exception as e:
                 log.error("store-tasks fail reason=reviews store=%s err=%r", sid, e)
                 out[sid]["reviews"] = "failed"
+        try:
+            out["goals"] = goal_own.refresh(goals)
+        except Exception as e:
+            log.error("store-tasks fail reason=goals_refresh err=%r", e)
+            out["goals"] = "failed"
         return jsonify(out)
 
     return app

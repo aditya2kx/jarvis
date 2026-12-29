@@ -426,11 +426,13 @@ def create_shift(
         raise
     if publish:
         page.wait_for_timeout(1500)
+        said = _pane_text(frame)  # a dialog still open here is ADP refusing or asking something
         _back_out(frame, page)
         if not _wait_for(page, lambda: shift_in_grid(frame, page, date_iso=date_iso, employee=employee,
                                                      start_min=start_min, end_min=end_min,
                                                      state="published"), 15.0, 1000):
-            raise UnconfirmedSave(f"ADP does not show {employee}'s {date_iso} shift live — check ADP before re-adding")
+            raise UnconfirmedSave(f"ADP does not show {employee}'s {date_iso} shift live — check ADP before re-adding"
+                                  + (f" (after Publish ADP said: {said[:200]!r})" if said else ""))
         return name
     if not _wait_drafts(frame, page, before + 1):
         raise UnconfirmedSave(

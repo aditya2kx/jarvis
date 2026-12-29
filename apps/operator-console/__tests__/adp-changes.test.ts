@@ -193,6 +193,11 @@ describe("personShifts + summarizeApply", () => {
     expect(applyErrorText("UnconfirmedSave: x — ADP still lists 1 open at these times; check ADP before deleting again")).toMatch(
       /identical open shifts are left — check ADP/,
     );
+    expect(applyErrorText("UnconfirmedSave: ADP does not show Lee, Kim's 2027-01-26 shift live — check ADP before re-adding")).toMatch(
+      /^ADP didn't add this shift/,
+    );
+    const off = "Lee, Kim is unavailable 8:00 AM–2:30 PM in ADP — change the time or pick another person";
+    expect(applyErrorText(off)).toBe(off);
     expect(applyErrorText(null)).toBe("not confirmed in ADP");
     expect(applyErrorText("the shift is no longer in ADP")).toBe("the shift is no longer in ADP");
   });

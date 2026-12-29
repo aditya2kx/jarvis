@@ -618,6 +618,9 @@ export function applyErrorText(error: string | null): string {
   }
   if (/details pane is not/.test(error)) return `ADP wouldn't open this shift's details, so nothing was changed${retried}`;
   if (/could not re-read/.test(error)) return `ADP didn't load to confirm it${retried}`;
+  if (/shift live — check ADP before re-adding/.test(error)) {
+    return "ADP didn't add this shift and gave no clear reason — check the person's day in ADP before retrying";
+  }
   return error;
 }
 

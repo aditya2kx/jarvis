@@ -18,7 +18,7 @@ const week = (over: Partial<FixedWeekArgs> = {}) =>
   assignFixedWeek({
     slots: SLOTS, roster: TEAM, ownMinimum: new Set(), weekHours: new Map(), weekShifts: new Map(),
     periodShifts: () => new Map(), busy: () => new Set(), unavailable: () => new Map(),
-    staffedOn: () => [510, 1170], meal: { afterMin: 360, unpaidMin: 30 }, ...over,
+    staffedOn: () => [510, 1170], meal: { afterMin: 360, unpaidMin: 30 }, minShiftMin: 240, ...over,
   });
 const hours = (out: ReturnType<typeof week>, who: string) => out.filter((s) => s.employee === who).reduce((h, s) => h + s.hours, 0);
 
@@ -78,6 +78,32 @@ describe("assignFixedWeek", () => {
   it("keeps people near the hours ADP already gives them", () => {
     const had = DAYS.slice(0, 4).map((iso) => ({ iso, startMin: 510, endMin: 810 }));
     expect(hours(week({ previous: new Map([["C", had]]) }), "C")).toBeGreaterThanOrEqual(19);
+  });
+
+  it("keeps to the weekly hours when a manager's shifts are lengthened, and never leaves the floor empty", () => {
+    const roster = [person("Mgr", { minWeekHours: 30, maxWeekHours: 40 }), ...TEAM];
+    const total = (out: ReturnType<typeof week>) => out.reduce((h, x) => h + x.hours, 0);
+    const base = SLOTS.reduce((h, x) => h + (x.endMin - x.startMin) / 60, 0);
+    expect(total(week({ roster, ownMinimum: new Set(["Mgr"]) }))).toBeGreaterThan(base + 1);
+    const out = week({ roster, ownMinimum: new Set(["Mgr"]), budgetHours: base + 1 });
+    expect(hours(out, "Mgr")).toBe(30);
+    expect(total(out)).toBeLessThanOrEqual(base + 1);
+    for (const iso of DAYS) {
+      let alone = 0;
+      for (let t = 510; t < 1170; t += 15) {
+        const on = out.filter((x) => x.date === iso && x.startMin <= t && t < x.endMin).length;
+        expect(on).toBeGreaterThan(0);
+        alone = on === 1 && t >= 630 ? alone + 15 : 0;
+        expect(alone).toBeLessThanOrEqual(60);
+      }
+    }
+  });
+
+  it("meets everyone's minimum before one person's own target", () => {
+    const roster = [person("Aims", { targetWeekHours: 28 }), ...TEAM, ...["H", "I", "J", "K", "L", "M"].map((x) => person(x))];
+    const out = week({ roster });
+    for (const a of roster) expect(hours(out, a.employee)).toBeGreaterThanOrEqual(5.5);
+    expect(hours(out, "Aims")).toBeGreaterThan(8);
   });
 
   it("honours an operator pick", () => {

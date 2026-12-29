@@ -1850,7 +1850,7 @@ export function LaborCoveragePanel({
         const drafted = assignFixedWeek({
           slots,
           roster,
-          ownMinimum: new Set(r.staffRules.filter((x) => x.kind === "min_week_hours" || x.kind === "target_week_hours").map((x) => x.employee)),
+          ownMinimum: new Set(r.staffRules.filter((x) => x.kind === "min_week_hours").map((x) => x.employee)),
           weekHours,
           weekShifts,
           periodShifts: shiftsInPeriod,
@@ -1859,6 +1859,8 @@ export function LaborCoveragePanel({
           previous,
           staffedOn,
           meal,
+          ...(hard && cap ? { budgetHours: cap.hours - existingHours } : {}),
+          minShiftMin: r.staffing.minShiftMin,
           pins,
           trainingLeft: left,
         });

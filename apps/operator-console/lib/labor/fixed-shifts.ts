@@ -22,6 +22,9 @@ import { freeSegment, type Block } from "@/lib/labor/unavailability";
 /** Days a week for anyone without their own "At most … shifts / week" rule. */
 const DEFAULT_MAX_DAYS = 5;
 const GRID = 30;
+const STEP = 15;
+/** Longest stretch alone a trim may cause while keeping the week to its hours. */
+const MAX_ALONE = 60;
 /** Hours under everyone's minimum that still count as meeting it (as `softMisses`): one 5.5 h shift is enough for 6. */
 const MINIMUM_SLACK = 0.5;
 
@@ -97,7 +100,7 @@ export type FixedSlot = ShiftSlot & { iso: string; slot: string };
 export type FixedWeekArgs = {
   slots: readonly FixedSlot[];
   roster: readonly Availability[];
-  /** People whose own rule sets their weekly minimum (managers): met before everyone else's. */
+  /** People with their own "At least … hours / week" (managers): met before everyone else's minimum. */
   ownMinimum: ReadonlySet<string>;
   /** Already committed this week. */
   weekHours: ReadonlyMap<string, number>;
@@ -109,6 +112,9 @@ export type FixedWeekArgs = {
   previous?: ReadonlyMap<string, readonly (ShiftSlot & { iso: string })[]>;
   staffedOn: (iso: string) => Staffed;
   meal: MealRule;
+  /** Paid hours these shifts may add up to; lengthened shifts are paid for by trimming overlaps. */
+  budgetHours?: number;
+  minShiftMin: number;
   pins?: DraftPins;
   trainingLeft?: ReadonlyMap<string, TrainingLeft>;
 };
@@ -117,8 +123,9 @@ type Span = ShiftSlot;
 
 /**
  * Assigns every slot, in this order of importance: slots filled, people's own weekly minimums,
- * everyone's minimum, hours nobody loses against ADP, then an even share. Starts greedy and
- * improves by moving or swapping people until nothing helps. Deterministic.
+ * no more hours than the set has, everyone's minimum, people's own "About" targets, hours nobody
+ * loses against ADP, then an even share. Starts greedy and improves by moving or swapping people
+ * until nothing helps. Deterministic.
  */
 export function assignFixedWeek(args: FixedWeekArgs): DraftShift[] {
   const { slots, meal } = args;
@@ -174,10 +181,10 @@ export function assignFixedWeek(args: FixedWeekArgs): DraftShift[] {
       const limit = a.maxShiftsPerPeriod;
       if (limit != null && mine.some((i) => (args.periodShifts(slots[i]!.iso).get(a.employee) ?? 0) + mine.length > limit)) return null;
     }
-    const want = a.targetWeekHours ?? a.minWeekHours ?? 0;
+    const want = a.minWeekHours ?? 0;
     const reach = args.ownMinimum.has(a.employee) ? had + mine.reduce((h, i) => h + long[p]![i]!, 0) : hours;
     const got = Math.max(hours, Math.min(reach, want));
-    const own = args.ownMinimum.has(a.employee) || a.targetWeekHours != null;
+    const own = args.ownMinimum.has(a.employee);
     const early = Math.max(0, got - hours - mine.reduce((h, i) => h + grows[p]![i]!, 0));
     const short = Math.max(0, want - got - (own ? 0 : MINIMUM_SLACK));
     const lost = Math.max(0, beforeHours[p]! - got);
@@ -188,10 +195,11 @@ export function assignFixedWeek(args: FixedWeekArgs): DraftShift[] {
       return m + (was ? Math.abs(was.startMin - s.startMin) / 60 : 0);
     }, 0);
     return (
-      short * (own ? 10_000 : 300) +
+      short * (own ? 300_000 : 10_000) +
       early * 40 +
       // Stretched hours come on top of the set, so they count against the weekly cap.
-      (got - hours) * 150 +
+      (got - hours) * 30_000 +
+      (own ? 0 : Math.max(0, (a.targetWeekHours ?? 0) - got) * 400) +
       // Past their own minimum a manager's extra hours come out of someone else's week.
       (own ? Math.max(0, got - want) * 60 : 0) +
       // Squared, so one person never takes a big cut to spare others a small one.
@@ -217,7 +225,7 @@ export function assignFixedWeek(args: FixedWeekArgs): DraftShift[] {
     else pinned[i] = false;
   });
 
-  const OPEN = 1_000_000;
+  const OPEN = 100_000_000;
   const costOf = (ps: number[], own: number[]): number | null => {
     let sum = 0;
     for (const p of new Set(ps)) {
@@ -290,7 +298,7 @@ export function assignFixedWeek(args: FixedWeekArgs): DraftShift[] {
   people.forEach((a, p) => {
     if (!args.ownMinimum.has(a.employee)) return;
     let hours = (args.weekHours.get(a.employee) ?? 0) + weekOf(p).reduce((h, i) => h + base[i]!, 0);
-    const want = Math.min(a.targetWeekHours ?? a.minWeekHours ?? 0, weekCap(a));
+    const want = Math.min(a.minWeekHours ?? 0, weekCap(a));
     for (const i of weekOf(p).sort((x, y) => grows[p]![y]! - grows[p]![x]! || x - y)) {
       const short = want - hours;
       if (short <= 0.01) break;
@@ -304,6 +312,36 @@ export function assignFixedWeek(args: FixedWeekArgs): DraftShift[] {
       hours += paid(spans[i]!) - base[i]!;
     }
   });
+
+  const hoursOf = (p: number) => (args.weekHours.get(people[p]!.employee) ?? 0) + weekOf(p).reduce((h, i) => h + paid(spans[i]!), 0);
+  const onAt = (i: number, m: number) => slots.filter((s, k) => s.iso === slots[i]!.iso && spans[k]!.startMin <= m && m < spans[k]!.endMin).length;
+  /** Minutes someone would be alone in a row if slot `i` gave up the half hour from `t`; null when nobody would be left. */
+  const aloneAfter = (i: number, t: number): number | null => {
+    const left = Math.min(onAt(i, t), onAt(i, t + STEP)) - 1;
+    if (left < 1) return null;
+    if (left > 1) return 0;
+    let [from, to] = [t, t + GRID];
+    while (onAt(i, from - STEP) === 1) from -= STEP;
+    while (onAt(i, to) === 1) to += STEP;
+    return to - from;
+  };
+  let over = spans.reduce((h, s) => h + paid(s), 0) - (args.budgetHours ?? Infinity);
+  while (over > 0.01) {
+    const best = spans
+      .flatMap((s, i) => {
+        const p = owner[i]!;
+        if (pinned[i] || (p >= 0 && args.ownMinimum.has(people[p]!.employee)) || s.endMin - s.startMin - GRID < args.minShiftMin) return [];
+        const spare = p < 0 ? Infinity : hoursOf(p) - Math.max(people[p]!.minWeekHours ?? 0, people[p]!.targetWeekHours ?? 0);
+        return [
+          { i, spare, alone: aloneAfter(i, s.endMin - GRID), to: { startMin: s.startMin, endMin: s.endMin - GRID } },
+          { i, spare, alone: aloneAfter(i, s.startMin), to: { startMin: s.startMin + GRID, endMin: s.endMin } },
+        ].flatMap((x) => (x.alone != null && x.alone <= MAX_ALONE ? [{ ...x, alone: x.alone }] : []));
+      })
+      .sort((x, y) => x.alone - y.alone || y.spare - x.spare || x.i - y.i)[0];
+    if (!best) break;
+    over -= paid(spans[best.i]!) - paid(best.to);
+    spans[best.i] = best.to;
+  }
 
   return slots.map((s, i): DraftShift => {
     const p = owner[i]!;

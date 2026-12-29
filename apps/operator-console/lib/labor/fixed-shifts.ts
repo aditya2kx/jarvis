@@ -30,7 +30,8 @@ export type ResolvedShiftSet = { shifts: ShiftSlot[]; /** A saved set matches th
 /**
  * The shifts for a day open `open`–`close` and staffed `staffed`. Without a set for exactly those
  * hours, the nearest one is used: start times stay put, except that the opener follows the staffed
- * open and closers finish at the staffed close. Shifts left under `minShiftMin` are dropped.
+ * open and closers finish at the staffed close. A shift left under `minShiftMin` is kept at that
+ * length (closers come in earlier, others stay later): dropping it would leave someone alone.
  */
 export function resolveShiftSet(
   sets: readonly ShiftSet[],
@@ -47,10 +48,14 @@ export function resolveShiftSet(
   const first = Math.min(...near.shifts.map((s) => s.startMin));
   const last = Math.max(...near.shifts.map((s) => s.endMin));
   const shifts = near.shifts
-    .map((s) => ({
-      startMin: s.startMin === first ? staffed[0] : Math.max(s.startMin, staffed[0]),
-      endMin: s.endMin === last ? staffed[1] : Math.min(s.endMin, staffed[1]),
-    }))
+    .map((s) => {
+      const startMin = s.startMin === first ? staffed[0] : Math.max(s.startMin, staffed[0]);
+      const endMin = s.endMin === last ? staffed[1] : Math.min(s.endMin, staffed[1]);
+      if (endMin - startMin >= minShiftMin) return { startMin, endMin };
+      return endMin === staffed[1]
+        ? { startMin: Math.max(staffed[0], endMin - minShiftMin), endMin }
+        : { startMin, endMin: Math.min(staffed[1], startMin + minShiftMin) };
+    })
     .filter((s) => s.endMin - s.startMin >= minShiftMin);
   return { shifts, exact: false };
 }

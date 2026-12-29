@@ -23,11 +23,11 @@ const week = (over: Partial<FixedWeekArgs> = {}) =>
 const hours = (out: ReturnType<typeof week>, who: string) => out.filter((s) => s.employee === who).reduce((h, s) => h + s.hours, 0);
 
 describe("shift sets", () => {
-  it("uses the exact set, and keeps middle starts when only the close changes", () => {
+  it("uses the exact set, and keeps every shift when the store closes earlier, so nobody closes alone", () => {
     expect(resolveShiftSet([SET], 540, 1140, [510, 1170], 240)).toEqual({ shifts: SET.shifts, exact: true });
     const early = resolveShiftSet([SET], 540, 1080, [510, 1110], 240)!;
     expect(early.exact).toBe(false);
-    expect(early.shifts.map((s) => [s.startMin, s.endMin])).toEqual([[510, 810], [630, 870], [840, 1110]]);
+    expect(early.shifts.map((s) => [s.startMin, s.endMin])).toEqual([[510, 810], [630, 870], [840, 1110], [870, 1110]]);
     expect(resolveShiftSet([], 540, 1140, [510, 1170], 240)).toBeNull();
   });
 

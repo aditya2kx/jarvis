@@ -1,7 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { fq, mutate, q } from "@/lib/bq/client";
-import { shiftText, type AdpChange, type ApplyRow, type ShiftChange } from "@/lib/labor/adp-changes";
+import { dateParam, fq, mutate, q } from "@/lib/bq/client";
+import { shiftText, type AdpChange, type ApplyRow, type ShiftChange, type WeekShift } from "@/lib/labor/adp-changes";
 import type { StagedChange } from "@/lib/labor/availability-changes";
 
 function shiftRow(change_id: string, c: ShiftChange) {
@@ -93,5 +93,20 @@ export async function applyRows(batchId: string): Promise<ApplyRow[]> {
      FROM ${fq("adp_unavailability_changes")} WHERE batch_id = @id
      ORDER BY area, d`,
     { id: batchId },
+  );
+}
+
+/**
+ * Shifts the last Apply to delete any in each week took out of ADP, from the day after `afterIso`.
+ * For a week cleared to be re-planned, this is what everyone had.
+ */
+export async function clearedShifts(store: string, afterIso: string): Promise<WeekShift[]> {
+  return q<WeekShift>(
+    `SELECT CAST(c.date AS STRING) AS date, employee, start_min AS startMin, end_min AS endMin
+     FROM ${fq("adp_shift_changes")} c
+     WHERE store = @store AND kind = 'shift-delete' AND status = 'applied' AND c.date > @after
+     QUALIFY requested_at = MAX(requested_at) OVER (PARTITION BY DATE_TRUNC(c.date, WEEK(MONDAY)))
+     ORDER BY c.date, c.start_min`,
+    { store, after: dateParam(afterIso) },
   );
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { assignFixedWeek, openSlots as openFixedSlots, resolveShiftSet, type FixedSlot } from "@/lib/labor/fixed-shifts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRightIcon } from "lucide-react";
 import {
@@ -121,6 +122,7 @@ import {
   unstageAdp,
   type AdpChange,
   type ShiftChange,
+  type WeekShift,
 } from "@/lib/labor/adp-changes";
 import { parseShiftRangesJson } from "@/lib/labor/shift-ranges";
 import { AdpChangesTray } from "@/components/labor/AdpChangesTray";
@@ -146,6 +148,7 @@ import {
   type TrainingRules,
   dropInactiveStaff,
   pastLastDay,
+  withOwnLimits,
 } from "@/lib/labor/schedule-inputs";
 import { payPeriodStartFor } from "@/lib/payroll/openPeriod";
 import { AdpScheduleFinalize, type UpdateWeek } from "@/components/labor/AdpScheduleFinalize";
@@ -242,6 +245,7 @@ const GUTTER = "w-[7rem] sm:w-32";
 const NO_OPEN: OpenShiftInput[] = [];
 const NO_RULES_HISTORY: RulesVersion[] = [];
 const NO_UNAVAILABILITY: UnavailabilityRow[] = [];
+const NO_CLEARED: WeekShift[] = [];
 const NO_BLOCKS: LaneOff[] = [];
 const NO_PUSH_ROWS: PushRow[] = [];
 const NO_TREND: TrendDay[] = [];
@@ -1206,6 +1210,7 @@ export function LaborCoveragePanel({
   demand,
   trendDays = NO_TREND,
   soloOrders = null,
+  clearedShifts = NO_CLEARED,
   goalHoursWeek,
   deliveryDates,
   rulesHistory = NO_RULES_HISTORY,
@@ -1233,6 +1238,8 @@ export function LaborCoveragePanel({
   trendDays?: TrendDay[];
   /** Orders one person handled alone (p90 of solo hours, last 8 weeks) — the labor cap's auto orders per person. */
   soloOrders?: SoloHistory | null;
+  /** Shifts the last clear of each upcoming week took out of ADP. */
+  clearedShifts?: WeekShift[];
   goalHoursWeek?: number;
   /** Upcoming frozen delivery dates (restock schedule). */
   deliveryDates?: string[];
@@ -1438,12 +1445,9 @@ export function LaborCoveragePanel({
     const limits = staffLimits(rules.staffRules);
     return baseRoster.map((a) => ({
       ...a,
-      maxWeekHours: rules.staffing.maxWeekHours,
-      minWeekShifts: rules.staffing.minWeekShifts,
-      minWeekHours: rules.staffing.minWeekHours,
-      ...limits.get(a.employee),
+      ...withOwnLimits(rules.staffing, limits.get(a.employee)),
     }));
-  }, [baseRoster, rules.staffRules, rules.staffing.maxWeekHours, rules.staffing.minWeekShifts, rules.staffing.minWeekHours]);
+  }, [baseRoster, rules.staffRules, rules.staffing]);
 
   // Every ADP day a new hire could have trained on — clocked before today, scheduled from today —
   // across all labor types (a salaried manager on shift still counts as experienced staff).
@@ -1626,12 +1630,9 @@ export function LaborCoveragePanel({
     const experienced = new Set(r.staffing.training.experienced);
     const fullRoster = baseRoster.map((a) => ({
       ...a,
-      maxWeekHours: r.staffing.maxWeekHours,
-      minWeekShifts: r.staffing.minWeekShifts,
-      minWeekHours: r.staffing.minWeekHours,
       experienced: experienced.has(a.employee),
       trainsOnly: r.staffing.training.trainsOnly[a.employee],
-      ...limits.get(a.employee),
+      ...withOwnLimits(r.staffing, limits.get(a.employee)),
     }));
     // One-time requirement: what a new hire does in one week's draft counts toward the next.
     const progress = progressFor(r.staffing.training, pastDays);
@@ -1776,7 +1777,8 @@ export function LaborCoveragePanel({
           unavailable: blocksOn(unavail, d.iso),
           minShiftMin: r.staffing.minShiftMin,
           maxShiftMin: r.staffing.maxShiftMin,
-          shiftTimes: r.staffing.shiftTimes,
+          // Fixed sets are placed before this runs; anything on top follows the need.
+          shiftTimes: r.staffing.shiftTimes === "fixed" ? "need" : r.staffing.shiftTimes,
           handoverOverlapMin: r.staffing.handoverOverlapMin,
           meal,
           maxShifts,
@@ -1817,7 +1819,62 @@ export function LaborCoveragePanel({
             Math.max(0, ...(hard ? d.minOnly : d.floorNeed)),
         ]),
       );
-      for (const d of [...state].sort((a, b) => slack.get(a.iso)! - slack.get(b.iso)! || a.iso.localeCompare(b.iso))) {
+      const fixed = r.staffing.shiftTimes === "fixed";
+      if (fixed) {
+        const slots = state.flatMap((d): FixedSlot[] => {
+          const staffed = staffedOn(d.iso);
+          if (!staffed) return [];
+          const hours = storeHours?.days[isoWeekdayMon0(d.iso)];
+          const open = hours?.openMin ?? staffed[0] + r.staffing.prepMin;
+          const close = hours?.closeMin ?? staffed[1] - r.staffing.closeoutMin;
+          const set = resolveShiftSet(r.staffing.shiftSets, open, close, staffed, r.staffing.minShiftMin);
+          const taken = peopleByDay.get(d.iso)!.flatMap((p) => p.segments);
+          return openFixedSlots(set?.shifts ?? [], taken).map((s, i) => ({ ...s, iso: d.iso, slot: `${d.iso}|x|${s.startMin}|${s.endMin}|${i}` }));
+        });
+        const previous = new Map<string, { iso: string; startMin: number; endMin: number }[]>();
+        for (const iso of days) {
+          for (const p of buildPersonDaysForDate(iso, actuals, scheduledForCoverage, laborTypes)) {
+            if (isOpenLane(p) || !p.segments.length) continue;
+            const startMin = Math.min(...p.segments.map((g) => g.startMin));
+            const endMin = Math.max(...p.segments.map((g) => g.endMin));
+            previous.set(p.employee, [...(previous.get(p.employee) ?? []), { iso, startMin, endMin }]);
+          }
+        }
+        // A week cleared to be re-planned: what people had is what the clear removed.
+        if (!previous.size) {
+          for (const { date: iso, employee, startMin, endMin } of clearedShifts) {
+            if (days.includes(iso)) previous.set(employee, [...(previous.get(employee) ?? []), { iso, startMin, endMin }]);
+          }
+        }
+        const byIso = new Map(state.map((d) => [d.iso, d]));
+        const drafted = assignFixedWeek({
+          slots,
+          roster,
+          ownMinimum: new Set(r.staffRules.filter((x) => x.kind === "min_week_hours").map((x) => x.employee)),
+          weekHours,
+          weekShifts,
+          periodShifts: shiftsInPeriod,
+          busy: (iso) => byIso.get(iso)!.busy,
+          unavailable: (iso) => blocksOn(unavail, iso),
+          previous,
+          staffedOn,
+          meal,
+          ...(hard && cap ? { budgetHours: cap.hours - existingHours } : {}),
+          minShiftMin: r.staffing.minShiftMin,
+          pins,
+          trainingLeft: left,
+        });
+        for (const s of drafted) {
+          add(byIso.get(s.date)!, [s]);
+          breakdown.floor += s.hours;
+          if (!s.employee) continue;
+          weekHours.set(s.employee, (weekHours.get(s.employee) ?? 0) + s.hours);
+          weekShifts.set(s.employee, (weekShifts.get(s.employee) ?? 0) + 1);
+          const counts = shiftsInPeriod(s.date);
+          counts.set(s.employee, (counts.get(s.employee) ?? 0) + 1);
+        }
+      }
+      for (const d of fixed ? [] : [...state].sort((a, b) => slack.get(a.iso)! - slack.get(b.iso)! || a.iso.localeCompare(b.iso))) {
         const split = requiredByRule({
           iso: d.iso,
           mins: d.mins,
@@ -2099,6 +2156,7 @@ export function LaborCoveragePanel({
     trainingDays,
     storeHours,
     soloOrders,
+    clearedShifts,
   ]);
   const drafts = useMemo(() => buildDrafts(rules), [buildDrafts, rules]);
   const allCuts = useMemo(() => [...(drafts?.weeks.values() ?? [])].flatMap((w) => w.capped?.cuts ?? []), [drafts]);
@@ -2401,7 +2459,9 @@ export function LaborCoveragePanel({
     return suggestedWeeks.map(({ weekStart }) => {
       const staff = new Set(replanned.weeks.get(weekStart)?.roster.map((a) => a.employee) ?? []);
       // Still on staff and free then: who ADP has at those hours stays, whoever the plan picked.
+      // A fixed set already weighed ADP against everyone's weekly hours, so its picks stand.
       const canKeep = (d: { date: string; employee: string } & { startMin: number; endMin: number }) =>
+        rules.staffing.shiftTimes !== "fixed" &&
         staff.has(d.employee) &&
         !(blocksOn(unavail, d.date).get(d.employee) ?? []).some((x) => x.fromMin < d.endMin && x.toMin > d.startMin);
       const weekEnd = shiftCalendarDate(weekStart, "day", 6);

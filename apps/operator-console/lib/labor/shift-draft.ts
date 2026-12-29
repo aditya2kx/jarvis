@@ -40,6 +40,8 @@ export type Availability = {
   minWeekHours?: number;
   /** Hours worked + scheduled in the recent window — regulars (most) get spare shifts first. */
   recentHours?: number;
+  /** Operator rule: at most this many shifts a week. */
+  maxShiftsPerWeek?: number;
   /** Operator rule: at most this many shifts per pay period. */
   maxShiftsPerPeriod?: number;
   /** Operator rule: final working day (YYYY-MM-DD). */
@@ -581,6 +583,7 @@ function draftCore(
           (a) =>
             !busy.has(a.employee) &&
             worksOn(a, args.iso) &&
+            (a.maxShiftsPerWeek == null || (args.weekShifts?.get(a.employee) ?? 0) < a.maxShiftsPerWeek) &&
             (a.maxShiftsPerPeriod == null || (args.periodShifts?.get(a.employee) ?? 0) < a.maxShiftsPerPeriod),
         )
         .flatMap((a) => {
@@ -751,6 +754,7 @@ export function fillOpenShift(args: {
         fe === e &&
         (a.maxShiftMin == null || e - s <= a.maxShiftMin) &&
         weekOf(a) + hours <= weekCap(a) &&
+        (a.maxShiftsPerWeek == null || (args.weekShifts?.get(a.employee) ?? 0) < a.maxShiftsPerWeek) &&
         (a.maxShiftsPerPeriod == null ||
           (args.periodShifts?.get(a.employee) ?? 0) < a.maxShiftsPerPeriod)
       );
@@ -887,6 +891,7 @@ export function draftTrainingDay(args: {
       return (
         !!l && (l.open > 0 || l.close > 0) &&
         !args.busy.has(a.employee) && worksOn(a, args.iso) &&
+        (a.maxShiftsPerWeek == null || (args.weekShifts?.get(a.employee) ?? 0) < a.maxShiftsPerWeek) &&
         (a.maxShiftsPerPeriod == null || (args.periodShifts?.get(a.employee) ?? 0) < a.maxShiftsPerPeriod)
       );
     })

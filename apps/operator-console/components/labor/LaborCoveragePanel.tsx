@@ -1,6 +1,6 @@
 "use client";
 
-import { assignFixedWeek, openSlots as openFixedSlots, resolveShiftSet, type FixedSlot } from "@/lib/labor/fixed-shifts";
+import { assignFixedWeek, extraTrainees, openSlots as openFixedSlots, resolveShiftSet, type FixedSlot } from "@/lib/labor/fixed-shifts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRightIcon } from "lucide-react";
 import {
@@ -1696,6 +1696,7 @@ export function LaborCoveragePanel({
           overlapMin: r.staffing.training.overlapMin,
           perTrainer: r.staffing.training.traineesPerTrainer,
           left,
+          midsOnTop: hard,
           experiencedOn: on.flatMap(([who, s, e]): [number, number][] =>
             trainsKind(r.staffing.training, who, shiftKindOf(s, e, staffedOn(iso))) ? [[s, e]] : [],
           ),
@@ -1704,6 +1705,32 @@ export function LaborCoveragePanel({
           ),
         };
       };
+      const setOn = (iso: string) => {
+        const staffed = staffedOn(iso);
+        if (r.staffing.shiftTimes !== "fixed" || !staffed) return [];
+        const hours = openHoursOn(r.staffing, storeHours, iso);
+        const open = hours?.openMin ?? staffed[0] + r.staffing.prepMin;
+        const close = hours?.closeMin ?? staffed[1] - r.staffing.closeoutMin;
+        return resolveShiftSet(r.staffing.shiftSets, open, close, staffed, r.staffing.minShiftMin)?.shifts ?? [];
+      };
+      // Under a cap, training is extra: these ADP shifts spend none of it and cover none of the need.
+      const extraByDay = new Map(
+        days.map((iso): [string, Set<string>] => {
+          if (!hard) return [iso, new Set()];
+          const isTrainee = (p: CoveragePersonDay) => {
+            const t = isOpenLane(p) ? undefined : progress.get(p.employee);
+            return !!t && t.trainingDates.includes(iso) && !t.unsupervised.includes(iso);
+          };
+          const spans = (p: CoveragePersonDay) => p.segments.map((g) => ({ employee: p.employee, startMin: g.startMin, endMin: g.endMin }));
+          const people = peopleByDay.get(iso)!;
+          return [iso, extraTrainees(setOn(iso), people.filter((p) => !isTrainee(p)).flatMap(spans), people.filter(isTrainee).flatMap(spans))];
+        }),
+      );
+      const isExtra = (iso: string, p: CoveragePersonDay) => !isOpenLane(p) && extraByDay.get(iso)!.has(p.employee);
+      const adpTrainingHours = days.reduce(
+        (a, iso) => a + peopleByDay.get(iso)!.reduce((b, p) => b + (isExtra(iso, p) ? personDayHours(p) : 0), 0),
+        0,
+      );
       const weekHours = new Map<string, number>();
       const weekShifts = new Map<string, number>();
       let existingHours = 0;
@@ -1720,7 +1747,7 @@ export function LaborCoveragePanel({
         .filter((iso) => iso > todayIso)
         .map((iso) => {
           const dayPeople = peopleByDay.get(iso)!;
-          const cov = dayCoverage(iso, dayPeople.filter(countsTowardNeed(iso)), demand, inputs);
+          const cov = dayCoverage(iso, dayPeople.filter(hard ? (p) => !isExtra(iso, p) : countsTowardNeed(iso)), demand, inputs);
           const mins = cov.points.map((p) => p.min);
           const floorOnly = floorSeries(iso, cov.points, demand, floorOf(inputs, iso), soloOf(inputs.staffing));
           return {
@@ -1813,7 +1840,9 @@ export function LaborCoveragePanel({
       // Pass 1: the minimum on the floor is mandatory, even past a labor cap. Without a cap the day
       // rules are mandatory too. Days with the fewest people free (vs. headcount needed) go first so
       // their few people aren't capped out.
-      const breakdown = emptyBreakdown(existingHours, r.dayRules.map((x) => x.id));
+      const breakdown = emptyBreakdown(existingHours - adpTrainingHours, r.dayRules.map((x) => x.id));
+      breakdown.training = adpTrainingHours;
+      breakdown.trainingExtra = hard;
       const prefer: DraftPreference | undefined = hard ? "fair" : undefined;
       const slack = new Map(
         state.map((d) => [
@@ -1825,14 +1854,8 @@ export function LaborCoveragePanel({
       const fixed = r.staffing.shiftTimes === "fixed";
       if (fixed) {
         const slots = state.flatMap((d): FixedSlot[] => {
-          const staffed = staffedOn(d.iso);
-          if (!staffed) return [];
-          const hours = openHoursOn(r.staffing, storeHours, d.iso);
-          const open = hours?.openMin ?? staffed[0] + r.staffing.prepMin;
-          const close = hours?.closeMin ?? staffed[1] - r.staffing.closeoutMin;
-          const set = resolveShiftSet(r.staffing.shiftSets, open, close, staffed, r.staffing.minShiftMin);
-          const taken = peopleByDay.get(d.iso)!.flatMap((p) => p.segments);
-          return openFixedSlots(set?.shifts ?? [], taken).map((s, i) => ({ ...s, iso: d.iso, slot: `${d.iso}|x|${s.startMin}|${s.endMin}|${i}` }));
+          const taken = peopleByDay.get(d.iso)!.filter((p) => !isExtra(d.iso, p)).flatMap((p) => p.segments);
+          return openFixedSlots(setOn(d.iso), taken).map((s, i) => ({ ...s, iso: d.iso, slot: `${d.iso}|x|${s.startMin}|${s.endMin}|${i}` }));
         });
         const previous = new Map<string, { iso: string; startMin: number; endMin: number }[]>();
         for (const iso of days) {
@@ -1862,7 +1885,7 @@ export function LaborCoveragePanel({
           previous,
           staffedOn,
           meal,
-          ...(hard && cap ? { budgetHours: cap.hours - existingHours } : {}),
+          ...(hard && cap ? { budgetHours: cap.hours - (existingHours - adpTrainingHours) } : {}),
           minShiftMin: r.staffing.minShiftMin,
           pins,
           trainingLeft: left,
@@ -1893,10 +1916,10 @@ export function LaborCoveragePanel({
       }
       done.clear();
       const draftedHours = () => state.reduce((a, d) => a + newShifts(d.shifts).reduce((b, s) => b + s.hours, 0), 0);
-      const coverageHours = existingHours + draftedHours();
+      const coverageHours = existingHours - adpTrainingHours + draftedHours();
       // The least the week can cost: what's already worked plus the minimum on the floor from tomorrow.
       const minimumHours =
-        days.filter((iso) => iso <= todayIso).reduce((a, iso) => a + peopleByDay.get(iso)!.reduce((b, p) => b + personDayHours(p), 0), 0) +
+        days.filter((iso) => iso <= todayIso).reduce((a, iso) => a + peopleByDay.get(iso)!.reduce((b, p) => b + (isExtra(iso, p) ? 0 : personDayHours(p)), 0), 0) +
         state.reduce((a, d) => a + d.minOnly.reduce((b, n) => b + n * 0.25, 0), 0);
       // Then spend what's left under the cap (labor % of forecast sales, else the hours goal): with a
       // labor cap, day rules and the solo rule first, then the largest order-driven gaps.
@@ -1960,8 +1983,7 @@ export function LaborCoveragePanel({
       // training shift of a kind, they first take that kind toward need where only training kept it
       // open; then new hires train beside whoever is opening / closing. When training counts toward
       // need, the need shifts it covers shorten and later open shifts get another try with the freed hours.
-      // Under a labor cap a training day that doesn't fit what's left waits for a later week.
-      const trainingMissed = new Set<string>();
+      // Under a labor cap training is extra to it, so new hires finish sooner and nobody's shift shrinks for it.
       let freed = false;
       for (const d of state) {
         const before = trainingOn(d.iso, d.shifts);
@@ -1983,41 +2005,26 @@ export function LaborCoveragePanel({
         });
         if (!before) continue;
         const training = trainingOn(d.iso, d.shifts)!;
-        // Under a cap the day is tried on copies, so a day that doesn't fit leaves no trace.
-        const trial = hard ? { ...training, left: new Map(left) } : training;
         const shifts = draftTrainingDay({
           staffed: staffedOn(d.iso),
           iso: d.iso,
           roster,
           weekHours,
           weekShifts,
-          busy: hard ? new Set(d.busy) : d.busy,
+          busy: d.busy,
           periodShifts: shiftsInPeriod(d.iso),
           unavailable: blocksOn(unavail, d.iso),
           minShiftMin: r.staffing.minShiftMin,
           maxShiftMin: r.staffing.maxShiftMin,
           meal,
-          training: trial,
+          training,
+          mids: [
+            ...d.shifts,
+            ...peopleByDay.get(d.iso)!.filter((p) => !isOpenLane(p) && !isExtra(d.iso, p)).flatMap((p) => p.segments),
+          ].filter((x) => shiftKindOf(x.startMin, x.endMin, staffedOn(d.iso)) === "mid"),
         });
-        const trainingHours = shifts.reduce((a, s) => a + s.hours, 0);
-        if (hard) {
-          if (trainingHours > budget) {
-            for (const s of shifts) {
-              if (!s.employee) continue;
-              trainingMissed.add(s.employee);
-              weekHours.set(s.employee, (weekHours.get(s.employee) ?? 0) - s.hours);
-              weekShifts.set(s.employee, (weekShifts.get(s.employee) ?? 1) - 1);
-              const counts = shiftsInPeriod(s.date);
-              counts.set(s.employee, (counts.get(s.employee) ?? 1) - 1);
-            }
-            continue;
-          }
-          for (const [who, l] of trial.left) left.set(who, l);
-          for (const s of shifts) if (s.employee) d.busy.add(s.employee);
-        }
-        budget -= trainingHours;
-        breakdown.training += trainingHours;
-        if (!trainingCounts || !shifts.length) {
+        breakdown.training += shifts.reduce((a, s) => a + s.hours, 0);
+        if (hard || !trainingCounts || !shifts.length) {
           d.shifts.push(...shifts);
           continue;
         }
@@ -2039,7 +2046,6 @@ export function LaborCoveragePanel({
           busy: d.busy,
         });
         const saved = was - needHours();
-        budget += saved;
         breakdown.trainingCover -= saved;
         freed ||= saved > 0;
       }
@@ -2062,13 +2068,14 @@ export function LaborCoveragePanel({
         [...byDay.values()].flat().flatMap((s) => (s.picked && s.slot ? [s.slot] : [])),
       );
       const draftHours = all.reduce((a, s) => a + s.hours, 0);
+      const trainingExtraHours = hard ? adpTrainingHours + all.reduce((a, s) => a + (s.training ? s.hours : 0), 0) : 0;
       let capped: { summary: CapSummary; misses: SoftMiss[]; cuts: CapCut[]; cutPeople: CutPerson[]; cutLeftHours: number } | null = null;
       if (hard && cap) {
         const canWork = (who: string) => {
           const a = roster.find((x) => x.employee === who);
           return !!a && state.some((d) => canWorkDay(a, d.iso, blocksOn(unavail, d.iso).get(who), r.staffing.minShiftMin));
         };
-        const total = existingHours + draftHours;
+        const total = existingHours + draftHours - trainingExtraHours;
         const target = (who: string) => {
           const a = roster.find((x) => x.employee === who);
           return a ? (a.targetWeekHours ?? a.maxWeekHours) : r.staffing.maxWeekHours;
@@ -2086,7 +2093,7 @@ export function LaborCoveragePanel({
                   orders: d.mins.map((t) => ordersAt(d.iso, t)),
                 })),
                 shifts: adpShifts(sched, todayIso, shiftCalendarDate(weekStart, "day", 6)).filter(
-                  (x) => x.date >= weekStart,
+                  (x) => x.date >= weekStart && !extraByDay.get(x.date)!.has(x.employee),
                 ),
                 weekHours,
                 target,
@@ -2109,7 +2116,6 @@ export function LaborCoveragePanel({
           ? []
           : [
               ...softMisses(roster, hoursAfter, shiftsAfter, canWork),
-              ...[...trainingMissed].map((employee): SoftMiss => ({ employee, rule: "training", want: 1, got: 0 })),
             ];
         capped = {
           summary: capSummary(cap.hours, minimumHours, total),
@@ -2126,6 +2132,7 @@ export function LaborCoveragePanel({
         droppedPicks: Object.keys(weekPicks).filter((k) => !applied.has(k)).length,
         existingHours,
         draftHours,
+        trainingExtraHours,
         draftCount: all.length,
         capped,
         rulesLeftHours: plan ? 0 : rulesLeftHours,
@@ -2173,8 +2180,8 @@ export function LaborCoveragePanel({
         const before = savedDrafts?.weeks.get(w.weekStart);
         return {
           weekStart: w.weekStart,
-          before: before ? before.existingHours + before.draftHours : null,
-          after: w.existingHours + w.draftHours,
+          before: before ? before.existingHours + before.draftHours - before.trainingExtraHours : null,
+          after: w.existingHours + w.draftHours - w.trainingExtraHours,
         };
       }),
     [drafts, savedDrafts],
@@ -2662,6 +2669,7 @@ export function LaborCoveragePanel({
               roster={weekDraft.roster}
               weekStart={weekDraft.weekStart}
               existingHours={weekDraft.existingHours}
+              trainingExtraHours={weekDraft.trainingExtraHours}
               draftHours={weekDraft.draftHours}
               draftCount={weekDraft.draftCount}
               peakLeftHours={weekDraft.peakLeftHours}

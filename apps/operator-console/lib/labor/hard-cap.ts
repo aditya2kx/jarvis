@@ -38,7 +38,7 @@ export function capSummary(capHours: number, coverageHours: number, usedHours: n
 
 export type SoftMiss = {
   employee: string;
-  rule: "target" | "min_week_hours" | "min_shifts" | "training";
+  rule: "target" | "min_week_hours" | "min_shifts";
   want: number;
   got: number;
 };

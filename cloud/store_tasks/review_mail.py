@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import email.utils
 import json
 import logging
 import os
@@ -41,20 +40,10 @@ WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5}
 SUBJECT = re.compile(r"(?:left a review for |^)Palmetto Superfoods - (\w+)(?:, you got (\d+) new reviews?)?\s*$")
 
 
-def genuine(message: dict, headers: dict) -> bool:
-    """Really from Google: anyone can write that sender's name, so Gmail's own check must have passed."""
-    checks = headers.get("authentication-results", "")
-    return (email.utils.parseaddr(headers.get("from", ""))[1].lower() == SENDER
-            and checks.lstrip().startswith("mx.google.com") and "dmarc=pass" in checks)
-
-
 def parse(message: dict, stores: dict[str, str]) -> tuple[str, list[dict]] | None:
     """``(store, reviews)`` from one email; None when it is not about new reviews of a store we know."""
-    headers: dict[str, str] = {}
-    for h in message["payload"].get("headers") or []:
-        headers.setdefault(h["name"].lower(), h["value"])  # the first is the one Gmail added
-    m = SUBJECT.search(headers.get("subject", ""))
-    if not m or m[1] not in stores or not genuine(message, headers):
+    m = SUBJECT.search(inbox.headers(message).get("subject", ""))
+    if not m or m[1] not in stores or not inbox.genuine(message, SENDER):
         return None
     text = inbox.text(message["payload"], "text/plain").replace("\r", "")
     ids = IDS.findall(text)

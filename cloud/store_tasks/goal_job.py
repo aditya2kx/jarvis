@@ -7,7 +7,7 @@ identity: it alone can read timecards, bank charges and Square, and the app neve
 
 What a run needs to remember is kept by the API (``/internal/goals/state/<key>``). A run can be repeated safely.
 
-Env: STORE_TASKS_API_URL, STORE_TASKS_INTERNAL_TOKEN, SQUARE_OAUTH (JSON), GOOGLE_CLOUD_PROJECT.
+Env: STORE_TASKS_API_URL, STORE_TASKS_INTERNAL_TOKEN, SQUARE_OAUTH (JSON), ORDER_INBOX_GRANT (JSON), GOOGLE_CLOUD_PROJECT.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from zoneinfo import ZoneInfo
 
 from google.cloud import bigquery
 
-from cloud.store_tasks import goal_buys, goal_shifts, goal_stock
+from cloud.store_tasks import goal_buys, goal_orders, goal_shifts, goal_stock
 
 log = logging.getLogger("store_tasks")
 TZ = ZoneInfo("America/Chicago")
@@ -115,6 +115,21 @@ def read_charges(client: bigquery.Client, store: str, ds: str, a: datetime.date,
         WHERE t.date BETWEEN @a AND @b""", a, b)]
 
 
+def read_orders(names: dict[str, str], dry: bool) -> list[dict]:
+    """Every order known, with the last days' emails added. An inbox that can't be read leaves the ones known, and
+    a charge with no order counts in full, so the rest of the run still goes ahead."""
+    saved = api("GET", "state/orders").get("value") or []
+    try:
+        found = goal_orders.fetch(json.loads(os.environ["ORDER_INBOX_GRANT"]), 10 if saved else 45)
+    except Exception as e:
+        log.error("store-tasks fail reason=goal_orders_inbox err=%r", e)
+        return saved
+    orders = goal_orders.merge(saved, goal_orders.read(found, names))
+    if not dry:
+        api("PUT", "state/orders", {"value": orders})
+    return orders
+
+
 def with_removed(planned: list[dict], before: dict[str, list[dict]]) -> list[dict]:
     """The schedule plus any shift that was on it that morning and is on nobody's now: a callout whose shift was
     deleted. One that moved to someone else is that person's shift, and is not added back."""
@@ -141,7 +156,7 @@ def facts(now: datetime.datetime, only: str | None, dry: bool) -> None:
     save = (lambda **kw: print(json.dumps(kw, ensure_ascii=False))) if dry else (lambda **kw: api("PUT", "facts", kw))
     month_end = lambda m: (datetime.date(int(m[:4]), int(m[5:]), 28) + datetime.timedelta(days=4)).replace(day=1) - datetime.timedelta(days=1)
     names = {s: c["name"] for s, c in conf["stores"].items()}
-    orders = api("GET", "state/orders").get("value") or []
+    orders = read_orders(names, dry)
     for month in [only] if only else conf["months"]:
         first, last = datetime.date.fromisoformat(f"{month}-01"), month_end(month)
         charges: list[dict] = []

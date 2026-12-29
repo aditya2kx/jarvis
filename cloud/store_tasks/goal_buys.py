@@ -17,10 +17,15 @@ VENDORS = [(r"FOODSERVICE HOU|Brothers", "Brothers produce"), (r"^Amazon", "Amaz
 MAYBE = (r"DoorDash", "DoorDash")
 INVENTORY = re.compile(r"inventory|cogs|ingredient|produce|packaging", re.I)
 ITEMISED = ("Amazon", "WebstaurantStore")
-ONE_OFF = re.compile(r"christma|valentine|decor|garland|artificial|coat rack|a[- ]frame|sign holder|ticket holder|ipad|dispenser|cabinet|shelf|shelving|"
+ONE_OFF = re.compile(r"christma|valentine|decor|garland|artificial|coat rack|a[- ]frame|sign holder|ticket holder|ipad|dispenser|cabinet|shelf(?! life| stable)|shelving|"
                      r"scale|whisk|measuring cup|funnel|scoop|blender|vitamix|appliance|door stop|command|membership", re.I)
 FOOD = re.compile(r"terrasoul|nature's charm|matcha|madhava|nucolato|manukora|spread the love|frontier|once again|califia|now foods|bee po|cashew|"
-                  r"macadamia|almond|coconut|honey|protein|cacao|butter|seed|oats?\b", re.I)
+                  r"macadamia|almond|coconut|honey|protein|cacao|butter|seed|\boats?\b", re.I)
+
+
+def one_off(title: str) -> bool:
+    """Food never is, whatever else its long product name mentions."""
+    return bool(ONE_OFF.search(title)) and not FOOD.search(title)
 
 
 def cents(x: float) -> int:
@@ -94,7 +99,7 @@ def spending(charges: list[dict], orders: list[dict], names: dict[str, str]) -> 
             if found:
                 order, items = found
                 store = order["store"] if order["store"] in out else store
-                line |= {"link": order["link"], "items": [{"title": i["title"], "qty": i["qty"], "value": i["value"] / 100, **({"skip": True} if ONE_OFF.search(i["title"]) else {})} for i in items]}
+                line |= {"link": order["link"], "items": [{"title": i["title"], "qty": i["qty"], "value": i["value"] / 100, **({"skip": True} if one_off(i["title"]) else {})} for i in items]}
                 if store != c["store"]:
                     line["note"] = f"Paid with {names[c['store']]}'s card, delivered to {names[store]}"
             else:

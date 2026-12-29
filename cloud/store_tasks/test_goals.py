@@ -1,10 +1,11 @@
 """Goals & bonus: who sees what, who may decide, and what stays put. Made-up names."""
 
+import base64
 import datetime
 
 import pytest
 
-from cloud.store_tasks import auth, goal_buys as gb, goal_job as job, goal_own as own, goal_shifts as gs, goal_stock as stock, goals as gl, service as svc, store as st
+from cloud.store_tasks import auth, goal_buys as gb, goal_job as job, goal_orders as orders, goal_own as own, goal_shifts as gs, goal_stock as stock, goals as gl, service as svc, store as st
 
 OWNER, MAYA, PRIYA, JORDAN = "owner@example.com", "maya@example.com", "priya@example.com", "jordan@example.com"
 PAY = {"anchorEnd": "2026-05-17", "days": 14, "checkLagDays": 5}
@@ -290,3 +291,33 @@ def test_one_job_never_wipes_what_another_found(g):
     assert g.docs.get(st.GOAL_FACTS, "austin.stock@2027-01")["parts"] == {"stockouts": {"items": [1]}, "budget": {"items": [2]}}
     with pytest.raises(svc.Invalid):
         g.save_state("anything", {})
+
+
+def mail(sender, mime, text, checks="mx.google.com; dkim=pass; dmarc=pass header.from=x"):
+    return {"id": "m1", "payload": {"mimeType": mime, "headers": [{"name": "Authentication-Results", "value": checks}, {"name": "From", "value": f"Shop <{sender}>"}],
+                                    "body": {"data": base64.urlsafe_b64encode(text.encode()).decode()}}}
+
+
+AMAZON_TEXT = """Thanks for your order!\r\nArriving Wednesday\r\n\r\nPalmetto - HOUSTON, TX - On behalf of Example LLC\r\n\r\nOrder #\r\n111-1\r\n\r\nView or edit order\r\nhttps://x\r\n
+* Honey, 12 oz\r\n  Quantity: 2\r\n  28 USD\r\n\r\nGrand Total:\r\n56.0 USD\r\n\r\nArriving January 4\r\nPalmetto - AUSTIN, TX - On behalf of Example LLC\r\nOrder #\r\n111-2\r\nView or edit order\r\nhttps://x
+* Food labels\r\n  Quantity: 1\r\n  20.5 USD\r\n* Cups\r\n  Quantity: 3\r\n  1,000.10 USD\r\nGrand Total:\r\n3,250.75 USD\r\n"""
+WEB_HTML = """<style>x{}</style><p>Ship to:</p><p>Example Shop</p><p>1 Main St</p><p>Austin, TX 78700</p><p>Order Number:</p><b>999</b>
+<a href="https://www.webstaurantstore.com/myaccount:trackorder/o?n=1&amp;utm_source=x">Track Order</a><td>ITEM</td><td>QTY</td><td>PRICE</td><td>TOTAL</td>
+<td>Cashews 25 lb.</td><td>113CARN</td><td>Estimated Delivery: Tue, Dec 29</td><td>2</td><td>$50.00</td><td>$100.00</td><td>Dome Lid - 500/Case</td><td>127DM</td><td>1</td><td>$30.49</td><td>$30.49</td>
+<p>Subtotal</p><p>$130.49</p><p>Total</p><p>(USD)</p><p>$140.86</p>"""
+
+
+def test_orders_are_read_from_both_vendors_and_only_from_them():
+    names = {"palmetto": "Austin", "houston": "Houston"}
+    got = orders.read([mail(orders.AMAZON, "text/plain", AMAZON_TEXT), mail(orders.WEBSTAURANT, "text/html", WEB_HTML)], names)
+    assert [(o["no"], o["store"], o["total"]) for o in got] == [("111-1", "houston", 56.0), ("111-2", "palmetto", 3250.75), ("999", "palmetto", 140.86)]
+    assert got[0]["items"] == [{"title": "Honey, 12 oz", "qty": 2, "value": 56.0}]
+    assert [i["value"] for i in got[1]["items"]] == [20.5, 3000.3]
+    assert [(i["title"], i["qty"], i["value"]) for i in got[2]["items"]] == [("Cashews 25 lb.", 2, 100.0), ("Dome Lid - 500/Case", 1, 30.49)]
+    assert got[2]["link"].endswith("?n=1")
+    assert orders.read([mail(orders.AMAZON, "text/plain", AMAZON_TEXT, "mx.google.com; dmarc=fail"), mail("someone@example.com", "text/plain", AMAZON_TEXT)], names) == []
+    assert len(orders.merge(got, got)) == 3
+
+
+def test_food_is_never_a_one_off():
+    assert gb.one_off("Christmas tree") and not gb.one_off("Whey protein, mixes with a whisk") and not gb.one_off("Shelf life labels")

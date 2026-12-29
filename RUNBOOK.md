@@ -2293,7 +2293,8 @@ gets one more try after the rest of its week, on a reloaded week view (`[schedul
 the retry re-reads, `skipped` if that time is gone, else `failed … check ADP before deleting again` (an
 identical open shift may be meant to stay). `BHAGA_SCHEDULE_RETRY_FAILED=1` with the batch id re-walks that
 batch's failed deletes later (each re-checks the grid first, so none can delete twice). The tray marks each
-failed line with a plain reason (`applyErrorText`), keeps that mark across reloads
+failed line with a plain reason (`applyErrorText`; when the job's closing ADP read shows the person off at that
+time, `<name> is unavailable 8:00 AM–2:30 PM in ADP — …`, from `explain_failures`), keeps that mark across reloads
 (`labor-adp-failed:v1:<store>`) and offers **Retry N failed** (a new Apply of just those lines). Clear weeks
 counts ADP shifts whose delete is already in the tray (`N shifts in your changes — Apply to remove`, or
 `· N already in your changes`) instead of saying "Nothing in ADP to clear". In a cell that also holds unavailability, a mouse click on the shift can open the person's pane

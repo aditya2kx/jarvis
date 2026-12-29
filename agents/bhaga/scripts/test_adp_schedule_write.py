@@ -677,6 +677,38 @@ class RunApply(unittest.TestCase):
         self.assertEqual(self._run(fq, adp), 1)
         self.assertEqual([c[0] for c in adp.calls], ["create_shift"])
 
+    def _off(self, name="Doe, Alex", start="08:00", end="14:30", all_day=False, day=N3):
+        return {"employee_name": name, "first_date": day, "from_time": start, "to_time": end, "all_day": all_day}
+
+    def test_a_failed_add_says_the_person_is_unavailable(self):
+        fq = FakeApplyQuery([_change("add", "shift-add", employee="Doe, Alex", start=840, end=1110),
+                             _change("ok", "shift-add", employee="Lee, Kim", start=900, end=1110)])
+        fq.rows["adp_unavailability"] = [self._off("Lee, Kim", end="16:00"), self._off()]
+        adp = FakeApplyAdp(fail={"create_shift": wb.UnconfirmedSave("ADP does not show it")})
+        self.assertEqual(self._run(fq, adp), 1)
+        self.assertEqual(fq.updates[-1], (
+            w.SHIFT_TABLE, "add", "failed",
+            "Doe, Alex is unavailable 8:00 AM–2:30 PM in ADP — change the time or pick another person"))
+        self.assertEqual([u[2] for u in fq.updates if u[1] == "ok"], ["applied"])
+
+    def test_the_reason_needs_a_real_overlap_and_a_fresh_read(self):
+        row = _change("add", "shift-add", employee="Doe, Alex", start=870, end=1110)
+        self.assertIsNone(w.unavailable_reason(row, [self._off()], []))
+        self.assertIn("all day", w.unavailable_reason(row, [self._off(start=None, end=None, all_day=True)], []))
+        late = self._off(end="16:00")
+        shown = {"date": N3, "employee_name": "Doe, Alex", "shift_ranges_json": '["2:30 PM - 6:30 PM"]'}
+        self.assertIsNotNone(w.unavailable_reason(row, [late], []))
+        self.assertIsNone(w.unavailable_reason(row, [late], [shown]))
+        self.assertIsNone(w.unavailable_reason({**row, "kind": "shift-delete"}, [late], []))
+
+    def test_a_failed_reassign_still_says_the_old_shift_is_gone(self):
+        fq = FakeApplyQuery([_change("re", "shift-reassign", employee="Huynh, Hillary", to_employee="Doe, Alex")])
+        fq.rows["adp_unavailability"] = [self._off()]
+        adp = FakeApplyAdp({("Huynh, Hillary", "2026-11-03", 540, 900)},
+                           fail={"create_shift": wb.UnconfirmedSave("ADP does not show it")})
+        self.assertEqual(self._run(fq, adp), 1)
+        self.assertRegex(fq.updates[-1][3], r"^removed Huynh, Hillary's shift but could not add it for Doe, Alex: Doe, Alex is unavailable")
+
     def _unreadable_after_delete(self, adp):
         reads = {"n": 0}
         real = adp.read_open_shifts

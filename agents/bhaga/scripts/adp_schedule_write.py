@@ -896,6 +896,65 @@ def _apply_assigned(frame, page, row: dict, *, dry_run: bool) -> str | None:
     raise ValueError(f"unknown shift change {kind!r}")
 
 
+def _wanted_shift(row: dict) -> tuple[str, dt.date, int, int] | None:
+    """Who should end up with which shift, for the changes that put someone on one."""
+    if row["kind"] in ("shift-add", "shift-publish", "open-assign"):
+        return row["employee"], row["date"], row["start_min"], row["end_min"]
+    if row["kind"] == "shift-reassign":
+        return row["to_employee"], row["date"], row["start_min"], row["end_min"]
+    if row["kind"] == "shift-edit":
+        return row["employee"], row["date"], row["to_start_min"], row["to_end_min"]
+    return None
+
+
+def unavailable_reason(row: dict, unavailable: list[dict], scheduled: list[dict]) -> str | None:
+    """"<name> is unavailable …" when ADP's time off overlaps a failed change's shift; None when it
+    doesn't, or when ADP shows the shift after all."""
+    want = _wanted_shift(row)
+    if want is None:
+        return None
+    who, day, start, end = want
+    span = f"{wb.fmt_time(start)} - {wb.fmt_time(end)}"
+    if any(s["date"] == day and _same_person(s["employee_name"], who) and span in (s["shift_ranges_json"] or "")
+           for s in scheduled):
+        return None
+    for u in unavailable:
+        if u["first_date"] != day or not _same_person(u["employee_name"], who):
+            continue
+        if u["all_day"] or not (u["from_time"] and u["to_time"]):
+            return f"{who} is unavailable all day in ADP — pick another person"
+        lo, hi = _hhmm(u["from_time"]), _hhmm(u["to_time"])
+        if start < hi and end > lo:
+            return f"{who} is unavailable {_clock(lo)}–{_clock(hi)} in ADP — change the time or pick another person"
+    return None
+
+
+def explain_failures(store: str, batch_id: str, failures: list[tuple[dict, str]]) -> None:
+    """Say why on failed rows whose person is off at that time, from the ADP read the job just finished.
+
+    ADP doesn't take such a shift and the add only sees that it never showed up. Never raises.
+    """
+    rows = [(row, msg) for row, msg in failures if _wanted_shift(row)]
+    if not rows:
+        return
+    try:
+        span = [("lo", "DATE", min(r["date"] for r, _ in rows)), ("hi", "DATE", max(r["date"] for r, _ in rows))]
+        off = _query("SELECT employee_name, first_date, from_time, to_time, all_day FROM {T}"
+                     " WHERE status = 'approved' AND first_date BETWEEN @lo AND @hi", span, table="adp_unavailability")
+        live = _query("SELECT date, employee_name, shift_ranges_json FROM {T} WHERE date BETWEEN @lo AND @hi",
+                      span, table="adp_scheduled_shifts")
+        for row, msg in rows:
+            why = unavailable_reason(row, off, live)
+            if why is None:
+                continue
+            if "removed " in msg:  # the old shift is gone: that must stay in the message
+                why = f"{msg.removeprefix('ScheduleWriteError: ').split(' (')[0]}: {why}"
+            print(f"[schedule_write] explained {row['change_id']}: {why}")
+            _record_change(store, batch_id, row, SHIFT_TABLE, "failed", why[:400], None)
+    except Exception as exc:  # noqa: BLE001 — the first reason stands
+        print(f"BREADCRUMB adp_apply_explain batch_id={batch_id} error={type(exc).__name__}: {exc}"[:500])
+
+
 def run_apply(store: str, batch_id: str, *, headless: bool, dry_run: bool, rows: list[dict] | None = None,
               retry_failed: bool = False) -> int:
     """Apply one console "Apply to ADP" batch: queued adp_shift_changes + adp_unavailability_changes.
@@ -903,7 +962,8 @@ def run_apply(store: str, batch_id: str, *, headless: bool, dry_run: bool, rows:
     Every row ends 'applied' (ADP re-read shows it), 'skipped' (ADP already showed it,
     nothing clicked) or 'failed' (breadcrumb + reason). A failed delete gets one more try
     after the rest of its week, on a reloaded week view; nothing else is retried, and a crash
-    marks every unsettled row failed. Then the changed weeks are re-read into BQ.
+    marks every unsettled row failed. Then the changed weeks are re-read into BQ, and a failed row
+    whose person that read shows as unavailable says so.
     Unavailability changes come after the shifts, deletes first: ADP can refuse an entry
     it already has.
     `rows`: walk these unqueued changes instead (dry run only — nothing in BQ to settle).
@@ -930,6 +990,7 @@ def run_apply(store: str, batch_id: str, *, headless: bool, dry_run: bool, rows:
         return 0
     settled: set[str] = set()
     failed = 0
+    failures: list[tuple[dict, str]] = []
     # Two DML statements per change take seconds; off the browser's path, a multi-week
     # Apply (~100 changes) fits the job's time budget. One ordered writer keeps the order.
     writer = ThreadPoolExecutor(max_workers=1)
@@ -944,6 +1005,8 @@ def run_apply(store: str, batch_id: str, *, headless: bool, dry_run: bool, rows:
         failed += 1
         print(f"BREADCRUMB adp_apply batch_id={batch_id} change_id={row['change_id']} kind={row['kind']} error={msg}"[:500])
         set_status(row, table, "failed", msg[:400])
+        if table == SHIFT_TABLE:
+            failures.append((row, msg))
 
     from skills.adp_run_automation import runner as r
 
@@ -1059,6 +1122,8 @@ def run_apply(store: str, batch_id: str, *, headless: bool, dry_run: bool, rows:
                         except Exception as exc:  # noqa: BLE001 — the ADP changes already happened
                             fresh = False
                             print(f"BREADCRUMB adp_schedule_refresh store={store} week_start={lo} error={type(exc).__name__}: {exc}"[:500])
+                    if fresh:
+                        explain_failures(store, batch_id, failures)
     except Exception as exc:
         for row in shifts:
             if row["change_id"] not in settled:

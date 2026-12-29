@@ -1,3 +1,7 @@
+## 2026-12-29 — Apply to ADP says when someone is unavailable
+
+A Houston shift failed twice with "check ADP before re-adding" because time off had been added in ADP after the nightly read. The run now names the person and the hours they are unavailable.
+
 ## 2026-12-29 — Store Tasks: Goals & bonus for the managers (Issue #643)
 
 Bonus goals lived in a spreadsheet nobody could check. Goals & bonus is now its own project in Store Tasks: shift coverage, popups, menu in stock and budget, tasks on time and Google reviews, each with every item behind it. Two jobs read the facts (Square, timecards, bank charges, order emails). Only the owner excuses, awards a % and approves; managers comment and see only their own. Starts January 1. Approving records the paycheck but does not enter it in ADP. Instagram is a follow-up. Decisions: `docs/plans/i643-goals-bonus-decisions.md`.

@@ -13,8 +13,8 @@ Evidence tier: sandbox-live
 scenario: store-goals-trial (the real screen, API and jobs on December data, behind the owner's sign-in)
 
 ## Design
-- `cloud/store_tasks/goals.py`: goals, access, decisions, comments, awards, events; permissions are enforced here.
-- `cloud/store_tasks/goal_job.py` with `goal_shifts.py`, `goal_stock.py`, `goal_buys.py`, `goal_orders.py`, `goal_own.py`:
+- `cloud/store_tasks/goals.py:129` (`view`) and the rest of that file: goals, access, decisions, comments, awards, events; permissions are enforced here.
+- `cloud/store_tasks/goal_job.py:69` with `goal_shifts.py`, `goal_stock.py`, `goal_buys.py`, `goal_orders.py`, `goal_own.py`:
   `watch` every 10 minutes (sold-outs, hours), `facts` twice a day (shifts, purchases, tasks, reviews).
 - `apps/store-tasks/src/Goals.tsx`, `goalRules.ts`, `goalsData.ts`: the screen, on the app's existing components.
 - `cloud/store_tasks/provision.sh` creates `store-tasks-goals@` with read access to named tables and secrets only.
@@ -27,11 +27,15 @@ Square and Gmail; approving a bonus records it and never writes to ADP; no names
 No feature flag needed: scope is limited by access. Nobody but the owner sees it until he turns a person on. Can it
 silently produce wrong numbers? Every number lists the items behind it, and money moves only when the owner approves.
 
-## Milestone 1 — API, jobs and screen (Opus)
-Code above plus tests.
-Verify: `python3 -m pytest cloud/store_tasks -q` and `npm test --prefix apps/store-tasks`; pass: green.
+Model routing: Opus for every milestone.
 
-## Milestone 2 — Trial, then ship (Opus)
+## Milestone 1 — API and jobs (model: Opus)
+Verify: `python3 -m pytest cloud/store_tasks -q`; pass: green.
+
+## Milestone 2 — Screen (model: Opus)
+Verify: `npm test --prefix apps/store-tasks`; pass: green.
+
+## Milestone 3 — Trial, then ship (model: Opus)
 Trial on December data, owner's OK, PR, merge deploy.
 Verify: `python3 scripts/verify.py --full`; pass: green.
 

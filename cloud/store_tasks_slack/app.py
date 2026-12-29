@@ -4,6 +4,7 @@
     Slack → Tasks   POST /slack/commands     /task [shift:] text         → a one-off task for today
                     POST /slack/interactions message shortcut "Make this a task"
     Console → Slack /internal/{channels,members,summary,users,message,messages}  (internal token)
+    Tasks → Slack   /internal/{reviews,owner}  customer reviews and alerts; answers once Slack has the post
 
 Config (env): SLACK_BOT_TOKEN, SLACK_SIGNING_SECRET, STORE_TASKS_API_URL,
 STORE_TASKS_INTERNAL_TOKEN, STORE_TASKS_PUSH_TOKEN, STORE_TASKS_SLACK_CHANNELS
@@ -250,6 +251,17 @@ def channel_messages(channel: str, thread_ts: str, oldest: str, cursor: str) -> 
     return {"messages": rows, "next_cursor": (page.get("response_metadata") or {}).get("next_cursor") or ""}
 
 
+def written_since(channel: str, since: str) -> str:
+    """Everything written in a channel since a time, as one text."""
+    oldest, cursor, out = str(datetime.datetime.fromisoformat(since).timestamp()), "", []
+    while True:
+        page = channel_messages(channel, "", oldest, cursor)
+        out += [m["text"] for m in page["messages"]]
+        cursor = page["next_cursor"]
+        if not cursor:
+            return "\n".join(out)
+
+
 def _age_seconds(message: dict) -> float:
     try:
         # Pub/Sub sends up to nanoseconds; seconds are enough here.
@@ -270,7 +282,7 @@ def format_review(r: dict, store_name: str) -> str:
     """One customer review for the team. Never names staff and never blames anyone.
 
     Every post has the bonus: that this review earns it, or else how one does. It never says who was on
-    shift, because the exact time a review was posted is not known yet."""
+    shift: punches may still be fixed, and payroll splits it by the final ones."""
     stars = r.get("rating")
     head = f"{'⭐' * stars + ' ' if stars else ''}*New {_escape(r['source'].title())} review · {_escape(store_name)}*"
     said = " ".join((r.get("comment") or "").split())
@@ -364,18 +376,12 @@ def create_app() -> Flask:
             return jsonify(ok=True, skipped="bad payload")  # ack: a retry cannot fix it
         if _age_seconds(message) > STALE_SECONDS:
             return jsonify(ok=True, skipped="too old")
-        if event.get("type") == "reviews.new":
-            channel = review_channel(event)
-        else:
-            channel = event.get("channel") or channels().get(event.get("store") or "")
-        text = format_event(event) if channel else None
+        channel = event.get("channel") or channels().get(event.get("store") or "")
+        text = format_event(event) if channel and event.get("type") != "reviews.new" else None  # those come to /internal/reviews
         if not channel or not text:
             return jsonify(ok=True, skipped="no channel or nothing to post")
         try:
-            if event.get("type") == "reviews.new":
-                slack_post(channel, text, blocks=review_blocks(event))
-            else:
-                slack_post(channel, text)
+            slack_post(channel, text)
         except Exception as e:
             log.error("store-tasks-slack fail reason=post type=%s store=%s err=%r", event.get("type"), event.get("store"), e)
             if isinstance(e, SlackError) and e.code in PERMANENT:
@@ -440,6 +446,38 @@ def create_app() -> Flask:
         try:
             return jsonify(ts=slack_post(b["channel"], b["text"], b.get("thread_ts") or None))
         except SlackError as e:
+            return jsonify(error=f"Slack said {e.code}"), 502
+
+    @app.post("/internal/reviews")
+    def post_reviews():
+        """Post new reviews; answers once Slack has them. On another try, ones already in the channel are left out."""
+        if not internal():
+            return jsonify(error="unauthorized"), 401
+        event = {**(request.get_json(silent=True) or {}), "type": "reviews.new"}
+        channel = review_channel(event)
+        try:
+            if event.get("again"):
+                there = written_since(channel, event["since"])
+                event["reviews"] = [r for r in event["reviews"] if not (r.get("url") and _escape(r["url"]) in there)]
+            if event["reviews"]:
+                slack_post(channel, format_event(event), blocks=review_blocks(event))
+        except Exception as e:
+            log.error("store-tasks-slack fail reason=review_post store=%s channel=%s err=%r", event.get("store"), channel, e)
+            return jsonify(error=f"Slack said {e.code}" if isinstance(e, SlackError) else "Slack could not be reached"), 502
+        return jsonify(ok=True)
+
+    @app.post("/internal/owner")
+    def tell_owner():
+        """A direct message to the owner: something stopped working, or works again."""
+        if not internal():
+            return jsonify(error="unauthorized"), 401
+        text = str((request.get_json(silent=True) or {}).get("text") or "").strip()
+        if not text:
+            return jsonify(error="text is required"), 400
+        try:
+            return jsonify(ts=slack_post(internal_access("post")["palmetto_operator_dm"], text))
+        except SlackError as e:
+            log.error("store-tasks-slack fail reason=owner err=%r", e)
             return jsonify(error=f"Slack said {e.code}"), 502
 
     @app.post("/internal/summary")

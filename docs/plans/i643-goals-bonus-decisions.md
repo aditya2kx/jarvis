@@ -251,8 +251,13 @@ $150 a quarter for each Austin AM, $200 for the Houston manager.
   both store profiles.
 - **Approved by 2026-12-29** (applied 2026-12-28, Google case `8-4800000041828`, project `887772634501`). Reviews come from
   the newer Business Profile Reviews API; the older v4 one can't be switched on for this project.
-- Staff bonus rule: $20 in total per 5-star review with a comment, split equally among part-time staff clocked in when it
-  was posted. Houston gets the same rule unless the owner says otherwise.
+- Staff bonus rule: $20 in total per 5-star review with a comment, split equally among everyone clocked in when it
+  was posted. Same rule at both stores.
+- **Managers share it like everyone else clocked in, and reviews written by staff count like any other** (2026-12-29: "lets
+  keep it simple"). No exclusions, trainees included.
+- **Missed punches are filled in before payroll**, so the split follows the current timecards until payday (2026-12-29).
+- **A review counts as posted only once Slack confirms it,** and the owner gets a Slack message when reviews, goals or
+  posting stops working and another when it is back (2026-12-29).
 
 **Facts (Google, 2026-12-28)**
 - Austin 4.8 with 153 reviews, one of them since Oct 30. Stored reviews by month: May 49, Jun 45, Jul 13, Aug 14, Sep 12, Oct 5.

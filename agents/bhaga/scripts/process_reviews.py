@@ -3,8 +3,8 @@
 
 End-to-end flow:
     1. High-water mark = latest ``post_ts_ct`` in BQ ``google_reviews``.
-    2. Fetch newer reviews from ``review_source.fetch_new_reviews`` (the Google
-       Business Profile seam; nothing is connected yet).
+    2. Reviews from 2027 on are taken and paid by ``review_bonus.py``; this file
+       only recomputes the ones before (``--rebuild``).
     3. No new reviews -> stop: no BQ, Sheet or Slack writes, exit 0. Stored reviews
        and past bonuses are never touched.
     4. For each new review: find the shift and on-shift team from ADP punches
@@ -65,7 +65,6 @@ from skills.bhaga_config.dates import (  # noqa: E402
     coerce_iso_date,
 )
 from skills.tip_ledger_writer import read_raw_adp_punches  # noqa: E402
-from agents.bhaga.scripts import review_source  # noqa: E402
 
 PROJECT_ROOT = pathlib.Path(__file__).resolve().parents[3]
 STORE_PROFILES = PROJECT_ROOT / "agents" / "bhaga" / "knowledge-base" / "store-profiles"
@@ -960,16 +959,15 @@ def main() -> int:
     print(f"# model data_window_end: {data_window_end} "
           f"(reviews after {end_of_window_dt.isoformat()} held back)")
 
-    records = review_source.fetch_new_reviews(args.store, since_ts_ms)
+    # Reviews from 2027 on are paid by review_bonus.py; this only rebuilds the ones before (--rebuild).
+    records: list[dict] = []
     fetched = [review_from_record(r) for r in records]
     invalid = [r for r, parsed in zip(records, fetched) if parsed is None]
     new_reviews = [r for r in fetched if r is not None]
     if new_reviews:
         new_reviews = drop_stored(new_reviews, _stored_review_keys())
     if not new_reviews and not invalid and not args.rebuild:
-        why = ("no new reviews" if review_source.CONNECTED else
-               "no review source connected (docs/google-reviews-source.md)")
-        print(f"# {why}: nothing written; stored reviews and past bonuses are unchanged.")
+        print("# nothing written; new reviews are paid by review_bonus.py (--rebuild recomputes the ones before 2027).")
         return 0
 
     info_ping(f"process_reviews starting (since {datetime.datetime.fromtimestamp(since_ts_ms/1000, tz=CT).date()})")
@@ -1155,7 +1153,8 @@ def main() -> int:
     window_end_iso = data_window_end.isoformat()
     all_reviews = [
         r for r in all_reviews
-        if not r.get("shift_date_credited") or r["shift_date_credited"] <= window_end_iso
+        if str(r.get("post_date_ct") or "") < "2027-01-01"
+        and (not r.get("shift_date_credited") or r["shift_date_credited"] <= window_end_iso)
     ]
     if len(all_reviews) != pre_clip:
         print(f"# rollup clip: dropped {pre_clip - len(all_reviews)} review(s) "

@@ -2,23 +2,29 @@
 
 Sources (Google today; Yelp, Instagram later) send ``POST /internal/stores/<s>/reviews``. When and where
 they post is a setting per store, changed in the Operator Console: on or off, right away or once a day, and
-the channel (none = the drafts channel). A review is
-recorded in ``posts`` before it is published, so it never posts twice; the record is removed when publishing
-fails, so the next tick tries again.
+the channel (none = the drafts channel). Each try is recorded in ``posts`` first, so two runs never post the same
+review; it counts as posted only once Slack has it, and is tried again until then.
 """
 
 from __future__ import annotations
 
 import datetime
+import json
+import logging
+import os
+import urllib.request
 from zoneinfo import ZoneInfo
 
 from cloud.store_tasks import auth, events as ev, model, service as svc, store as st
+
+log = logging.getLogger("store_tasks")
 
 RIGHT_AWAY, DAILY = "right_away", "daily"
 DEFAULTS = {"enabled": True, "mode": RIGHT_AWAY, "at": "20:00", "channel_id": None, "channel_name": None, "bonus": 20,
             "bonus_from": "2027-01-01"}
 MAX_BONUS = 200
 KEPT = 20
+RETRY = datetime.timedelta(minutes=15)
 TOO_LATE = datetime.timedelta(days=3)  # after an outage: older news is saved, not posted
 
 
@@ -88,29 +94,66 @@ def earns(review: dict, how: dict, tz: datetime.tzinfo) -> int:
     return how["bonus"] if ok else 0
 
 
+def bonuses(tasks: svc.Tasks, store_id: str) -> list[dict]:
+    """Every review since the bonus started, with the dollars it earns: what payroll splits."""
+    how, zone = settings(tasks, store_id), ZoneInfo(tasks.store(store_id).tz)
+    day = lambda r: datetime.datetime.fromisoformat(r["posted_at"]).astimezone(zone).date().isoformat()
+    return [{**{k: r[k] for k in ("id", "posted_at", "rating", "reviewer", "comment", "url")}, "bonus": earns(r, how, zone)}
+            for r in sorted((r for r in tasks.docs.query(st.REVIEWS, store=store_id) if r.get("posted_at")), key=lambda r: r["posted_at"])
+            if day(r) >= how["bonus_from"]]
+
+
+def deliver(event: dict) -> bool:
+    """Hand a post to the Slack bridge; True only once Slack has it."""
+    try:
+        req = urllib.request.Request(f"{os.environ['STORE_TASKS_SLACK_URL'].rstrip('/')}/internal/reviews", data=json.dumps(event).encode(), headers={
+            "Authorization": f"Bearer {os.environ['STORE_TASKS_INTERNAL_TOKEN']}", "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=40) as r:
+            return bool(json.loads(r.read())["ok"])
+    except Exception as e:
+        log.error("store-tasks fail reason=review_post store=%s err=%r", event["store"], e)
+        return False
+
+
+def due(tasks: svc.Tasks, store_id: str) -> list[dict]:
+    """Saved reviews that should be on Slack by now and are not, oldest first. One tried before never gets too old."""
+    how, now = settings(tasks, store_id), tasks.now()
+    local = now.astimezone(ZoneInfo(tasks.store(store_id).tz))
+    if not how["enabled"] or (how["mode"] == DAILY and local.hour * 60 + local.minute < model.minutes(how["at"])):
+        return []
+    return sorted((r for r in tasks.docs.query(st.REVIEWS, store=store_id, slack_at=None)
+                   if r.get("tried_at") or now - datetime.datetime.fromisoformat(r["seen_at"]) <= TOO_LATE), key=lambda r: r["seen_at"])
+
+
+def claim(tasks: svc.Tasks, review_id: str, now: datetime.datetime) -> int:
+    """Which try this is, or 0 when one is still under way. Creating the record is what stops two runs posting at once."""
+    n = 1
+    while True:
+        key = f"{review_id}_review" + (f"_{n}" if n > 1 else "")
+        if tasks.docs.create(st.POSTS, key, {"id": key, "kind": "review", "at": now.isoformat()}):
+            return n
+        if now - datetime.datetime.fromisoformat(tasks.docs.get(st.POSTS, key)["at"]) < min(RETRY * n, datetime.timedelta(hours=1)):
+            return 0
+        n += 1
+
+
 def publish_due(tasks: svc.Tasks, store_id: str) -> list[str]:
-    """Publish every saved review due now and not posted yet; returns their ids."""
+    """Post every saved review due now; returns the ids Slack confirmed. The rest are tried again."""
     cfg, how, now = tasks.store(store_id), settings(tasks, store_id), tasks.now()
-    if not how["enabled"]:
-        return []
     zone = ZoneInfo(cfg.tz)
-    local = now.astimezone(zone)
-    if how["mode"] == DAILY and local.hour * 60 + local.minute < model.minutes(how["at"]):
-        return []
-    waiting = sorted((r for r in tasks.docs.query(st.REVIEWS, store=store_id, slack_at=None)
-                      if now - datetime.datetime.fromisoformat(r["seen_at"]) <= TOO_LATE), key=lambda r: r["seen_at"])
-    mine = [r for r in waiting
-            if tasks.docs.create(st.POSTS, f"{r['id']}_review", {"id": f"{r['id']}_review", "kind": "review", "at": now.isoformat()})]
+    mine = [(r, n) for r in due(tasks, store_id) if (n := claim(tasks, r["id"], now))]
+    for r, _ in mine:
+        if not r.get("tried_at"):
+            tasks.docs.set(st.REVIEWS, r["id"], {"tried_at": now.isoformat()}, merge=True)
     sent: list[str] = []
-    for group in ([mine] if how["mode"] == DAILY and mine else [[r] for r in mine]):
+    for group in ([mine] if how["mode"] == DAILY and mine else [[x] for x in mine]):
         rows = [{**{k: r[k] for k in ("id", "source", "reviewer", "rating", "comment", "url")},
                  "bonus": earns(r, how, zone), "pool": how["bonus"],
-                 "pool_from": None if now.astimezone(zone).date().isoformat() >= how["bonus_from"] else how["bonus_from"]} for r in group]
-        ok = tasks.events.publish(ev.REVIEWS_NEW, store_id, {"store_name": cfg.name, "channel": how["channel_id"], "reviews": rows})
-        for r in group:
-            if ok:
-                tasks.docs.set(st.REVIEWS, r["id"], {"slack_at": now.isoformat()}, merge=True)
+                 "pool_from": None if now.astimezone(zone).date().isoformat() >= how["bonus_from"] else how["bonus_from"]} for r, _ in group]
+        # On a second try the bridge first looks in the channel: Slack may have posted without us hearing back.
+        if deliver({"type": ev.REVIEWS_NEW, "store": store_id, "store_name": cfg.name, "channel": how["channel_id"],
+                 "again": any(n > 1 for _, n in group), "since": min(r["seen_at"] for r, _ in group), "reviews": rows}):
+            for r, _ in group:
+                tasks.docs.set(st.REVIEWS, r["id"], {"slack_at": tasks.now().isoformat()}, merge=True)
                 sent.append(r["id"])
-            else:
-                tasks.docs.delete(st.POSTS, f"{r['id']}_review")
     return sent

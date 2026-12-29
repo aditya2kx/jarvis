@@ -13,6 +13,14 @@ from cloud.store_tasks_slack import app as bridge
 
 H = {"Authorization": f"Bearer {INTERNAL}"}
 
+@pytest.fixture(autouse=True)
+def slack(env, monkeypatch):
+    """The bridge: ``slack.sent`` is what it took; it says no while ``slack.up`` is False."""
+    env.slack = type("Slack", (), {"sent": [], "up": True})()
+    monkeypatch.setattr(reviews, "deliver", lambda e: env.slack.up and not env.slack.sent.append(e))
+    return env.slack
+
+
 def review(key="k1", **kw):
     return {"source": "google", "key": key, "reviewer": "Jane D", "rating": 5, "comment": "Great", "seen_at": "2027-01-05T14:00:00-06:00", **kw}
 
@@ -24,20 +32,62 @@ def test_a_review_is_saved_and_posted_once_to_drafts(env):
     got = env.client.post(url, json={"reviews": [review()]}, headers=H).get_json()
     assert got["added"] == 1 and len(got["posted"]) == 1
     assert env.client.post(url, json={"reviews": [review()]}, headers=H).get_json() == {"added": 0, "held": 1, "posted": []}
-    [e] = [e for e in env.tasks.events.sent if e["type"] == "reviews.new"]
+    [e] = env.slack.sent
     assert (e["channel"], e["store_name"], e["reviews"][0]["bonus"]) == (None, "Austin", 20)
     assert env.client.post(url, json={"reviews": [review(rating=6)]}, headers=H).status_code == 400
 
 
-def test_a_failed_publish_is_tried_again_and_old_news_is_not_posted(env, monkeypatch):
-    env.clock.at = datetime.datetime(2027, 1, 5, 14, 5, tzinfo=TZ)
+def test_a_post_slack_did_not_take_is_tried_until_it_does_and_old_news_is_not_posted(env):
+    at = env.clock.at = datetime.datetime(2027, 1, 5, 14, 5, tzinfo=TZ)
     reviews.save(env.tasks, "palmetto", [review(), review("old", seen_at="2026-12-30T10:00:00-06:00")])
-    real = env.tasks.events.publish
-    monkeypatch.setattr(env.tasks.events, "publish", lambda *a: False)
+    env.slack.up = False
     assert reviews.publish_due(env.tasks, "palmetto") == []
-    monkeypatch.setattr(env.tasks.events, "publish", real)
+    env.slack.up = True
+    assert reviews.publish_due(env.tasks, "palmetto") == [], "the last try may still be under way"
+    env.slack.up = False
+    for days in (1, 2, 5):  # a long outage: one tried before never gets too old
+        env.clock.at = at + datetime.timedelta(days=days)
+        assert reviews.publish_due(env.tasks, "palmetto") == []
+    env.slack.up, env.clock.at = True, env.clock.at + datetime.timedelta(hours=1)
     assert len(reviews.publish_due(env.tasks, "palmetto")) == 1 and reviews.publish_due(env.tasks, "palmetto") == []
+    [e] = env.slack.sent
+    assert e["again"] and [r["reviewer"] for r in e["reviews"]] == ["Jane D"]
     assert env.tasks.docs.count(st.REVIEWS, store="palmetto") == 2
+
+
+def test_the_bridge_answers_for_slack_and_never_posts_twice(monkeypatch):
+    monkeypatch.setenv("STORE_TASKS_INTERNAL_TOKEN", INTERNAL)
+    posted, there = [], []
+    monkeypatch.setattr(bridge, "slack_post", lambda channel, text, blocks=None: posted.append((channel, text)))
+    monkeypatch.setattr(bridge, "channel_messages", lambda *a: {"messages": [{"text": t} for t in there], "next_cursor": ""})
+    c = bridge.create_app().test_client()
+    r = {"id": "r1", "source": "google", "reviewer": "Jane D", "rating": 5, "comment": "Great", "url": "https://x.example/?a=1&b=2"}
+    event = {"store": "palmetto", "store_name": "Austin", "channel": "C9", "again": False, "since": "2027-01-05T14:00:00-06:00", "reviews": [r]}
+    assert c.post("/internal/reviews", json=event).status_code == 401
+    assert c.post("/internal/reviews", json=event, headers=H).get_json() == {"ok": True} and posted[0][0] == "C9"
+    there.append(posted[0][1])
+    assert c.post("/internal/reviews", json={**event, "again": True}, headers=H).get_json() == {"ok": True} and len(posted) == 1
+    there.clear()
+    c.post("/internal/reviews", json={**event, "again": True}, headers=H)
+    assert len(posted) == 2
+
+    def refuse(*a, **kw):
+        raise bridge.SlackError("chat.postMessage", "not_in_channel")
+
+    monkeypatch.setattr(bridge, "slack_post", refuse)
+    got = c.post("/internal/reviews", json=event, headers=H)
+    assert (got.status_code, got.get_json()["error"]) == (502, "Slack said not_in_channel")
+
+
+def test_payroll_gets_every_review_since_the_start_with_its_dollars(env):
+    env.clock.at = datetime.datetime(2027, 1, 5, 14, 5, tzinfo=TZ)
+    reviews.save(env.tasks, "palmetto", [review("a", posted_at="2027-01-01T05:59:00Z"), review("b", posted_at="2027-01-01T06:00:00Z"),
+                                         review("c", posted_at="2027-01-02T18:00:00Z", comment=""), review("d")])
+    url = "/internal/stores/palmetto/review-bonuses"
+    assert env.client.get(url).status_code == 401
+    got = env.client.get(url, headers=H).get_json()["reviews"]
+    assert [(r["posted_at"], r["bonus"]) for r in got] == [("2027-01-01T06:00:00Z", 20), ("2027-01-02T18:00:00Z", 0)]
+    assert env.tasks.docs.get(st.JOBS, "palmetto")["payroll_reviews"]
 
 
 def test_once_a_day_waits_and_sends_them_together(env):
@@ -48,7 +98,7 @@ def test_once_a_day_waits_and_sends_them_together(env):
     assert reviews.publish_due(env.tasks, "palmetto") == []
     env.clock.at = datetime.datetime(2027, 1, 5, 20, 0, tzinfo=TZ)
     assert len(reviews.publish_due(env.tasks, "palmetto")) == 2
-    [e] = env.tasks.events.sent
+    [e] = env.slack.sent
     assert e["channel"] == "C9" and [r["bonus"] for r in e["reviews"]] == [20, 0]
     for bad in ({"mode": "hourly"}, {"enabled": "yes"}, {"bonus": 5000}, {"at": "soon"}):
         assert env.client.put(url, json=bad, headers=H).status_code == 400
@@ -150,12 +200,12 @@ def test_the_first_run_saves_every_review_and_posts_only_the_new_one(job):
     job.shelf["locations/1"] = [on_google(0), *(on_google(i, at="2026-06-01T12:00:00Z") for i in range(1, 120))]
     assert review_google.main([]) == 0
     assert job.tasks.docs.count(st.REVIEWS, store="palmetto") == 120
-    [e] = [e for e in job.tasks.events.sent if e["type"] == "reviews.new"]
+    [e] = job.slack.sent
     [r] = e["reviews"]
     assert r["reviewer"] == "Jane 0" and r["url"].endswith("!1sCi9A_-0!2m1!1s0x0:0x8ddea700e729c1b2?hl=en")
     shown = job.tasks.docs.get(st.GOAL_STATE, "palmetto.google")["value"]
     assert (shown["total"], shown["rating"]) == (120, 4.8)
-    assert review_google.main([]) == 0 and len(job.tasks.events.sent) == 1
+    assert review_google.main([]) == 0 and len(job.slack.sent) == 1
 
 
 def test_a_review_saved_from_an_email_is_completed_not_repeated(job):
@@ -168,7 +218,7 @@ def test_a_review_saved_from_an_email_is_completed_not_repeated(job):
     job.shelf["locations/1"] = [on_google(0, stars=3, said="On second thought")]
     assert review_google.main([]) == 0
     [r] = job.tasks.docs.query(st.REVIEWS, store="palmetto")
-    assert (r["rating"], r["comment"]) == (3, "On second thought") and len(job.tasks.events.sent) == 1
+    assert (r["rating"], r["comment"]) == (3, "On second thought") and len(job.slack.sent) == 1
 
 
 def test_one_store_failing_or_one_odd_review_does_not_stop_the_rest(job, caplog):

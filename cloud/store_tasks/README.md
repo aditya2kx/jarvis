@@ -279,7 +279,11 @@ soft-nudge reminder unless the review is low). Each links to that one review on 
   `GET|PUT /internal/stores/<s>/review-settings`: `enabled`; `mode` `right_away` or `daily` with `at`; `channel_id` and
   `channel_name` (none = the drafts channel). Not on that page: `bonus`, the dollars shared by the
   crew on shift for a 5-star review with a comment, and `bonus_from`.
-- **Bonus:** the post only announces it. Nothing here pays it.
+- **Posting:** straight through the bridge (`POST /internal/reviews`), not the event queue. A review counts as posted only once Slack
+  has it; until then it is tried again, and the bridge first looks in the channel so one is never posted twice.
+- **Bonus:** the post announces it; payroll pays it from the same saved reviews (`GET /internal/stores/<s>/review-bonuses`,
+  [`docs/google-reviews-source.md`](../../docs/google-reviews-source.md)).
+- **Alerts:** `watch.py`, with every tick, messages the owner once when something stops and once when it is back.
 - **Failures:** `reason=review_google_access` (the grant), `reason=review_google` (one store; the other still runs) and
   `reason=review_google_id` (a review whose public id could not be read; it is left out, not saved under another id).
 

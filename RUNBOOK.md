@@ -210,7 +210,7 @@ Houston runs the **same image and job** as Austin with per-execution overrides; 
 - **Guard.** `daily_refresh` exits before any write when the env's dataset / collection / bucket
   don't match the profile: grep `BREADCRUMB store_target_mismatch`. `status --store houston` exits 2
   unless run with `BHAGA_BQ_DATASET=bhaga_houston`.
-- **Not wired for Houston yet** (skipped, not failed): Google reviews and Sheets projections
+- **Not wired for Houston yet** (skipped, not failed): Sheets projections
   (no `google_sheets` in the profile).
   The READY-handshake resume in the webhook only scans `runs`, so Houston relies on inline OTP.
 - **Pre-opening.** With zero Square sales before `opening_date`, materialize and model verify skip
@@ -735,7 +735,7 @@ takes an account saved for someone else. The Python automations need `STORE_TASK
 ### Team pulse (Issue #216)
 
 A leaderboard with no bonuses is never posted or drafted (scheduled runs log `skip:`; **Post once**
-says why). Until Google reviews are reconnected, new pay periods therefore post nothing.
+says why). Review bonuses run again from January 1, 2027.
 
 Webhook image must include `agents/bhaga/scripts` + `skills/slack_chat` + the store profiles + `core`
 (`cloud/webhook/Dockerfile`); Cloud Run mounts `PALMETTO_SLACK_BOT_TOKEN` + `BHAGA_DATASTORE=bigquery`
@@ -750,7 +750,7 @@ the job no-ops unless enabled and today ∈ configured days. Destination: `slack
 Slack (`dm`, `drafts`, `channel`) resolve to drafts.
 
 Leaderboard source for the **scheduled** morning job is the **open**
-`model_review_bonus_period` rollup (written by nightly `process_reviews`).
+`model_review_bonus_period` rollup (written by `review_bonus.py`).
 Operator Console `/automations/team-pulse` Preview / Post once use a Payroll-style
 `?period=` filter (same period list as `/payroll`) so you can compose against a
 closed biweek and draft it first; the morning schedule is unchanged. The console shows
@@ -838,7 +838,7 @@ BHAGA_DATASTORE=bigquery python3 -m agents.bhaga.scripts.unavailability_reminder
 webhook tick serves `bhaga` (Austin) only, so Houston has its own job schedulers running the module with
 the store's dataset: `python3 -m agents.bhaga.scripts.provision_store --store houston --chat-only` creates
 `bhaga-unavailability-reminder-houston` (`5 8-20 * * *`) and `bhaga-team-pulse-houston` (`0 8 * * *`;
-its config row stays off until Houston's Google reviews are wired). Same day/time gate and once-per-day
+its config row is off until the owner turns it on). Same day/time gate and once-per-day
 dedupe as Austin.
 Logs: `unavailability_reminder result=` on `bhaga-webhook`; `[unavailability-reminder]` on the job;
 `BREADCRUMB unavailability_reminder failed` / `… flags failed`.
@@ -1564,9 +1564,10 @@ sheets. (Raw sheets are the source; the model is always reproducible from them.)
 
 ### Review pipeline mechanics (debugging "did we miss a review?")
 
-- `process_reviews.py` takes new reviews from `review_source.py` (not connected yet,
-  `docs/google-reviews-source.md`). With none it writes nothing; with new ones (or `--rebuild`) it
-  **rebuilds `review_bonus_period`** from all stored reviews (the old gate that skipped the rebuild when no local `Earnings*.xlsx`
+- From 2027 on, `review_bonus.py` takes reviews from Store Tasks and works unpaid periods out again from the current
+  timecards ([`docs/google-reviews-source.md`](docs/google-reviews-source.md)). `review_bonus … refresh_failed` in the log means
+  a run kept the numbers it had. See one store without writing: `--dry-run`.
+- `process_reviews.py --rebuild` covers the periods before: it **rebuilds `review_bonus_period`** from stored reviews (the old gate that skipped the rebuild when no local `Earnings*.xlsx`
   was present was removed 2026-05-29, commit `4059604` — that file is never downloaded in the cloud).
 - Dedupe / "held-back" logic keys off review identity + a high-water timestamp, so reruns don't
   double-count and late-arriving reviews still land on the next run.
@@ -3545,8 +3546,13 @@ gcloud logging read 'resource.labels.service_name="store-tasks-api" AND textPayl
 - **New Google reviews are not posting:** look for `reason=review_google` in the job's log
   (`resource.labels.job_name="store-tasks-reviews"`). `review_google_access` means the grant stopped working: sign in again as
   adi@mypalmetto.co and save a new version of `google_business_adi_palmetto`. Reviews older than
-  3 days are saved but not posted. Run it now: `gcloud run jobs execute store-tasks-reviews --region us-central1
+  3 days are saved but not posted, unless a post was already tried. `reason=review_post` means Slack did not take it: it is
+  tried again after 15 minutes, then up to hourly, until it does. Run it now: `gcloud run jobs execute store-tasks-reviews --region us-central1
   --project jarvis-bhaga-prod --wait` (safe to repeat; a review posts once).
+- **Alerts:** a Slack DM to the owner when something stops, one when it is back. Store Tasks' bot covers reviews, sold-out items,
+  goal facts, Slack links, stuck review posts and payroll not reading bonuses (`watch.py`, with every tick). The BHAGA bot
+  covers Store Tasks itself: Austin's hourly payroll reconcile (8 AM–8 PM) checks that the tick finished in the last 45 minutes
+  (`store_tasks_check.py`). What was already told: `jobs/watch` in the `storetasks` database, and `store_tasks_down` in BHAGA's notify state.
 - **Review post settings:** Operator Console `/automations/google-reviews`, per store: on/off, Slack channel (drafts until
   one is picked), right away or once a day. Nothing to deploy. A channel is offered only once the bot is in it.
 - **Duty summary settings:** Operator Console `/automations/duty-summaries` (on/off, time, channel and

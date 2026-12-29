@@ -56,15 +56,15 @@ for SECRET in store-tasks-signing-key store-tasks-internal-token store-tasks-pus
     --member "serviceAccount:$SA_EMAIL" --role roles/secretmanager.secretAccessor >/dev/null
 done
 
-# The review email job is the only thing here that can read the operator's inbox, so it has its own
-# identity with just that grant and the token to hand reviews to the API.
-MAIL_SA=store-tasks-reviews
-MAIL_SA_EMAIL="$MAIL_SA@$PROJECT.iam.gserviceaccount.com"
-have gcloud iam service-accounts describe "$MAIL_SA_EMAIL" --project "$PROJECT" \
-  || gcloud iam service-accounts create "$MAIL_SA" --project "$PROJECT" --display-name "Store Tasks review emails"
-for SECRET in gmail_adi_palmetto store-tasks-internal-token; do
+# The review job is the only thing here that can use the Google Business Profile grant (which could also edit the
+# listings), so it has its own identity with just that and the token to hand reviews to the API.
+REVIEW_SA=store-tasks-reviews
+REVIEW_SA_EMAIL="$REVIEW_SA@$PROJECT.iam.gserviceaccount.com"
+have gcloud iam service-accounts describe "$REVIEW_SA_EMAIL" --project "$PROJECT" \
+  || gcloud iam service-accounts create "$REVIEW_SA" --project "$PROJECT" --display-name "Store Tasks reviews"
+for SECRET in google_business_adi_palmetto store-tasks-internal-token; do
   gcloud secrets add-iam-policy-binding "$SECRET" --project "$PROJECT" \
-    --member "serviceAccount:$MAIL_SA_EMAIL" --role roles/secretmanager.secretAccessor >/dev/null
+    --member "serviceAccount:$REVIEW_SA_EMAIL" --role roles/secretmanager.secretAccessor >/dev/null
 done
 
 # The goals jobs read what no one else here may: timecards, bank charges, Square and the shops' order emails. They have
@@ -91,7 +91,7 @@ done
 if [ -n "$DEPLOYER" ]; then
   gcloud iam service-accounts add-iam-policy-binding "$GOALS_SA_EMAIL" --project "$PROJECT" \
     --member "serviceAccount:$DEPLOYER" --role roles/iam.serviceAccountUser >/dev/null
-  gcloud iam service-accounts add-iam-policy-binding "$MAIL_SA_EMAIL" --project "$PROJECT" \
+  gcloud iam service-accounts add-iam-policy-binding "$REVIEW_SA_EMAIL" --project "$PROJECT" \
     --member "serviceAccount:$DEPLOYER" --role roles/iam.serviceAccountUser >/dev/null
   gcloud iam service-accounts add-iam-policy-binding "$SA_EMAIL" --project "$PROJECT" \
     --member "serviceAccount:$DEPLOYER" --role roles/iam.serviceAccountUser >/dev/null

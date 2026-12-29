@@ -264,18 +264,24 @@ Every review, any rating, is saved in `reviews` and posted once to Slack (`revie
 the bridge's `format_review` words it: thanks for 5 stars, no names, no blame, the shared bonus on every post, and a
 soft-nudge reminder unless the review is low). Each links to that one review on Google Maps, which opens without signing in.
 
-- **Source today:** Google's own review emails, read every 15 minutes by the Cloud Run job `store-tasks-reviews`
-  (`review_mail.py`), which sends them to `POST /internal/stores/<s>/reviews`. Only that job's identity can read
-  the inbox. It needs "Customer reviews" emails on in Google Business Profile → Notifications. Long comments arrive
-  cut short (`cut`), and the exact time a review was posted is not in the email (`posted_at` stays empty).
+- **Source: Google's Business Profile API**, both stores, read every 15 minutes by the Cloud Run job `store-tasks-reviews`
+  (`review_google.py`): the 50 reviews last written or changed go to `POST /internal/stores/<s>/reviews`, and the total and
+  rating Google shows go to Goals & bonus. When fewer are saved than Google shows (first run, long outage) it sends them all.
+  Each store's listing is `google` in `stores/<store>.json` (`location`, and `cid`, its public Google Maps id).
+- **Which API:** `businessprofilereviews.googleapis.com/v1alpha`. The older `mybusiness` v4 reviews API can't be switched on for
+  this project. It is an alpha version, so Google may change it; `reason=review_google` in the log is where that would show.
+- **Access:** secret `google_business_adi_palmetto`, readable only by that job's identity. Google has no read-only permission
+  for this, so the code only ever sends GET.
+- **A review already saved** (some came from Google's emails, with a short comment and no exact time) is completed, not
+  repeated: both carry the same public id. If a customer edits a review the saved copy follows; the Slack post is not changed.
   Another source uses the same route with its own `source` and `key`; sending a review twice changes nothing.
 - **Settings** per store (`review_settings`, last 20 versions kept), changed in the Operator Console (`/automations/google-reviews`) through
   `GET|PUT /internal/stores/<s>/review-settings`: `enabled`; `mode` `right_away` or `daily` with `at`; `channel_id` and
   `channel_name` (none = the drafts channel). Not on that page: `bonus`, the dollars shared by the
   crew on shift for a 5-star review with a comment, and `bonus_from`.
 - **Bonus:** the post only announces it. Nothing here pays it.
-- **Failures:** `reason=review_mail` (could not read or send) and `reason=review_mail_partial` (an email it could not
-  read in full; a batch that mixes stars is saved with no rating). `review_mail skipped` is an email it did not recognise.
+- **Failures:** `reason=review_google_access` (the grant), `reason=review_google` (one store; the other still runs) and
+  `reason=review_google_id` (a review whose public id could not be read; it is left out, not saved under another id).
 
 ## Goals & bonus
 
@@ -294,10 +300,14 @@ the owner, and why: [`docs/plans/i643-goals-bonus-decisions.md`](../../docs/plan
 |---|---|---|
 | Shifts covered, late starts | Schedule against clock-ins (`goal_shifts.py`) | `goal_job facts` |
 | Store hours | First and last clock-in; Square's posted hours for planned changes | both jobs |
+| Slack messages behind flagged shifts and hours changes | Each store's running and coverage channels, read through the bridge (`goal_slack.py`) | `goal_job facts` |
 | Sold-out items | Square's catalog (`goal_stock.py`); already off at the first reading is menu setup | `goal_job watch` |
 | Purchases | Bank and card charges, matched to order emails (`goal_buys.py`, `goal_orders.py`) | `goal_job facts` |
 | Leadership tasks, reviews | This service's own data (`goal_own.py`) | the tick |
 | Events | Entered in the goal, with photos | people |
+
+Slack links are shown only and never excuse or count. One is added only when the author, the wording and the day all fit;
+otherwise the item has none. They are kept in state `<store>.slack`, apart from the facts; an entry with `by_hand` is never replaced.
 
 Limits: a callout is seen only through timecards, so a timecard that shows a shift nobody worked hides it. Google's total and
 rating are what was last read there (state `<store>.google`) plus the reviews since. Approving a bonus records it with its

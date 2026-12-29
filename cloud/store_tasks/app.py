@@ -703,10 +703,11 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
     @app.post("/internal/stores/<store_id>/reviews")
     @internal_required
     def add_reviews(store_id: str):
-        """New reviews from any source. Sending one again changes nothing."""
+        """Reviews from any source. Sending one again changes nothing. ``held``: how many Google reviews are saved."""
         tasks.store(store_id)
         added = reviews.save(tasks, store_id, list(body().get("reviews") or []))
-        return jsonify(added=added, posted=reviews.publish_due(tasks, store_id))
+        return jsonify(added=added, held=tasks.docs.count(st.REVIEWS, store=store_id, source="google"),
+                       posted=reviews.publish_due(tasks, store_id))
 
     @app.get("/internal/stores/<store_id>/review-settings")
     @internal_required

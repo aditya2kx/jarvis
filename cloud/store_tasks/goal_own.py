@@ -60,9 +60,10 @@ def review_facts(rows: list[dict], store: str, period: str, shown: dict | None) 
              for r in sorted(rows, key=lambda r: r["seen_at"], reverse=True) if r["source"] == "google" and start <= day(r) <= end]
     if not shown:
         return {"new": {"items": items}, "rating": {"items": items}, "count": {"items": items, "value": 0, "valueNote": "Google's total has not been read yet"}}
-    since = [r for r in rows if r["source"] == "google" and r["seen_at"] > shown["day"] and day(r) <= end]
+    read = datetime.datetime.fromisoformat(shown["day"])
+    since = [r for r in rows if r["source"] == "google" and datetime.datetime.fromisoformat(r["seen_at"]) > read and day(r) <= end]
     stars = [r["rating"] for r in since if r["rating"]]
-    rating = round((shown["rating"] * shown["total"] + sum(stars)) / (shown["total"] + len(stars)), 2)
+    rating = round((shown["rating"] * shown["total"] + sum(stars)) / (shown["total"] + len(stars)), 1)  # as Google shows it
     note = f"On Google {day_name(datetime.datetime.fromisoformat(shown['day']).astimezone(gl.TZ).date())}" + (f", plus {len(since)} since" if since else "")
     return {"new": {"items": items}, "rating": {"items": items, "value": rating, "valueNote": note}, "count": {"items": items, "value": shown["total"] + len(since), "valueNote": note}}
 
@@ -78,6 +79,8 @@ def refresh(goals: gl.Goals) -> dict:
     tasks = docs.query(st.TRACKER_ITEMS, project=PROJECT)
     project = docs.get(st.TRACKERS, PROJECT) or {"members": []}
     names = {m["id"]: m["name"].split()[0] for m in project["members"]}
+    # A manager goes by the same name here as on the rest of the page.
+    names |= {x["id"]: m["name"].split()[0] for m in p["people"] for x in project["members"] if set(x["emails"]) & set(m["emails"])}
     wrote = 0
     for m in p["people"]:
         member = next((x["id"] for x in project["members"] if set(x["emails"]) & set(m["emails"])), None)

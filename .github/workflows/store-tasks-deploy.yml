@@ -175,26 +175,26 @@ jobs:
             $([ "$VERB" = create ] && echo --headers || echo --update-headers) "Authorization=Bearer $TOKEN" \
             --attempt-deadline 300s
 
-      # Google's review emails → the API, every 15 minutes, until the Business Profile API is approved.
-      # Its own identity: nothing with a public address can read the inbox.
-      - name: Review email job
+      # Google Business Profile → the API, every 15 minutes: reviews, and the total and rating Google shows.
+      # Its own identity: nothing with a public address can use the grant.
+      - name: Review job
         run: |
-          MAIL_SA=store-tasks-reviews@$PROJECT_ID.iam.gserviceaccount.com
+          REVIEW_SA=store-tasks-reviews@$PROJECT_ID.iam.gserviceaccount.com
           gcloud run jobs deploy store-tasks-reviews \
             --image $REGISTRY/store-tasks-api:${{ github.sha }} \
-            --region $REGION --project $PROJECT_ID --service-account $MAIL_SA \
-            --command python --args="-m,cloud.store_tasks.review_mail" \
+            --region $REGION --project $PROJECT_ID --service-account $REVIEW_SA \
+            --command python --args="-m,cloud.store_tasks.review_google" \
             --max-retries 0 --task-timeout 120 --memory 512Mi --cpu 1 \
             --set-env-vars "STORE_TASKS_API_URL=$API_URL" \
-            --set-secrets "REVIEW_INBOX_GRANT=gmail_adi_palmetto:latest,STORE_TASKS_INTERNAL_TOKEN=store-tasks-internal-token:latest"
+            --set-secrets "GOOGLE_BUSINESS_GRANT=google_business_adi_palmetto:latest,STORE_TASKS_INTERNAL_TOKEN=store-tasks-internal-token:latest"
           gcloud run jobs add-iam-policy-binding store-tasks-reviews --region $REGION --project $PROJECT_ID \
-            --member "serviceAccount:$MAIL_SA" --role roles/run.invoker --quiet >/dev/null
+            --member "serviceAccount:$REVIEW_SA" --role roles/run.invoker --quiet >/dev/null
           VERB=create
           gcloud scheduler jobs describe store-tasks-reviews --location $REGION --project $PROJECT_ID >/dev/null 2>&1 && VERB=update
           gcloud scheduler jobs $VERB http store-tasks-reviews --location $REGION --project $PROJECT_ID \
             --schedule "*/15 * * * *" --time-zone America/Chicago --http-method POST \
             --uri "https://run.googleapis.com/v2/projects/$PROJECT_ID/locations/$REGION/jobs/store-tasks-reviews:run" \
-            --oauth-service-account-email $MAIL_SA
+            --oauth-service-account-email $REVIEW_SA
 
       # What happened at the stores, for Goals & bonus: Square every 10 minutes; timecards, charges and order emails
       # twice a day, after the nightlies have brought them in. Their own identity, as above.
@@ -207,7 +207,7 @@ jobs:
               --region $REGION --project $PROJECT_ID --service-account $GOALS_SA \
               --command python --args="-m,cloud.store_tasks.goal_job,$2" \
               --max-retries 0 --task-timeout 300 --memory 512Mi --cpu 1 \
-              --set-env-vars "STORE_TASKS_API_URL=$API_URL,GOOGLE_CLOUD_PROJECT=$PROJECT_ID" \
+              --set-env-vars "STORE_TASKS_API_URL=$API_URL,STORE_TASKS_SLACK_URL=$SLACK_URL,GOOGLE_CLOUD_PROJECT=$PROJECT_ID" \
               --set-secrets "SQUARE_OAUTH=square_palmetto_oauth:latest,ORDER_INBOX_GRANT=gmail_texas_orders:latest,STORE_TASKS_INTERNAL_TOKEN=store-tasks-internal-token:latest"
             gcloud run jobs add-iam-policy-binding "$1" --region $REGION --project $PROJECT_ID \
               --member "serviceAccount:$GOALS_SA" --role roles/run.invoker --quiet >/dev/null

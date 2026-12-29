@@ -101,6 +101,8 @@ $150 a month at both stores.
 - Planned hours changes are made through that bot (Square, DoorDash, Uber Eats, Grubhub, ClassPass, Per Diem).
 
 **Where the facts come from (checked on December data)**
+- **Slack messages are linked twice a day** (5 AM and 1 PM Central, with the timecards), for flagged shifts and hours changes at both
+  stores. An unclear match gets no link. Slack only adds context; it never excuses or counts anything (owner, 2026-12-29).
 - Callout time: the Slack message timestamp, read by the Palmetto bot (`store-tasks-slack-bot-token`).
 - Who worked: `adp_punches` against `adp_scheduled_shifts`. The two spell some names differently, so
   match on a normalized name. ADP can show a full shift for someone who called out, so Slack callouts
@@ -241,16 +243,14 @@ $150 a quarter for each Austin AM, $200 for the Houston manager.
   - 4 stars: a thank-you and "what would have made it a 5?". No bonus.
   - 1–3 stars: no blame and no mention of who was working. "Let's understand what happened and do better next time", and
     ask for ideas in the thread.
-- **Until Google approves the API, the source is Google's review emails** to the account that manages both profiles
-  ("Customer reviews" emails switched on 2026-12-28; they had been off). Google sometimes bundles reviews into one late email
-  with only the start of each comment. The bonus waits for the exact time, which the emails do not give.
+- **Switched from Google's emails to the API on 2026-12-29**, once it had been read for both stores and matched what Google
+  shows. It gives the full comment and the exact time, which the staff bonus needs. Old reviews are saved without being posted.
 - **Build now, posting only to the drafts channel** until the owner says otherwise (2026-12-28).
 - **Staff review bonus restarts January 1, 2027**, both stores. Reviews posted between Oct 30 and Dec 31 pay nothing.
 - Access: the Google project stays on the owner's personal account; the application must come from the account that manages
   both store profiles.
-- **Applied 2026-12-28**, Google case `8-4800000041828`, for project `887772634501`, using the Austin profile. Google quotes
-  7–10 business days (about Jan 7–12). Don't apply again: duplicates slow it down. Approved when the project's Business
-  Profile quota shows 300 a minute instead of 0.
+- **Approved by 2026-12-29** (applied 2026-12-28, Google case `8-4800000041828`, project `887772634501`). Reviews come from
+  the newer Business Profile Reviews API; the older v4 one can't be switched on for this project.
 - Staff bonus rule: $20 in total per 5-star review with a comment, split equally among part-time staff clocked in when it
   was posted. Houston gets the same rule unless the owner says otherwise.
 
@@ -298,3 +298,7 @@ $150 a quarter for each Austin AM, $200 for the Houston manager.
 - The first program (names, amounts) loads from `apps/store-tasks/local/program.json`, ignored by git.
 - Entered by hand for December: sold-out items from Slack, the one Austin event and the Google totals.
 - **Before the merge:** move the program's start from December to January 2027 and clear December's trial decisions.
+- **After the merge (owner asked, 2026-12-29):** December is shown in the real app as an example, on real data, so the managers can
+  see how it would have looked. The owner will not approve any of it; bonuses still start January 1, 2027. The program and the monthly
+  goals start 2026-12; Google reviews stay at January. The six sold-out items taken from Slack are kept in the Square check's own
+  record, because it rewrites the current month every 10 minutes; where Slack gave no return time, closing time is used.

@@ -1,4 +1,4 @@
-# One image: the Tasks API (default), the Slack bridge (APP_MODULE override) and the review email job (command override).
+# One image: the Tasks API (default), the Slack bridge (APP_MODULE override) and the review job (command override).
 FROM python:3.12-slim-bookworm
 
 WORKDIR /app

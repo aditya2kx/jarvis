@@ -26,12 +26,12 @@ export function linkLabel(url: string): string {
   if (host.endsWith("clickup.com")) return "ClickUp";
   if (host === "amazon.com") return "Amazon order";
   if (host === "webstaurantstore.com") return "Webstaurant order";
-  if (host.startsWith("store-tasks") && url.includes("?task=")) return "Open task";
+  if ((url.startsWith("/p/") || host.startsWith("store-tasks")) && url.includes("?task=")) return "Open task";
   return host;
 }
 
 export const OutLink = ({ url }: { url: string }) => (
-  <a href={url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-primary hover:underline">
+  <a href={url} target="_blank" rel="noreferrer" className="-my-2 inline-flex items-center py-2 gap-1 font-medium text-primary hover:underline">
     {linkLabel(url)}
     <ExternalLink aria-hidden className="size-3" />
   </a>

@@ -2,12 +2,12 @@
 identity: it alone can read timecards, bank charges and Square, and the app never can.
 
     python3 -m cloud.store_tasks.goal_job watch   every few minutes: what is sold out, and today's hours, from Square
-    python3 -m cloud.store_tasks.goal_job facts   after the nightly: shifts, store hours and purchases
+    python3 -m cloud.store_tasks.goal_job facts   after the nightly: shifts, store hours, their Slack messages, purchases
     … facts --dry-run [--month YYYY-MM]           show what would be saved
 
 What a run needs to remember is kept by the API (``/internal/goals/state/<key>``). A run can be repeated safely.
 
-Env: STORE_TASKS_API_URL, STORE_TASKS_INTERNAL_TOKEN, SQUARE_OAUTH (JSON), ORDER_INBOX_GRANT (JSON), GOOGLE_CLOUD_PROJECT.
+Env: STORE_TASKS_API_URL, STORE_TASKS_SLACK_URL, STORE_TASKS_INTERNAL_TOKEN, SQUARE_OAUTH (JSON), ORDER_INBOX_GRANT (JSON), GOOGLE_CLOUD_PROJECT.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from zoneinfo import ZoneInfo
 
 from google.cloud import bigquery
 
-from cloud.store_tasks import goal_buys, goal_orders, goal_shifts, goal_stock
+from cloud.store_tasks import goal_buys, goal_orders, goal_shifts, goal_slack, goal_stock
 
 log = logging.getLogger("store_tasks")
 TZ = ZoneInfo("America/Chicago")
@@ -149,6 +149,27 @@ def with_removed(planned: list[dict], before: dict[str, list[dict]]) -> list[dic
     return out
 
 
+def link_slack(store: str, c: dict, months: dict[str, dict[str, list[dict]]], dry: bool) -> None:
+    """The Slack message behind each flagged shift and hours change. It only adds context, so a problem here leaves
+    the links known and never fails the run."""
+    if not months:
+        return
+    try:
+        channels, owner = goal_slack.places(store)
+        since = datetime.date.fromisoformat(f"{min(months)}-01") - datetime.timedelta(days=goal_slack.LOOK_BACK)
+        messages = goal_slack.read(channels, since)
+        shifts, hours = ([i for parts in months.values() for i in parts[p]] for p in ("shifts", "hours"))
+        found = goal_slack.find(shifts, hours, messages, c["staff"], {owner, *c["leads"]})
+        if dry:
+            print(json.dumps({"slack": store, "found": found}))
+            return
+        saved = api("GET", f"state/{store}.slack").get("value") or {}
+        api("PUT", f"state/{store}.slack", {"value": goal_slack.merge(saved, found, list(months))})
+        log.info("store-tasks goal_job slack store=%s messages=%s linked=%s of=%s", store, len(messages), len(found), len(shifts) + len(hours))
+    except Exception as e:
+        log.error("store-tasks fail reason=goal_slack store=%s err=%r", store, e)
+
+
 def facts(now: datetime.datetime, only: str | None, dry: bool) -> None:
     conf = api("GET", "sources")
     client = bigquery.Client(project=os.environ.get("GOOGLE_CLOUD_PROJECT") or None)
@@ -157,6 +178,7 @@ def facts(now: datetime.datetime, only: str | None, dry: bool) -> None:
     month_end = lambda m: (datetime.date(int(m[:4]), int(m[5:]), 28) + datetime.timedelta(days=4)).replace(day=1) - datetime.timedelta(days=1)
     names = {s: c["name"] for s, c in conf["stores"].items()}
     orders = read_orders(names, dry)
+    flagged: dict[str, dict[str, dict[str, list[dict]]]] = {s: {} for s in conf["stores"]}
     for month in [only] if only else conf["months"]:
         first, last = datetime.date.fromisoformat(f"{month}-01"), month_end(month)
         charges: list[dict] = []
@@ -183,6 +205,8 @@ def facts(now: datetime.datetime, only: str | None, dry: bool) -> None:
                 done = datetime.date.fromisoformat(days[-1]) if days else None
                 note = f"{first:%b} 1 – {done.day}. A shift is covered when someone worked it, no matter who." if done else "No timecards for this month yet."
                 parts = goal_shifts.month_facts(store, days, sched, punched, [tuple(h) if h else None for h in c["usual"]], note, posted)
+            if first <= today:
+                flagged[store][month] = {part: value["items"] for part, value in parts.items()}
             for part, value in parts.items():
                 save(scope=store, kind="coverage", period=month, part=part, value=value)
             charges += read_charges(client, store, c["dataset"], first, last)
@@ -191,6 +215,8 @@ def facts(now: datetime.datetime, only: str | None, dry: bool) -> None:
                 "items": [goal_buys.item(store, month, lines)] if lines else [],
                 "by_store": {store: {"note": "By the day the card or bank was charged. An order counts for the store it was delivered to."}}})
         log.info("store-tasks goal_job facts month=%s charges=%s orders=%s", month, len(charges), len(orders))
+    for store, months in flagged.items():
+        link_slack(store, conf["stores"][store], months, dry)
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -60,7 +60,7 @@ const monthShort = (month: string) => new Date(`${month}-01T12:00:00Z`).toLocale
 const isAhead = (period: string) => periodRange(period)[0] > TODAY;
 
 /** What is known about a part before its period begins; empty when there is nothing to say yet. */
-function aheadSummary({ measure, graceDays }: Part, progress?: PartProgress): string {
+function aheadSummary({ measure, graceDays, source }: Part, progress?: PartProgress): string {
   switch (measure.kind) {
     case "zero": {
       const total = totalOf(progress);
@@ -68,6 +68,7 @@ function aheadSummary({ measure, graceDays }: Part, progress?: PartProgress): st
     }
     case "atLeast": {
       if (progress?.value !== undefined) return `${progress.value.toLocaleString("en-US")} of ${plural(measure.target, measure.unit)} so far`;
+      if (source !== "Event tasks") return `${plural(measure.target, measure.unit)} to reach`;
       const planned = progress?.items.filter((i) => i.state === "planned").length ?? 0;
       return `${planned} of ${plural(measure.target, measure.unit)} planned`;
     }
@@ -94,7 +95,7 @@ function summary({ measure, graceMinutes, graceDays }: Part, value: number, prog
     case "atMost":
       return `${money(value)} of ${money(measure.target)}`;
     case "floor":
-      return `${value.toFixed(2)}★ (keep ${measure.target})`;
+      return `${value.toFixed(1)}★ (keep ${measure.target}★)`;
     default: {
       const never: never = measure;
       return never;
@@ -380,7 +381,7 @@ function PayrollRow({ block, viewer, onSend, onWithdraw }: { block: PayrollBlock
         </p>
         <p className="text-muted-foreground">“{sub.description}” · {sub.by}, {dayLabel(chicagoDate(sub.at))}</p>
         {viewer.owner && (
-          <button onClick={onWithdraw} className="font-medium text-primary hover:underline">
+          <button onClick={onWithdraw} className="min-h-9 font-medium text-primary hover:underline">
             Take back
           </button>
         )}
@@ -389,9 +390,9 @@ function PayrollRow({ block, viewer, onSend, onWithdraw }: { block: PayrollBlock
   }
   return (
     <div className="space-y-2 rounded-lg border border-border bg-muted/40 p-3 text-[13px]">
-      <div className="flex items-center justify-between gap-3">
-        <p className="font-medium">
-          Ready for payroll · <span className="tabular-nums">{money(block.amount)}</span>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <p className={cx("font-medium", block.undecided > 0 && "text-primary")}>
+          {block.undecided > 0 ? `${viewer.owner ? "Pick" : `${OWNER.name} still has to pick`} the % for ${plural(block.undecided, "goal")}${viewer.owner ? " first" : ""}` : <>Ready for payroll · <span className="tabular-nums">{money(block.amount)}</span></>}
         </p>
         {viewer.owner && (
           <Button className="min-h-9 shrink-0 px-3 text-[13px]" disabled={block.undecided > 0} onClick={onSend}>
@@ -400,10 +401,9 @@ function PayrollRow({ block, viewer, onSend, onWithdraw }: { block: PayrollBlock
         )}
       </div>
       <p className="text-muted-foreground">
-        Goes on the {fmtDay(next.check)} paycheck (pay period {dateRange(next.start, next.end, false)}) as “{block.description}”
+        Goes on the {fmtDay(next.check)} paycheck (pay period {dateRange(next.start, next.end, false)}){block.undecided > 0 ? " if sent today" : ` as “${block.description}”`}
       </p>
-      {block.undecided > 0 && <p className="font-medium text-primary">{viewer.owner ? "Pick" : `${OWNER.name} still has to pick`} the % for {plural(block.undecided, "goal")}{viewer.owner ? " first" : ""}.</p>}
-      {!viewer.owner && <p className="text-muted-foreground">Waiting for {OWNER.name} to approve.</p>}
+      {!viewer.owner && block.undecided === 0 && <p className="text-muted-foreground">Waiting for {OWNER.name} to approve.</p>}
     </div>
   );
 }
@@ -743,8 +743,8 @@ function GoalDetail({ row, progress, period, viewer, on, onAward, onComment, onE
         </Button>
       )}
       {result.status !== "not_started" && <Payout key={`${goal.id}@${period}`} goal={goal} award={award} viewer={sent ? { ...viewer, owner: false } : viewer} period={period} sent={sent} onAward={onAward} />}
-      {result.parts.map((p) => (
-        <PartSection key={p.part.id} result={p} across={goal.stores.length > 1} impact={impact} days={!award ? daysLeft(period, TODAY) : 0} progress={progress?.[p.part.id]} viewer={viewer} period={period} store={goal.stores[0]} picked={picked} onPick={pick} on={on} />
+      {result.parts.map((p, n) => (
+        <PartSection key={p.part.id} result={p} listedBelow={p.part.measure.kind === "floor" && result.parts[n + 1]?.part.source === p.part.source} across={goal.stores.length > 1} impact={impact} days={!award ? daysLeft(period, TODAY) : 0} progress={progress?.[p.part.id]} viewer={viewer} period={period} store={goal.stores[0]} picked={picked} onPick={pick} on={on} />
       ))}
       {canReadNotes(viewer, goal) && (
         <Notes
@@ -801,8 +801,10 @@ function BulkBar({ count, viewer, onAct, onClear }: { count: number; viewer: Vie
   );
 }
 
-function PartSection({ result, across, impact, days, progress, viewer, period, store, picked, onPick, on }: {
+function PartSection({ result, listedBelow, across, impact, days, progress, viewer, period, store, picked, onPick, on }: {
   result: PartResult;
+  /** The part after this one lists the same items (a rating, and the reviews behind it), so they show once. */
+  listedBelow: boolean;
   across: boolean;
   /** Uncovered shifts and store-hours changes that go together (`hoursImpact`). */
   impact: Map<string, Item[]>;
@@ -821,11 +823,14 @@ function PartSection({ result, across, impact, days, progress, viewer, period, s
   const [all, setAll] = useState(false);
   const [showSwaps, setShowSwaps] = useState(false);
   const spending = part.source === PURCHASES;
-  const items = (progress?.items ?? []).filter((i) => i.state !== "covered");
+  const log = m.kind !== "zero" && part.source !== "Event tasks";
+  const known = (progress?.items ?? []).filter((i) => i.state !== "covered");
+  // A log reads newest first; what is flagged or planned reads in the order it happens.
+  const items = log ? [...known].reverse() : known;
   const bought = spending ? items.flatMap((i) => (i.lines ?? []).map((line) => ({ line, item: i }))).sort((a, b) => b.line.date.localeCompare(a.line.date)) : [];
   const swaps = (progress?.items ?? []).filter((i) => i.state === "covered");
   // Flagged items all need a look; a long log of posts or invoices starts short.
-  const short = result.part.measure.kind !== "zero" && part.source !== "Event tasks" && (spending ? bought : items).length > 6;
+  const short = log && !listedBelow && (spending ? bought : items).length > 6;
   const hit = part.id === "shifts" ? items.filter((i) => impact.has(i.id)) : [];
   const rest = items.filter((i) => !impact.has(i.id));
   /** Hours changes already told with the shift that caused them. */
@@ -837,7 +842,8 @@ function PartSection({ result, across, impact, days, progress, viewer, period, s
   const row = (i: Item) => (
     <ItemRow key={i.id} item={i} picked={picked.has(i.id)} onPick={waiting.length > 1 && waiting.includes(i.id) ? () => onPick([i.id], !picked.has(i.id)) : undefined} linked={impact.get(i.id)} zero={m.kind === "zero"} dollars={m.unit === "$"} shift={part.id === "shifts" && i.lateMinutes === undefined} across={across} viewer={viewer} on={on} />
   );
-  const step = nextStep(m, value, status, days);
+  // A rating that holds already says what to keep.
+  const step = m.kind === "floor" && status === "on_track" ? undefined : nextStep(m, value, status, days);
   return (
     <Section
       title={part.label}
@@ -857,7 +863,7 @@ function PartSection({ result, across, impact, days, progress, viewer, period, s
         )}
         {part.graceMinutes !== undefined && <p className="text-[13px] text-muted-foreground">Starting up to {part.graceMinutes} minutes late is fine.</p>}
         {part.graceDays !== undefined && <p className="text-[13px] text-muted-foreground">{part.graceDays ? `Up to ${plural(part.graceDays, "day")} after the due date is fine.` : "Due on the due date."}</p>}
-        {progress?.valueNote && <p className="text-[13px] text-muted-foreground">{progress.valueNote}{m.kind !== "zero" && items.length > 0 && " · latest below"}</p>}
+        {progress?.valueNote && <p className="text-[13px] text-muted-foreground">{progress.valueNote}{log && !listedBelow && items.length > 0 && " · latest first"}</p>}
         {Object.entries(progress?.byStore ?? {}).map(([s, x]) => x.note && (
           <p key={s} className="text-[13px] text-muted-foreground">{across && <span className="font-medium">{storeNames([s])}: </span>}{x.note}</p>
         ))}
@@ -872,10 +878,10 @@ function PartSection({ result, across, impact, days, progress, viewer, period, s
             </ul>
             {items.some((i) => i.comments?.length) && <ul className="space-y-1 rounded-lg bg-muted/60 px-3 py-2 text-[13px]">{items.flatMap((i) => i.comments ?? []).map((c, n) => <ThreadLine key={n} note={c} />)}</ul>}
           </>
-        ) : items.length === 0 || spending ? (
+        ) : listedBelow || isAhead(period) ? null : items.length === 0 || spending ? (
           <p className="flex items-center gap-2 text-[13px] text-muted-foreground">
             <Check aria-hidden className="size-4 text-success" />
-            {isAhead(period) ? `Nothing to show until the ${period.includes("Q") ? "quarter" : "month"} starts` : m.kind === "zero" ? `No ${m.unit}s so far` : "Nothing logged yet"}
+            {m.kind === "zero" ? `No ${m.unit}s so far` : "Nothing logged yet"}
           </p>
         ) : (
           <>
@@ -895,7 +901,7 @@ function PartSection({ result, across, impact, days, progress, viewer, period, s
           </>
         )}
         {short && (
-          <button onClick={() => setAll((a) => !a)} className="text-[13px] font-medium text-primary hover:underline">
+          <button onClick={() => setAll((a) => !a)} className="min-h-9 text-[13px] font-medium text-primary hover:underline">
             {all ? "Show fewer" : `Show all ${(spending ? bought : items).length}`}
           </button>
         )}
@@ -936,6 +942,18 @@ function ActForm({ act, prefill = "", count = 1, onSubmit, onCancel }: { act: Ac
       </Button>
       <Button variant="ghost" className="min-h-9 px-2" aria-label="Cancel" onClick={onCancel}><X className="size-4" /></Button>
     </div>
+  );
+}
+
+/** A long customer comment starts short, so one review never fills the screen. */
+function LongText({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  if (text.length <= 220) return <>{text}</>;
+  return (
+    <>
+      <span className={cx("break-words", !open && "line-clamp-4")}>{text}</span>
+      <button aria-expanded={open} onClick={() => setOpen((o) => !o)} className="min-h-8 text-[13px] font-medium text-primary hover:underline">{open ? "Show less" : "Show more"}</button>
+    </>
   );
 }
 
@@ -983,11 +1001,11 @@ function ItemRow({ item, picked = false, onPick, linked = [], zero, dollars, shi
           <span className="w-14 shrink-0 pt-0.5 text-[12px] tabular-nums text-muted-foreground">{day}</span>
         )}
         <span className="min-w-0 flex-1">
-          <span className={cx("block text-[14px]", item.state === "excused" && "text-muted-foreground line-through decoration-muted-foreground/50")}>{item.title}</span>
+          <span className={cx("block text-[14px]", item.state === "excused" && "text-muted-foreground line-through decoration-muted-foreground/50")}><LongText text={item.title} /></span>
           <span className="block text-[12px] text-muted-foreground">
             {across && item.store && `${storeNames([item.store])} · `}
             {item.detail}
-            {item.links ? item.links.map((url) => <span key={url}> <OutLink url={url} /></span>) : `${item.detail ? " · " : ""}${item.source}`}
+            {item.links ? item.links.map((url, n) => <span key={url}>{(item.detail || n > 0) && " · "}<OutLink url={url} /></span>) : `${item.detail ? " · " : ""}${item.source}`}
           </span>
           {linked.map((l) => (
             <span key={l.id} className={cx("mt-1 flex items-start gap-1 text-[13px] font-medium", item.state === "excused" ? "text-muted-foreground" : "text-destructive")}>
@@ -1123,7 +1141,7 @@ function Payout({ goal, award, viewer, period, sent, onAward }: {
               {sent && " · sent to payroll"}
             </p>
             {viewer.owner && (
-              <button onClick={() => setEditing(true)} className="text-[13px] font-medium text-primary hover:underline">
+              <button onClick={() => setEditing(true)} className="min-h-9 text-[13px] font-medium text-primary hover:underline">
                 Change
               </button>
             )}

@@ -1,65 +1,17 @@
-"""Customer reviews: read from Google's emails, saved once, posted once, worded for the team."""
+"""Customer reviews: read from Google, saved once, posted once, worded for the team."""
 
 from __future__ import annotations
 
-import base64
 import datetime
+import re
 
 import pytest
 
-from cloud.store_tasks import review_mail, reviews, store as st
+from cloud.store_tasks import review_google, reviews, store as st
 from cloud.store_tasks.test_store_tasks import INTERNAL, TZ, env  # noqa: F401 — the shared fixture
 from cloud.store_tasks_slack import app as bridge
 
 H = {"Authorization": f"Bearer {INTERNAL}"}
-REPLY = "https://business.google.com/n/69/reviews/{}?fid=10222791826497716658&trk=x"
-FOOTER = "\n\n\nSee all reviews  \n<https://x.example/a>\n\nVisit the Help Center  \n<https://x.example/b>  \nto learn more.\n"
-
-
-def mail(subject, body, sender="Google Business Profile <businessprofile-noreply@google.com>", dmarc="pass", mid="m1"):
-    data = base64.urlsafe_b64encode(body.replace("\n", "\r\n").encode()).decode().rstrip("=")
-    return {"id": mid, "internalDate": "1799000000000", "payload": {"mimeType": "multipart/alternative", "headers": [
-        {"name": "Subject", "value": subject}, {"name": "From", "value": sender},
-        {"name": "Authentication-Results", "value": f"mx.google.com; dkim=pass; dmarc={dmarc} header.from=google.com"},
-        {"name": "Authentication-Results", "value": "mx.google.com; dmarc=pass"},
-    ], "parts": [{"mimeType": "text/plain", "body": {"data": data}}, {"mimeType": "text/html", "body": {"data": data}}]}}
-
-
-def one(stars=5, said="Loved it, the açaí was  \nso fresh...", **kw):
-    return mail("Jane left a review for Palmetto Superfoods - Houston",
-                f"<https://x.example/i>\n\nGreat job, you got a new {stars}-star review\n\nRead review  \n<https://x.example/r>\n\n\n"
-                f"Jane Doe\n\n{said}\n\nReply to review  \n<{REPLY.format("Ci9A_-x")}>{FOOTER}", **kw)
-
-
-def batch(counts, *people):
-    blocks = "".join(f"\n\n\n{n}\n\n{c}\n\nReply to review  \n<{REPLY.format(f"Id{i}")}>" for i, (n, c) in enumerate(people))
-    return mail(f"Palmetto Superfoods - Austin, you got {len(people)} new reviews",
-                f"{len(people)} people reviewed  your business recently\n\n{counts}\n\nReviews help, and replying helps  \nbuild loyalty.\n\n"
-                f"We’ll let customers know when you’ve replied.{blocks}{FOOTER}")
-
-
-def test_one_review_email():
-    store, [r] = review_mail.parse(one(), review_mail.STORES)
-    assert (store, r["reviewer"], r["rating"], r["comment"], r["cut"]) == ("houston", "Jane Doe", 5, "Loved it, the açaí was so fresh...", True)
-    assert r["key"] == "Ci9A_-x" and "!1sCi9A_-x!2m1!1s0x0:0x8ddea700e729c1b2" in r["url"]
-    assert review_mail.parse(one(2, "This user only left a rating"), review_mail.STORES)[1][0] | {"key": ""} == {
-        **r, "key": "", "rating": 2, "comment": "", "cut": False}
-
-
-def test_batch_email_gives_each_review_and_never_guesses_stars(caplog):
-    people = (("Jane", "Great"), ("Sam Kay", "This user only left a rating"))
-    store, rows = review_mail.parse(batch("2 five-star reviews", *people), review_mail.STORES)
-    assert store == "palmetto" and [(r["reviewer"], r["rating"], r["comment"]) for r in rows] == [("Jane", 5, "Great"), ("Sam Kay", 5, "")]
-    assert [r["key"] for r in rows] == ["Id0", "Id1"] and all(r["key"] in r["url"] for r in rows) and not caplog.records
-    mixed = review_mail.parse(batch("1 five-star review\n\n1 two-star review", *people), review_mail.STORES)[1]
-    assert [r["rating"] for r in mixed] == [None, None] and "review_mail_partial" in caplog.text
-
-
-def test_only_googles_own_mail_about_a_known_store_counts():
-    for bad in (one(dmarc="fail"), one(sender="businessprofile-noreply@google.com <x@evil.example>"),
-                mail("Review Business Profile policies", "x"), mail("A left a review for Palmetto Superfoods - Dallas", "x")):
-        assert review_mail.parse(bad, review_mail.STORES) is None
-
 
 def review(key="k1", **kw):
     return {"source": "google", "key": key, "reviewer": "Jane D", "rating": 5, "comment": "Great", "seen_at": "2027-01-05T14:00:00-06:00", **kw}
@@ -71,7 +23,7 @@ def test_a_review_is_saved_and_posted_once_to_drafts(env):
     assert env.client.post(url, json={"reviews": [review()]}).status_code == 401
     got = env.client.post(url, json={"reviews": [review()]}, headers=H).get_json()
     assert got["added"] == 1 and len(got["posted"]) == 1
-    assert env.client.post(url, json={"reviews": [review()]}, headers=H).get_json() == {"added": 0, "posted": []}
+    assert env.client.post(url, json={"reviews": [review()]}, headers=H).get_json() == {"added": 0, "held": 1, "posted": []}
     [e] = [e for e in env.tasks.events.sent if e["type"] == "reviews.new"]
     assert (e["channel"], e["store_name"], e["reviews"][0]["bonus"]) == (None, "Austin", 20)
     assert env.client.post(url, json={"reviews": [review(rating=6)]}, headers=H).status_code == 400
@@ -147,14 +99,6 @@ def test_the_soft_nudge_is_once_per_post_and_not_on_a_low_review():
     assert say(5, 5, 2).count(bridge.NUDGE) == 1 and bridge.NUDGE not in say(2) and bridge.NUDGE not in say(None)
 
 
-def test_an_email_without_the_ids_links_to_the_store():
-    m = one()
-    m["payload"]["parts"][0]["body"]["data"] = base64.urlsafe_b64encode(
-        base64.urlsafe_b64decode(m["payload"]["parts"][0]["body"]["data"] + "==").replace(b"?fid=", b"?f=")).decode()
-    [r] = review_mail.parse(m, review_mail.STORES)[1]
-    assert r["key"] == "m1-0" and r["url"].endswith("query=Palmetto+Superfoods+Houston")
-
-
 def test_reviews_are_spaced_and_kept_apart():
     r = {"id": "r1", "source": "google", "reviewer": "Jane D", "rating": 5, "comment": "Great " * 900, "url": "https://x.example", "pool": 20}
     event = {"type": "reviews.new", "store_name": "Austin", "reviews": [r, {**r, "rating": 2}]}
@@ -164,13 +108,78 @@ def test_reviews_are_spaced_and_kept_apart():
     assert bridge.review_blocks({**event, "reviews": [r] * 30}) is None  # over Slack's limit: plain text instead
 
 
-def test_an_email_it_does_not_recognise_leaves_a_trace(monkeypatch, caplog):
-    odd = one()
-    for h in odd["payload"]["headers"]:
-        if h["name"].lower() == "subject":
-            h["value"] = "Something new about your store"
-    odd["id"] = "odd1"
-    monkeypatch.setenv("REVIEW_INBOX_GRANT", "{}")
-    monkeypatch.setattr(review_mail.inbox, "token", lambda grant: "t")
-    monkeypatch.setattr(review_mail.inbox, "search", lambda query, token: [odd])
-    assert review_mail.main(["--dry-run"]) == 0 and "review_mail skipped mail=odd1" in caplog.text
+def on_google(i, stars=5, said="Great", at="2027-01-05T19:00:00.5Z", **kw):
+    return {"name": f"locations/1/reviews/x{i}", "reviewId": f"x{i}", "reviewer": {"displayName": f"Jane {i}"}, "starRating": stars, "createTime": at,
+            "updateTime": at, "reviewReplyUrl": f"https://business.google.com/n/1/reviews/Ci9A_-{i}", **({"comment": said} if said else {}), **kw}
+
+
+@pytest.fixture
+def job(env, monkeypatch):
+    """The review job against the real API, with a made-up Google behind it. ``shelf``: each location's reviews."""
+    env.clock.at = datetime.datetime(2027, 1, 5, 14, 5, tzinfo=TZ)
+    env.shelf = {}
+
+    def google(path, access, pageSize=0, orderBy="", pageToken="0"):
+        location = path.rsplit("/", 1)[0]
+        have = env.shelf[location]
+        if path.endswith("reviewSummary"):
+            return {"averageRating": 4.800000190734863, "reviewCount": len(have)}
+        at = int(pageToken)
+        return {"reviews": have[at:at + pageSize], **({"nextPageToken": str(at + pageSize)} if at + pageSize < len(have) else {})}
+
+    def send(method, path, data):
+        got = env.client.open(f"/internal/{path}", method=method, json=data, headers=H)
+        assert got.status_code == 200, got.get_json()
+        return got.get_json()
+
+    monkeypatch.setenv("GOOGLE_BUSINESS_GRANT", "{}")
+    monkeypatch.setattr(review_google.inbox, "token", lambda grant: "t")
+    monkeypatch.setattr(review_google, "google", google)
+    monkeypatch.setattr(review_google, "send", send)
+    monkeypatch.setattr(review_google, "STORES", env.places)
+    return env
+
+
+@pytest.fixture(autouse=True)
+def places(env, tmp_path):
+    env.places = tmp_path
+    (tmp_path / "palmetto.json").write_text('{"id": "palmetto", "tz": "America/Chicago", "google": {"location": "locations/1", "cid": "10222791826497716658"}}')
+
+
+def test_the_first_run_saves_every_review_and_posts_only_the_new_one(job):
+    job.shelf["locations/1"] = [on_google(0), *(on_google(i, at="2026-06-01T12:00:00Z") for i in range(1, 120))]
+    assert review_google.main([]) == 0
+    assert job.tasks.docs.count(st.REVIEWS, store="palmetto") == 120
+    [e] = [e for e in job.tasks.events.sent if e["type"] == "reviews.new"]
+    [r] = e["reviews"]
+    assert r["reviewer"] == "Jane 0" and r["url"].endswith("!1sCi9A_-0!2m1!1s0x0:0x8ddea700e729c1b2?hl=en")
+    shown = job.tasks.docs.get(st.GOAL_STATE, "palmetto.google")["value"]
+    assert (shown["total"], shown["rating"]) == (120, 4.8)
+    assert review_google.main([]) == 0 and len(job.tasks.events.sent) == 1
+
+
+def test_a_review_saved_from_an_email_is_completed_not_repeated(job):
+    reviews.save(job.tasks, "palmetto", [review("Ci9A_-0", comment="Loved...", cut=True)])
+    assert len(reviews.publish_due(job.tasks, "palmetto")) == 1
+    job.shelf["locations/1"] = [on_google(0, said="Loved every bite")]
+    assert review_google.main([]) == 0
+    [r] = job.tasks.docs.query(st.REVIEWS, store="palmetto")
+    assert (r["comment"], r["cut"], r["posted_at"]) == ("Loved every bite", False, "2027-01-05T19:00:00.5Z") and r["slack_at"]
+    job.shelf["locations/1"] = [on_google(0, stars=3, said="On second thought")]
+    assert review_google.main([]) == 0
+    [r] = job.tasks.docs.query(st.REVIEWS, store="palmetto")
+    assert (r["rating"], r["comment"]) == (3, "On second thought") and len(job.tasks.events.sent) == 1
+
+
+def test_one_store_failing_or_one_odd_review_does_not_stop_the_rest(job, caplog):
+    (job.places / "aaa.json").write_text('{"id": "aaa", "tz": "America/Chicago", "google": {"location": "locations/9", "cid": "1"}}')
+    job.shelf["locations/1"] = [on_google(0), on_google(1, reviewReplyUrl="")]
+    assert review_google.main([]) == 1
+    assert "reason=review_google store=aaa" in caplog.text and "reason=review_google_id review=locations/1/reviews/x1" in caplog.text
+    assert job.tasks.docs.count(st.REVIEWS, store="palmetto") == 1
+
+
+def test_it_only_reads_from_google():
+    source = open(review_google.__file__).read()
+    body = source[source.index("def google("):source.index("def listed(")]
+    assert "method" not in body and "data=" not in body and len(re.findall(r"Request\(", source)) == 2

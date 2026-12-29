@@ -2123,7 +2123,7 @@ hint and the **Needed** tooltip. Weeks already saved to ADP are never re-drafted
 **Fixed shifts:** Scheduling rules › Shift times › *Fixed shifts* (`staffing.shiftTimes = "fixed"`) drafts the same
 shifts every day from `staffing.shiftSets`, one set per store hours, whatever the order volume. Choosing it adds
 a starter set for the store's usual hours to edit. A day whose Square hours have no set uses the closest one (starts
-stay, the opener and closers follow the staffed window) and the editor offers to add one. The whole week is assigned at once: shifts filled → people's own
+stay, the opener and closers follow the staffed window, and a shift that would fall under the shortest shift starts earlier or ends later instead of being dropped) and the editor offers to add one. The whole week is assigned at once: shifts filled → people's own
 minimums (`min_week_hours` / `target_week_hours`; their shifts may stretch up to the unpaid-meal limit) →
 everyone's `minWeekHours` where availability allows → few hours lost against ADP → an even share. For a week
 cleared in ADP, "what people had" is what its last clear deleted (`adp_shift_changes`, applied `shift-delete`). At most 5 days

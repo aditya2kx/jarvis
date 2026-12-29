@@ -36,7 +36,7 @@ CADENCES = ("monthly", "quarterly")
 MEASURES = ("zero", "atLeast", "atMost", "floor")
 EVENT_FIELDS = ("title", "date", "address", "about")
 
-STATE_KEY = re.compile(r"orders|[a-z0-9_-]+\.(stock|posted|planned|google)")
+STATE_KEY = re.compile(r"orders|[a-z0-9_-]+\.(stock|posted|planned|google|slack)")
 _PERIOD = re.compile(r"\d{4}-(0[1-9]|1[0-2]|Q[1-4])")
 
 
@@ -132,6 +132,7 @@ class Goals:
         facts = {f["id"]: f for f in self.docs.query(st.GOAL_FACTS)}
         says = self._says()
         events = self.docs.query(st.GOAL_EVENTS)
+        threads = {s: self.state(f"{s}.slack").get("value") or {} for s in dict.fromkeys(s for g in mine for s in g["stores"])}
         # What the owner said about a product holds for every order of it, in any month and store.
         products = {**p.get("products", {}), **{s["product"]: s["inventory"] for s in says if s["act"] == "sort"}}
         progress: dict[str, dict] = {}
@@ -141,7 +142,7 @@ class Goals:
             for period in dict.fromkeys(period_of(g["cadence"], m) for m in self.months(p) if active_in(g, m)):
                 key = f"{series(g)}@{period}"  # versions of one goal never share a period
                 heard = self._heard(g, period, says)
-                progress[key] = self._progress(g, period, facts, heard, events)
+                progress[key] = self._progress(g, period, facts, heard, events, threads)
                 for i in (i for part in progress[key].values() for i in part["items"] if i.get("lines")):
                     names = {b["title"] for line in i["lines"] for b in line.get("items", [])}
                     i["sorted"] = {n: products[n] for n in sorted(names & products.keys())}
@@ -172,7 +173,7 @@ class Goals:
         return [s for s in says if s["period"] == period
                 and (s["series"] == series(g) or s["at"] <= came.get(s["series"], "") and s["act"] != "award")]
 
-    def _progress(self, g: dict, period: str, facts: dict, heard: list[dict], events: list[dict]) -> dict:
+    def _progress(self, g: dict, period: str, facts: dict, heard: list[dict], events: list[dict], threads: dict) -> dict:
         parts: dict[str, dict] = {part["id"]: {"items": []} for part in g["parts"]}
         for scope in (g["people"] if g["kind"] == "tasks" else g["stores"]):
             for part, found in (facts.get(f"{scope}.{g['kind']}@{period}") or {}).get("parts", {}).items():
@@ -180,7 +181,7 @@ class Goals:
                     continue
                 cur = parts[part]
                 seen = {i["id"] for i in cur["items"]}
-                cur["items"] += [i for i in found.get("items", []) if i["id"] not in seen]
+                cur["items"] += [_with_thread(i, threads.get(scope, {}).get(i["id"])) for i in found.get("items", []) if i["id"] not in seen]
                 if found.get("by_store"):
                     cur["byStore"] = {**cur.get("byStore", {}), **found["by_store"]}
                 for k in ("value", "valueNote"):
@@ -233,7 +234,7 @@ class Goals:
             extra = {"product": str(data["product"]).strip(), "inventory": data["inventory"]}
         if items:
             facts = {f["id"]: f for f in self.docs.query(st.GOAL_FACTS, period=period)}
-            known = {i["id"]: i for part in self._progress(g, period, facts, [], self.docs.query(st.GOAL_EVENTS, period=period)).values() for i in part["items"]}
+            known = {i["id"]: i for part in self._progress(g, period, facts, [], self.docs.query(st.GOAL_EVENTS, period=period), {}).values() for i in part["items"]}
             if any(i not in known for i in items):
                 raise svc.NotFound("item")
             if what in ("excuse", "count") and any(known[i]["state"] != "counts" and "event" not in known[i] for i in items):
@@ -448,8 +449,13 @@ class Goals:
         if p is None:
             raise svc.NotFound("goals")
         last = add_months(self.today().isoformat()[:7], -1)
-        return {"months": [m for m in self.months(p) if m >= max(last, p["starts"])],
-                "stores": {s: {**c, "name": self.tasks.store(s).name, "dataset": self.tasks.store(s).shifts_dataset} for s, c in p["sources"].items()}}
+        out = {}
+        for s, c in p["sources"].items():
+            staff = [x for x in self.tasks.staff(s, include_inactive=True) if x.get("slack_id")]
+            out[s] = {**c, "name": self.tasks.store(s).name, "dataset": self.tasks.store(s).shifts_dataset,
+                      "staff": [{k: x.get(k) for k in ("name", "adp_name", "slack_id")} for x in staff],
+                      "leads": [x["slack_id"] for x in staff if x.get("role") == "manager"]}
+        return {"months": [m for m in self.months(p) if m >= max(last, p["starts"])], "stores": out}
 
     def state(self, key: str) -> dict:
         return self.docs.get(st.GOAL_STATE, key) or {}
@@ -483,6 +489,14 @@ def _event_item(e: dict) -> dict:
     return {"id": e["id"], "date": e["date"], "title": e["title"], "source": "Event tasks", "store": e["store"],
             "state": "counts" if e["done"] else "planned",
             "event": {"address": e["address"], "about": e["about"], "photos": e["photos"]}}
+
+
+def _with_thread(item: dict, thread: dict | None) -> dict:
+    """An item with the Slack message behind it. Shown only: it never changes whether the item counts."""
+    if not thread:
+        return item
+    said = ". ".join(t for t in (item.get("detail"), thread.get("note")) if t)
+    return {**item, "detail": said, "links": [*item.get("links", []), *thread["links"]]}
 
 
 def _told(item: dict, says: list[dict]) -> dict:

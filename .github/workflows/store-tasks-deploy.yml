@@ -207,7 +207,7 @@ jobs:
               --region $REGION --project $PROJECT_ID --service-account $GOALS_SA \
               --command python --args="-m,cloud.store_tasks.goal_job,$2" \
               --max-retries 0 --task-timeout 300 --memory 512Mi --cpu 1 \
-              --set-env-vars "STORE_TASKS_API_URL=$API_URL,GOOGLE_CLOUD_PROJECT=$PROJECT_ID" \
+              --set-env-vars "STORE_TASKS_API_URL=$API_URL,STORE_TASKS_SLACK_URL=$SLACK_URL,GOOGLE_CLOUD_PROJECT=$PROJECT_ID" \
               --set-secrets "SQUARE_OAUTH=square_palmetto_oauth:latest,ORDER_INBOX_GRANT=gmail_texas_orders:latest,STORE_TASKS_INTERNAL_TOKEN=store-tasks-internal-token:latest"
             gcloud run jobs add-iam-policy-binding "$1" --region $REGION --project $PROJECT_ID \
               --member "serviceAccount:$GOALS_SA" --role roles/run.invoker --quiet >/dev/null

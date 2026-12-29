@@ -5,7 +5,7 @@ import datetime
 
 import pytest
 
-from cloud.store_tasks import auth, goal_buys as gb, goal_job as job, goal_orders as orders, goal_own as own, goal_shifts as gs, goal_stock as stock, goals as gl, service as svc, store as st
+from cloud.store_tasks import auth, goal_buys as gb, goal_job as job, goal_orders as orders, goal_own as own, goal_shifts as gs, goal_slack as slack, goal_stock as stock, goals as gl, service as svc, store as st
 
 OWNER, MAYA, PRIYA, JORDAN = "owner@example.com", "maya@example.com", "priya@example.com", "jordan@example.com"
 PAY = {"anchorEnd": "2026-05-17", "days": 14, "checkLagDays": 5}
@@ -338,3 +338,56 @@ def test_orders_are_read_from_both_vendors_and_only_from_them():
 
 def test_food_is_never_a_one_off():
     assert gb.one_off("Christmas tree") and not gb.one_off("Whey protein, mixes with a whisk") and not gb.one_off("Shelf life labels")
+
+
+def wrote(at, user, text):
+    return {"at": datetime.datetime.fromisoformat(at).replace(tzinfo=slack.TZ), "user": user, "text": slack.plain(text), "link": f"https://x.slack.com/archives/C1/p{at}"}
+
+
+CREW = [{"name": "Al Lane", "adp_name": "Lane, Al", "slack_id": "UAL"}, {"name": "Jo Reyes", "adp_name": None, "slack_id": "UJO"}]
+
+
+@pytest.mark.parametrize("at, user, text, note", [
+    ("2027-01-06T05:30", "UAL", "I’m sick, can anyone take my shift this morning?", "Wrote in Slack 3 hr before"),
+    ("2027-01-06T08:10", "UAL", "running late, stuck in traffic", "Wrote in Slack 20 min before"),
+    ("2027-01-06T09:00", "UAL", "Sorry I can't make it today", "Wrote in Slack after the start"),
+    ("2027-01-03T12:00", "UAL", "can someone cover my shift on Wednesday the 6th", "Wrote in Slack 3 days before"),
+    ("2027-01-06T01:30", "UAL", "I won't be able to work tomorrow", "Wrote in Slack 7 hr before"),
+    ("2027-01-06T05:30", "UJO", "can anyone take my shift this morning?", None),  # someone else
+    ("2027-01-06T05:30", "UAL", "can anyone take my shift on Friday?", None),  # another day
+    ("2027-01-04T12:00", "UAL", "can I swap my shift Wednesday for Friday?", None),  # two days: unclear
+    ("2027-01-06T05:30", "UAL", "I can cover today if anyone needs it", None),  # an offer
+    ("2027-01-05T20:00", "UAL", "can anyone take my shift?", None),  # no day, written the day before
+])
+def test_a_callout_is_linked_only_when_author_wording_and_day_fit(at, user, text, note):
+    got = slack.find([{"id": "2027-01-06-al-lane-08:30", "date": "2027-01-06"}], [], [wrote(at, user, text)], CREW, set())
+    assert [v["note"] for v in got.values()] == ([note] if note else [])
+
+
+def test_an_hours_change_is_linked_to_what_a_lead_posted_about_that_day():
+    plan = "Holiday plans\n*Thu, Jan 7*\n• *Store hours:* 9:00 AM – 2:00 PM\n*Fri, Jan 8*\n• Al: 8:30 AM – 2:30 PM"
+    said = [wrote("2027-01-04T10:00", "UBOSS", plan), wrote("2027-01-06T10:00", "UAL", "are we closed tomorrow?")]
+    find = lambda day: slack.find([], [{"id": f"{day}-hours", "date": day}], said, CREW, {"UBOSS"})
+    assert find("2027-01-07") == {"2027-01-07-hours": {"links": [said[0]["link"]], "note": "Posted in Slack 3 days before"}}
+    assert find("2027-01-08") == {} and find("2027-01-06") == {}
+
+
+def test_a_thread_adds_a_link_and_never_changes_what_counts(g):
+    before = shift(g, MAYA, "a1")
+    g.save_state("austin.slack", {"a1": {"links": ["https://x.slack.com/archives/C1/p2"], "note": "Wrote in Slack 3 hr before"}, "h1": {"links": ["https://x"]}})
+    after = shift(g, MAYA, "a1")
+    assert after == {**before, "links": ["https://x.slack.com/archives/C1/p2"], "detail": "Wrote in Slack 3 hr before"}
+    assert "links" not in shift(g, OWNER, "h1", "hou-cover@2027-01")  # the same id at the other store
+
+
+def test_what_was_matched_by_hand_stays():
+    saved = {"2027-01-05-a": {"links": ["hand"], "by_hand": True}, "2027-01-06-b": {"links": ["old"]}, "2026-12-01-c": {"links": ["past"]}}
+    assert slack.merge(saved, {"2027-01-05-a": {"links": ["found"]}}, ["2027-01"]) == {"2027-01-05-a": saved["2027-01-05-a"], "2026-12-01-c": saved["2026-12-01-c"]}
+
+
+def test_slack_being_down_leaves_the_links_known(monkeypatch):
+    calls = []
+    monkeypatch.setattr(job, "api", lambda *a: calls.append(a) or {})
+    monkeypatch.setattr(job.goal_slack, "read", lambda *a: (_ for _ in ()).throw(OSError("down")))
+    job.link_slack("palmetto", {"staff": [], "leads": []}, {"2027-01": {"shifts": [], "hours": []}}, False)
+    assert calls == []

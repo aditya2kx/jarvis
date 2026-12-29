@@ -294,10 +294,14 @@ the owner, and why: [`docs/plans/i643-goals-bonus-decisions.md`](../../docs/plan
 |---|---|---|
 | Shifts covered, late starts | Schedule against clock-ins (`goal_shifts.py`) | `goal_job facts` |
 | Store hours | First and last clock-in; Square's posted hours for planned changes | both jobs |
+| Slack messages behind flagged shifts and hours changes | Each store's running and coverage channels, read through the bridge (`goal_slack.py`) | `goal_job facts` |
 | Sold-out items | Square's catalog (`goal_stock.py`); already off at the first reading is menu setup | `goal_job watch` |
 | Purchases | Bank and card charges, matched to order emails (`goal_buys.py`, `goal_orders.py`) | `goal_job facts` |
 | Leadership tasks, reviews | This service's own data (`goal_own.py`) | the tick |
 | Events | Entered in the goal, with photos | people |
+
+Slack links are shown only and never excuse or count. One is added only when the author, the wording and the day all fit;
+otherwise the item has none. They are kept in state `<store>.slack`, apart from the facts; an entry with `by_hand` is never replaced.
 
 Limits: a callout is seen only through timecards, so a timecard that shows a shift nobody worked hides it. Google's total and
 rating are what was last read there (state `<store>.google`) plus the reviews since. Approving a bonus records it with its

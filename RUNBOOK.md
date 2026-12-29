@@ -2105,6 +2105,13 @@ nightly `bhaga-daily-refresh` copies the hours into `<dataset>.square_location_h
 Square can't be reached, and calls out a change (live vs last night, or between copies) for 14 days. The
 fixed `openMin`/`closeMin` (6:30 AM–8:30 PM) apply only when neither is available. Check:
 `bq query 'SELECT * FROM bhaga_houston.square_location_hours ORDER BY as_of_date DESC, day_of_week LIMIT 14'`.
+**Holiday and future hours** (`staffing.hoursChanges`, Issue #662): Square's API gives one set of weekly hours and no
+dates, so a holiday edited there would change that weekday in every later week. Scheduling rules › *Holiday and future
+hours* holds hours for given dates on top of Square: a holiday (one day or a range, or closed), or new regular hours from
+a date with no end. The shortest stretch wins, then the later start. Every per-day calculation goes through
+`staffedOn` / `openHoursOn` (`schedule-inputs.ts`); the day's Coverage heading shows the hours when a row applies. It
+never writes to Square: an open-ended row says when Square still differs, and when it has caught up and the row can go.
+Shift sets match on the changed hours too, so a day with hours no set covers uses the closest set.
 The **Needed** line is
 ⌈median orders for that weekday + hour over the last 8 weeks ÷ orders per person⌉, never below the
 minimum, then day & time rules replace it in their window (e.g. closing duties: 2 people 7:30–8:30 PM).

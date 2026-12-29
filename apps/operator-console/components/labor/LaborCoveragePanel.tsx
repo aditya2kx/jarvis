@@ -142,7 +142,9 @@ import {
   type DayRule,
   type RulesVersion,
   type ScheduleRules,
-  staffedWindow,
+  hoursChangeOn,
+  openHoursOn,
+  staffedOn as staffedOnDate,
   type StaffingBasics,
   type StoreHours,
   type TrainingRules,
@@ -199,7 +201,7 @@ type NeedCtx = {
 };
 
 const windowOn = (ctx: Pick<NeedCtx, "staffing" | "hours">, iso: string) =>
-  staffedWindow(ctx.staffing, ctx.hours, isoWeekdayMon0(iso.slice(0, 10)));
+  staffedOnDate(ctx.staffing, ctx.hours, iso);
 const floorOf = (ctx: Pick<NeedCtx, "staffing" | "hours">, iso: string) => {
   const w = windowOn(ctx, iso);
   return w ? [{ fromMin: w[0], toMin: w[1], min: ctx.staffing.minPeople }] : [];
@@ -1500,6 +1502,7 @@ export function LaborCoveragePanel({
   }, [strip, lanesFor, needDemand, inputs, todayIso]);
 
   const activeDay = day ?? initial;
+  const dayHours = activeDay ? hoursChangeOn(rules.staffing.hoursChanges, activeDay) : null;
 
   const people = useMemo(
     () => (activeDay ? lanesFor(activeDay) : []),
@@ -1824,7 +1827,7 @@ export function LaborCoveragePanel({
         const slots = state.flatMap((d): FixedSlot[] => {
           const staffed = staffedOn(d.iso);
           if (!staffed) return [];
-          const hours = storeHours?.days[isoWeekdayMon0(d.iso)];
+          const hours = openHoursOn(r.staffing, storeHours, d.iso);
           const open = hours?.openMin ?? staffed[0] + r.staffing.prepMin;
           const close = hours?.closeMin ?? staffed[1] - r.staffing.closeoutMin;
           const set = resolveShiftSet(r.staffing.shiftSets, open, close, staffed, r.staffing.minShiftMin);
@@ -2601,8 +2604,13 @@ export function LaborCoveragePanel({
 
           <div className="flex flex-col gap-1">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-medium text-foreground">
+              <h3 className="flex flex-wrap items-center gap-2 text-sm font-medium text-foreground">
                 Coverage — {label.weekday} {label.monthDay}
+                {dayHours ? (
+                  <Badge variant="secondary" className="font-normal" data-testid="day-hours">
+                    {[dayHours.open ? `Open ${formatClockMin(dayHours.open.openMin)}–${formatClockMin(dayHours.open.closeMin)}` : "Closed", dayHours.note].filter(Boolean).join(" · ")}
+                  </Badge>
+                ) : null}
               </h3>
               <label
                 className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground"

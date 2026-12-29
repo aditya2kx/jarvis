@@ -17,7 +17,7 @@ import { saveScheduleRulesAction } from "@/app/labor/actions";
 import { NewHireTrainingRules } from "@/components/labor/NewHireTrainingRules";
 import type { TrainingStatus } from "@/lib/labor/new-hire-training";
 import { FIRST_MONTH_FROM, type FirstMonth } from "@/lib/labor/first-month";
-import { shiftCalendarDate } from "@/lib/filters/range";
+import { chicagoTodayIso, shiftCalendarDate } from "@/lib/filters/range";
 import { useConsoleAction } from "@/lib/actions/useConsoleAction";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -43,6 +43,7 @@ import {
   uncoveredWindows,
   timeToMin,
   type DayRule,
+  type HoursChange,
   type DeliveryMode,
   type RulesVersion,
   type ScheduleRules,
@@ -488,7 +489,7 @@ function TimeInput({
         const v = timeToMin(e.target.value);
         if (v != null) onChange(v);
       }}
-      className="h-7 w-28 text-xs"
+      className="h-7 w-28 text-xs md:w-36 max-md:[&::-webkit-calendar-picker-indicator]:hidden"
       aria-label={label}
     />
   );
@@ -546,6 +547,124 @@ function StoreHoursFields({
   );
 }
 
+const sameOpen = (a: OpenHours | undefined, b: OpenHours) =>
+  a !== undefined && a?.openMin === b?.openMin && a?.closeMin === b?.closeMin;
+
+/** What an open-ended change means for Square, which customers see; null when nothing needs doing. */
+function squareNote(c: HoursChange, hours: StoreHours | null, todayIso: string): string | null {
+  if (c.to || !c.from || !hours) return null;
+  if (c.days.every((d) => sameOpen(hours.days[d], c.open))) return "Square has these hours now, so you can remove this row.";
+  return c.from <= todayIso
+    ? "Square still has other hours. Change them there too, so customers see these."
+    : `Change Square on ${dayLabel(c.from)}, so customers see these hours.`;
+}
+
+/** Hours for given dates on top of Square's weekly ones: holidays, and new regular hours from a date. */
+function HoursChangesEditor({
+  staffing,
+  hours,
+  onChange,
+}: {
+  staffing: StaffingBasics;
+  hours: StoreHours | null;
+  onChange: (changes: HoursChange[]) => void;
+}) {
+  const [showPast, setShowPast] = useState(false);
+  const todayIso = chicagoTodayIso();
+  const changes = staffing.hoursChanges;
+  const isPast = (c: HoursChange) => c.to != null && c.to < todayIso;
+  const past = changes.filter(isPast).length;
+  const usual = usualHours(staffing, hours);
+  const patch = (id: string, next: Partial<HoursChange>) => onChange(changes.map((c) => (c.id === id ? { ...c, ...next } : c)));
+  const add = (from: string, to: string | null) =>
+    onChange([...changes, { id: `${Date.now()}`, from, to, days: [...ALL_DAYS], open: usual, note: "" }]);
+  const tomorrow = shiftCalendarDate(todayIso, "day", 1);
+  return (
+    <div className="flex flex-col gap-2" data-testid="hours-changes">
+      {changes.filter((c) => showPast || !isPast(c)).map((c) => {
+        const what = c.from ? dayLabel(c.from) : "new row";
+        const note = squareNote(c, hours, todayIso);
+        return (
+          <div
+            key={c.id}
+            data-testid="hours-change"
+            className={cn("flex flex-col gap-2 rounded-md border border-border/70 bg-muted/20 px-2.5 py-2", isPast(c) && "opacity-60")}
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              {c.to == null ? <span className="text-xs text-muted-foreground">From</span> : null}
+              <Input
+                type="date"
+                value={c.from}
+                onChange={(e) => {
+                  const from = e.target.value;
+                  // A one-day row stays one day when its date moves.
+                  patch(c.id, { from, ...(c.to != null && (c.to === c.from || c.to < from) ? { to: from } : {}) });
+                }}
+                className="h-7 w-36 text-xs tabular-nums"
+                aria-label={`First date, ${what}`}
+              />
+              {c.to != null ? (
+                <>
+                  <span className="text-xs text-muted-foreground">to</span>
+                  <Input
+                    type="date"
+                    min={c.from}
+                    value={c.to}
+                    onChange={(e) => patch(c.id, { to: e.target.value || c.from })}
+                    className="h-7 w-36 text-xs tabular-nums"
+                    aria-label={`Last date, ${what}`}
+                  />
+                </>
+              ) : (
+                <span className="text-xs text-muted-foreground">onward</span>
+              )}
+              <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                <Switch
+                  checked={c.open != null}
+                  onCheckedChange={(on) => patch(c.id, { open: on ? usual : null })}
+                  aria-label={`Open, ${what}`}
+                />
+                {c.open ? "Open" : "Closed"}
+              </label>
+              {c.open ? (
+                <span className="inline-flex max-w-full items-center gap-1">
+                  <TimeInput value={c.open.openMin} onChange={(openMin) => patch(c.id, { open: { ...c.open!, openMin } })} label={`Opens, ${what}`} />
+                  <span className="text-xs text-muted-foreground">to</span>
+                  <TimeInput value={c.open.closeMin} onChange={(closeMin) => patch(c.id, { open: { ...c.open!, closeMin } })} label={`Closes, ${what}`} />
+                </span>
+              ) : null}
+              <Input
+                value={c.note}
+                maxLength={60}
+                placeholder={c.to == null ? "Note (optional)" : "Holiday name (optional)"}
+                onChange={(e) => patch(c.id, { note: e.target.value })}
+                className="h-7 w-48 text-xs"
+                aria-label={`Note, ${what}`}
+              />
+              <RemoveButton label={`Remove hours, ${what}`} onClick={() => onChange(changes.filter((x) => x.id !== c.id))} />
+            </div>
+            {c.to !== c.from ? <DayPicker days={c.days} onChange={(days) => patch(c.id, { days })} /> : null}
+            {note ? <span className="text-xs text-amber-700 dark:text-amber-300">{note}</span> : null}
+          </div>
+        );
+      })}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="xs" variant="outline" onClick={() => add(tomorrow, tomorrow)}>
+          <Plus /> Holiday hours
+        </Button>
+        <Button size="xs" variant="outline" onClick={() => add(tomorrow, null)}>
+          <Plus /> New regular hours
+        </Button>
+        {past ? (
+          <Button size="xs" variant="ghost" className="text-muted-foreground" onClick={() => setShowPast((v) => !v)}>
+            {showPast ? "Hide past" : `Show ${past} past`}
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 /** "40 / 30 / 20 / 10" (percent, newest week first) ↔ [0.4, 0.3, 0.2, 0.1]. */
 function WeightsInput({ value, onChange }: { value: number[]; onChange: (w: number[]) => void }) {
   const shown = value.map((w) => Math.round(w * 100)).join(" / ");
@@ -587,7 +706,9 @@ function ShiftSetsEditor({
   onChange: (sets: ShiftSet[]) => void;
 }) {
   const sets = staffing.shiftSets;
-  const live = (hours?.days ?? []).flatMap((d) => (d ? [d] : []));
+  const todayIso = chicagoTodayIso();
+  const upcoming = staffing.hoursChanges.filter((c) => !c.to || c.to >= todayIso).map((c) => c.open);
+  const live = [...(hours?.days ?? []), ...upcoming].flatMap((d) => (d ? [{ openMin: d.openMin, closeMin: d.closeMin }] : []));
   const has = (d: { openMin: number; closeMin: number }) => sets.some((x) => x.openMin === d.openMin && x.closeMin === d.closeMin);
   const missing = live.filter((d, i) => !has(d) && live.findIndex((x) => x.openMin === d.openMin && x.closeMin === d.closeMin) === i);
   const patch = (i: number, next: Partial<ShiftSet>) => onChange(sets.map((x, j) => (j === i ? { ...x, ...next } : x)));
@@ -614,7 +735,7 @@ function ShiftSetsEditor({
             </div>
             <div className="flex flex-wrap gap-x-4 gap-y-2">
               {set.shifts.map((x, k) => (
-                <span key={k} className="inline-flex items-center gap-1">
+                <span key={k} className="inline-flex max-w-full items-center gap-1">
                   <TimeInput value={x.startMin} onChange={(startMin) => patchShift(k, { startMin })} label={`Set ${i + 1} shift ${k + 1} starts`} />
                   <span className="text-xs text-muted-foreground">to</span>
                   <TimeInput value={x.endMin} onChange={(endMin) => patchShift(k, { endMin })} label={`Set ${i + 1} shift ${k + 1} ends`} />
@@ -665,7 +786,7 @@ function ShiftWindowsEditor({ rule, onPatch }: { rule: StaffRule; onPatch: (patc
     <div className="flex flex-wrap items-center gap-2" data-testid="shift-windows">
       <DayPicker days={rule.days ?? [...ALL_DAYS]} onChange={(days) => onPatch({ days })} />
       {windows.map((w, i) => (
-        <span key={i} className="inline-flex items-center gap-1">
+        <span key={i} className="inline-flex max-w-full items-center gap-1">
           {i ? <span className="text-xs text-muted-foreground">or</span> : null}
           <TimeInput value={w.fromMin} onChange={(v) => setWindow(i, { fromMin: v })} label={`Window ${i + 1} from`} />
           <span className="text-xs text-muted-foreground">to</span>
@@ -928,7 +1049,7 @@ export function ScheduleInputsPanel({
       </button>
 
       {open ? (
-        <div className="grid gap-3 border-t border-border p-3 md:grid-cols-2">
+        <div className="grid gap-3 border-t border-border p-3 *:min-w-0 md:grid-cols-2">
           <div className="md:col-span-2">
             <Section
               title="Staffing basics"
@@ -1111,6 +1232,15 @@ export function ScheduleInputsPanel({
                   ? ` When someone leaves as someone else arrives, the newcomer starts ${rules.staffing.handoverOverlapMin} min earlier so a late arrival never leaves the floor short; if they can't come earlier, the person leaving stays on instead.`
                   : ""}
               </p>
+            </Section>
+          </div>
+
+          <div className="md:col-span-2">
+            <Section
+              title="Holiday and future hours"
+              hint="Schedules use these instead of Square's weekly hours on the dates you pick. A holiday beats the regular hours around it. This doesn't change Square."
+            >
+              <HoursChangesEditor staffing={rules.staffing} hours={storeHours} onChange={(hoursChanges) => setStaffing({ hoursChanges })} />
             </Section>
           </div>
 

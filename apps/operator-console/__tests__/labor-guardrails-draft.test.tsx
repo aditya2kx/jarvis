@@ -12,7 +12,7 @@ vi.mock("@/app/labor/actions", async (importOriginal) => {
   );
 });
 vi.mock("@/lib/actions/ActionToast", () => ({ useActionToast: () => ({ push: vi.fn() }) }));
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { LaborCoveragePanel } from "@/components/labor/LaborCoveragePanel";
 import { shiftCalendarDate } from "@/lib/filters/range";
 import type { TrendDay } from "@/lib/labor/demand-trend";
@@ -195,5 +195,75 @@ describe("labor % cap in the shift draft", () => {
     const text = draftText({ cap: 0.4, pushRows });
     expect(text).toContain("Locked — saved to ADP");
     expect(text).not.toMatch(/Cap reached|Over the cap/);
+  });
+});
+
+describe("new-hire training under a hard hours cap", () => {
+  const { prepMin, closeoutMin } = DEFAULT_RULES.staffing;
+  const SHIFTS = [[390, 690], [660, 900], [900, 1230], [990, 1230]].map(([startMin, endMin]) => ({ startMin: startMin!, endMin: endMin! }));
+  const SET_HOURS = 7 * (5 + 4 + 5.5 + 4);
+  const NEW = "New, Hire";
+  const clock = (m: number) => `${Math.floor(m / 60) % 12 || 12}:${String(m % 60).padStart(2, "0")} ${m < 720 ? "AM" : "PM"}`;
+  const shift = (i: number, employee: string, s: { startMin: number; endMin: number }): ScheduledShiftInput => ({
+    date: shiftCalendarDate(WEEK, "day", i),
+    employee,
+    labor_bucket: "parttime",
+    scheduled_hours: (s.endMin - s.startMin) / 60,
+    shift_ranges_json: JSON.stringify([`${clock(s.startMin)} - ${clock(s.endMin)}`]),
+  });
+  const show = (scheduled: ScheduledShiftInput[], todayIso = TODAY, win: typeof WIN = WIN) => {
+    const base = rules(null, true, SET_HOURS);
+    const r: ScheduleRules = {
+      ...base,
+      staffing: {
+        ...base.staffing,
+        shiftTimes: "fixed",
+        firstMonthWeekHours: null,
+        shiftSets: [{ openMin: 390 + prepMin, closeMin: 1230 - closeoutMin, shifts: SHIFTS }],
+        training: { ...base.staffing.training, experienced: ["Staff, A", "Staff, B", "Staff, C"] },
+      },
+    };
+    render(
+      <LaborCoveragePanel
+        store="palmetto" win={win} actuals={[]} scheduled={scheduled} laborTypes={null} todayIso={todayIso}
+        demand={DEMAND} trendDays={trend(400)} rulesHistory={history(r)} activeStaff={[...STAFF, NEW]}
+        trainingHistory={{ actuals: [], upcoming: scheduled, hireDates: [{ employee: NEW, hire_date: "2026-11-10" }] }}
+      />,
+    );
+  };
+  const text = (scheduled: ScheduledShiftInput[]) => {
+    show(scheduled);
+    return screen.getByTestId("shift-draft").textContent ?? "";
+  };
+
+  it("drafts it on top of a full cap, and the set keeps every hour", () => {
+    const t = text([]);
+    expect(t).toMatch(new RegExp(`= 130h of 130h cap`));
+    expect(t).toMatch(/\+ [\d.]+h training on top/);
+    expect(t).not.toMatch(/New, Hire 0\.0h/);
+  });
+
+  it("doesn't clear anyone on this week's suggestions: next week they still train beside someone", () => {
+    show([], WEEK, { ...WIN, start: WEEK, end: "2026-11-29" });
+    const weekOf = (day: string) => {
+      fireEvent.click(screen.getAllByRole("option").find((o) => o.textContent?.includes(day))!);
+      return screen.getByTestId("shift-draft").textContent ?? "";
+    };
+    const trained = (t: string) => Number(/\+ ([\d.]+)h training on top/.exec(t)?.[1] ?? 0);
+    // This week's suggestions alone would finish all of it.
+    expect(trained(weekOf("Nov 18"))).toBeGreaterThanOrEqual(18);
+    const next = weekOf("Nov 24");
+    expect(next).toContain("Week of Nov 23");
+    expect(trained(next)).toBeGreaterThanOrEqual(18);
+  });
+
+  it("stays put once it's all in ADP: no cuts, no duplicates", () => {
+    const days = Array.from({ length: 7 }, (_, i) => i);
+    const set = days.flatMap((i) => SHIFTS.map((s, k) => shift(i, STAFF[k]!, s)));
+    // Openers beside A, a mid beside B, closers beside C.
+    const training = [[0, 0], [1, 0], [2, 1], [3, 2], [4, 2]].map(([i, k]) => shift(i!, NEW, SHIFTS[k!]!));
+    const t = text([...set, ...training]);
+    expect(t).toContain("= 130h of 130h cap · fixed hours + 25.0h training on top");
+    expect(t).not.toMatch(/Suggested cuts|draft \(/);
   });
 });

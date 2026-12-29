@@ -95,6 +95,25 @@ export function openSlots(shifts: readonly ShiftSlot[], taken: readonly ShiftSlo
   return left;
 }
 
+/**
+ * Whose training shifts that day are extra to the set: what's left once everyone else, then the new
+ * hires themselves, have covered its shifts. Without a set every training shift is extra.
+ */
+export function extraTrainees(
+  set: readonly ShiftSlot[],
+  regular: readonly ShiftSlot[],
+  training: readonly (ShiftSlot & { employee: string })[],
+): Set<string> {
+  const out = new Set<string>();
+  let left = openSlots(set, regular);
+  for (const t of training) {
+    const after = openSlots(left, [t]);
+    if (after.length === left.length) out.add(t.employee);
+    left = after;
+  }
+  return out;
+}
+
 export type FixedSlot = ShiftSlot & { iso: string; slot: string };
 
 export type FixedWeekArgs = {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assignFixedWeek, openSlots, resolveShiftSet, starterSet, type FixedSlot, type FixedWeekArgs } from "@/lib/labor/fixed-shifts";
+import { assignFixedWeek, extraTrainees, openSlots, resolveShiftSet, starterSet, type FixedSlot, type FixedWeekArgs } from "@/lib/labor/fixed-shifts";
 import { DEFAULT_RULES, DEFAULT_STAFFING, parseScheduleRules, staffLimits, withOwnLimits, type ShiftSet } from "@/lib/labor/schedule-inputs";
 import { draftDay, type Availability } from "@/lib/labor/shift-draft";
 
@@ -34,6 +34,19 @@ describe("shift sets", () => {
   it("only drafts slots ADP doesn't already cover", () => {
     expect(openSlots(SET.shifts, [{ startMin: 510, endMin: 780 }])).toEqual(SET.shifts.slice(1));
     expect(openSlots(SET.shifts, [{ startMin: 360, endMin: 540 }])).toHaveLength(4);
+  });
+});
+
+describe("extraTrainees", () => {
+  const closer = { startMin: 930, endMin: 1170 };
+  it("is whoever trains beyond a set the others already cover", () => {
+    expect([...extraTrainees(SET.shifts, SET.shifts, [{ employee: "New", ...closer }])]).toEqual(["New"]);
+  });
+  it("leaves out a new hire who is filling one of the set's shifts", () => {
+    expect(extraTrainees(SET.shifts, SET.shifts.slice(0, 3), [{ employee: "New", ...closer }]).size).toBe(0);
+  });
+  it("is every training shift when there's no set", () => {
+    expect([...extraTrainees([], SET.shifts, [{ employee: "New", ...closer }])]).toEqual(["New"]);
   });
 });
 

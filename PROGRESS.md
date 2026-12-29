@@ -1,3 +1,7 @@
+## 2026-12-29 — New-hire training is extra to the labor cap
+
+Austin's fixed shifts use the whole weekly cap, so training never fit and a new hire got 0h every week. Under a hard cap, training openers, closers and mids now sit on top of it at both stores until the new hire is done. Suggestions for the week under way no longer count as training done, so nobody is put on an opener alone before training for it.
+
 ## 2026-12-29 — Store Tasks: reviews from Google's API, Slack links on flagged shifts (Issue #668)
 
 Google approved API access, so both stores' reviews now come from it instead of from emails: full comments, exact times, and the total and rating in Goals & bonus stay current. Reviews already saved are completed, not added twice, and old ones are never posted. The twice-daily facts job also links each flagged shift or hours change to the Slack message behind it, as context only. A QA pass fixed the reviews list, long comments, link labels, tap areas and an undecided month reading "Ready for payroll". No alert exists yet if the review job fails.

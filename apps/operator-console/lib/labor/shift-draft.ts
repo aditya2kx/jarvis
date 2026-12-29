@@ -91,6 +91,8 @@ export type DraftTraining = {
   experiencedOn: [number, number][];
   /** Every experienced person already on this day — any of them supervises a mid. */
   midTrainers?: [number, number][];
+  /** Training is extra to a labor cap: new hires train on mids on top of need too, never toward it. */
+  midsOnTop?: boolean;
 };
 
 export const TRAINING_ON_TOP = "New hire — still training this kind beside experienced staff";
@@ -107,7 +109,7 @@ export function trainingBlock(
   shift?: { s: number; e: number; on?: [number, number][] },
 ): string | null {
   if (!isTrainingShift(training?.left.get(employee), kind)) return null;
-  if (kind !== "mid") return TRAINING_ON_TOP;
+  if (kind !== "mid" || training!.midsOnTop) return TRAINING_ON_TOP;
   const on = [...(training!.midTrainers ?? []), ...(shift?.on ?? [])];
   return shift && overlapMinutes(shift.s, shift.e, on) >= training!.overlapMin ? null : TRAINING_MID;
 }
@@ -876,6 +878,8 @@ export function draftTrainingDay(args: {
   meal?: MealRule;
   /** `left` is mutated as new hires get openers / closers. */
   training: DraftTraining;
+  /** With `midsOnTop`: the day's mids, whose times a new hire works when no opener or closer fits. */
+  mids?: readonly { startMin: number; endMin: number }[];
   staffed?: Staffed;
 }): DraftShift[] {
   const { training } = args;
@@ -885,6 +889,20 @@ export function draftTrainingDay(args: {
   const used = new Map<number, number>();
   const full = (i: number) => (used.get(i) ?? 0) >= (training.perTrainer ?? 1);
   const out: DraftShift[] = [];
+  const midTrainers = (training.midTrainers ?? []).map(([s, e], j) => {
+    const i = trainers.findIndex(([ts, te]) => ts === s && te === e);
+    return { s, e, i: i >= 0 ? i : trainers.length + j };
+  });
+  const midFit = (a: Availability, left: TrainingLeft, room: number) => {
+    if (!training.midsOnTop || left.mid <= 0) return undefined;
+    return (args.mids ?? []).flatMap(({ startMin: s, endMin: e }) => {
+      const [fs, fe] = freeSegment(s, e, args.unavailable?.get(a.employee));
+      const free = fs === s && fe === e && shiftSpans(a, dow).some(([ws, we]) => ws <= s && e <= we);
+      if (!free || e - s > Math.min(room, a.maxShiftMin ?? Infinity)) return [];
+      const by = midTrainers.find((t) => !full(t.i) && overlapMinutes(s, e, [[t.s, t.e]]) >= training.overlapMin);
+      return by ? [{ kind: "mid" as const, i: by.i, s, e, hours: paidHours(s, e, args.meal) }] : [];
+    })[0];
+  };
   const trainees = args.roster
     .filter((a) => {
       const l = training.left.get(a.employee);
@@ -930,7 +948,7 @@ export function draftTrainingDay(args: {
           return ok ? [{ kind, i, s, e, hours }] : [];
         });
       }),
-    )[0];
+    )[0] ?? midFit(a, left, room);
     if (!fit) continue;
     used.set(fit.i, (used.get(fit.i) ?? 0) + 1);
     args.busy.add(a.employee);

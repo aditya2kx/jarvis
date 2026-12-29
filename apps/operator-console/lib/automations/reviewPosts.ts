@@ -25,3 +25,11 @@ export function reviewChannels(slack: SlackChannels, store: string, drafts: stri
   const own = slack.defaults[store];
   return slack.channels.filter((c) => c.name !== drafts).sort((a, b) => Number(b.id === own) - Number(a.id === own));
 }
+
+const TOO_LATE_MS = 3 * 24 * 60 * 60 * 1000; // as in Store Tasks (`reviews.py`)
+
+/** Where a review stands with Slack. One from before posting began was saved on purpose without a post. */
+export function reviewPostState(r: Pick<ReviewOverview["recent"][number], "seen_at" | "slack_at">, now: Date, when: (iso: string) => string): string {
+  if (r.slack_at) return `Posted ${when(r.slack_at)}`;
+  return now.getTime() - new Date(r.seen_at).getTime() > TOO_LATE_MS ? `From ${when(r.seen_at)}, saved only` : "Not posted yet";
+}

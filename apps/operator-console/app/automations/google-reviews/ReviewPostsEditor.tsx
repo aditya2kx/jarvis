@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useConsoleAction } from "@/lib/actions/useConsoleAction";
 import { clock, DRAFTS_CHANNEL, type SlackChannels } from "@/lib/automations/dutySummaries";
-import { reviewChannels, type ReviewMode, type ReviewOverview, type ReviewPostSettings } from "@/lib/automations/reviewPosts";
+import { reviewChannels, reviewPostState, type ReviewMode, type ReviewOverview, type ReviewPostSettings } from "@/lib/automations/reviewPosts";
 import { formatDateTime } from "@/lib/format";
 import { saveReviewPostsAction } from "./actions";
 
@@ -108,7 +108,7 @@ export function ReviewPostsEditor({ data, slack }: { data: ReviewOverview; slack
         </CardHeader>
         <CardContent>
           {data.recent.length === 0 ? (
-            <p className="text-sm text-muted-foreground">None yet. New ones show here within 15 minutes of Google&apos;s email.</p>
+            <p className="text-sm text-muted-foreground">None yet. New ones show here within 15 minutes.</p>
           ) : (
             <ul className="divide-y text-sm">
               {data.recent.map((r) => (
@@ -123,7 +123,7 @@ export function ReviewPostsEditor({ data, slack }: { data: ReviewOverview; slack
                       r.reviewer
                     )}
                   </span>
-                  <span className="text-muted-foreground">{r.slack_at ? `Posted ${formatDateTime(r.slack_at)}` : "Not posted"}</span>
+                  <span className="text-muted-foreground">{reviewPostState(r, new Date(), formatDateTime)}</span>
                 </li>
               ))}
             </ul>

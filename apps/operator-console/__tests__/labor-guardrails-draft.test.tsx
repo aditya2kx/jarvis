@@ -12,7 +12,7 @@ vi.mock("@/app/labor/actions", async (importOriginal) => {
   );
 });
 vi.mock("@/lib/actions/ActionToast", () => ({ useActionToast: () => ({ push: vi.fn() }) }));
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { LaborCoveragePanel } from "@/components/labor/LaborCoveragePanel";
 import { shiftCalendarDate } from "@/lib/filters/range";
 import type { TrendDay } from "@/lib/labor/demand-trend";
@@ -211,24 +211,28 @@ describe("new-hire training under a hard hours cap", () => {
     scheduled_hours: (s.endMin - s.startMin) / 60,
     shift_ranges_json: JSON.stringify([`${clock(s.startMin)} - ${clock(s.endMin)}`]),
   });
-  const text = (scheduled: ScheduledShiftInput[]) => {
+  const show = (scheduled: ScheduledShiftInput[], todayIso = TODAY, win: typeof WIN = WIN) => {
     const base = rules(null, true, SET_HOURS);
     const r: ScheduleRules = {
       ...base,
       staffing: {
         ...base.staffing,
         shiftTimes: "fixed",
+        firstMonthWeekHours: null,
         shiftSets: [{ openMin: 390 + prepMin, closeMin: 1230 - closeoutMin, shifts: SHIFTS }],
         training: { ...base.staffing.training, experienced: ["Staff, A", "Staff, B", "Staff, C"] },
       },
     };
     render(
       <LaborCoveragePanel
-        store="palmetto" win={WIN} actuals={[]} scheduled={scheduled} laborTypes={null} todayIso={TODAY}
+        store="palmetto" win={win} actuals={[]} scheduled={scheduled} laborTypes={null} todayIso={todayIso}
         demand={DEMAND} trendDays={trend(400)} rulesHistory={history(r)} activeStaff={[...STAFF, NEW]}
         trainingHistory={{ actuals: [], upcoming: scheduled, hireDates: [{ employee: NEW, hire_date: "2026-11-10" }] }}
       />,
     );
+  };
+  const text = (scheduled: ScheduledShiftInput[]) => {
+    show(scheduled);
     return screen.getByTestId("shift-draft").textContent ?? "";
   };
 
@@ -237,6 +241,20 @@ describe("new-hire training under a hard hours cap", () => {
     expect(t).toMatch(new RegExp(`= 130h of 130h cap`));
     expect(t).toMatch(/\+ [\d.]+h training on top/);
     expect(t).not.toMatch(/New, Hire 0\.0h/);
+  });
+
+  it("doesn't clear anyone on this week's suggestions: next week they still train beside someone", () => {
+    show([], WEEK, { ...WIN, start: WEEK, end: "2026-11-29" });
+    const weekOf = (day: string) => {
+      fireEvent.click(screen.getAllByRole("option").find((o) => o.textContent?.includes(day))!);
+      return screen.getByTestId("shift-draft").textContent ?? "";
+    };
+    const trained = (t: string) => Number(/\+ ([\d.]+)h training on top/.exec(t)?.[1] ?? 0);
+    // This week's suggestions alone would finish all of it.
+    expect(trained(weekOf("Nov 18"))).toBeGreaterThanOrEqual(18);
+    const next = weekOf("Nov 24");
+    expect(next).toContain("Week of Nov 23");
+    expect(trained(next)).toBeGreaterThanOrEqual(18);
   });
 
   it("stays put once it's all in ADP: no cuts, no duplicates", () => {

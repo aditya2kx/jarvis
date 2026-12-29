@@ -2186,7 +2186,8 @@ says what they train — openers & closers (default), openers only or closers on
 (plus a new hire's first mids), and still trains on the other kind if they're a new hire. Agents set that without the
 console via `/prod-ops training-trainer <FirstName> openers-only|closers-only|both` (unmarks them,
 adds them to experienced, sets or clears `trainsOnly`).
-It's one-time, counted over every ADP shift (past actuals + upcoming schedule), not per week.
+It's one-time, counted over every ADP shift (past actuals + upcoming schedule), not per week. Training the draft suggests in a future
+week counts toward the weeks after it; suggestions for the week already under way don't count until they're in ADP.
 **Training shifts sit on top of need (2026-11-02):** an opener / closer of a kind the new hire hasn't cleared
 never counts toward headcount — the need passes skip them (the draft row lists them
 with the reason) and their training shifts already in ADP are left out of draft coverage; the

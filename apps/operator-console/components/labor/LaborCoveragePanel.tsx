@@ -1683,7 +1683,10 @@ export function LaborCoveragePanel({
       const peopleByDay = new Map(days.map((iso) => [iso, lanes(iso)]));
       // Cleared in an earlier week: no longer a new hire. A saved week's draft is discarded, so it counts nothing.
       for (const [name, l] of trainingLeft) if (!l.open && !l.close) trainingLeft.delete(name);
-      const left = savedPlans.has(weekStart) ? new Map(trainingLeft) : trainingLeft;
+      // Nor does a week already under way: its suggestions may never reach ADP, and a new hire
+      // must not open or close alone on the strength of training that didn't happen.
+      const started = weekStart <= todayIso;
+      const left = savedPlans.has(weekStart) || started ? new Map(trainingLeft) : trainingLeft;
       const trainingOn = (iso: string, drafted: DraftShift[]): DraftTraining | undefined => {
         if (!left.size) return undefined;
         const on = [
@@ -2062,7 +2065,7 @@ export function LaborCoveragePanel({
           : d.shifts;
         if (shifts.length) byDay.set(d.iso, [...shifts].sort((a, b) => a.startMin - b.startMin));
       }
-      startDraftedMonths(months, byDay);
+      if (!started) startDraftedMonths(months, byDay);
       const all = newShifts([...byDay.values()].flat());
       const applied = new Set(
         [...byDay.values()].flat().flatMap((s) => (s.picked && s.slot ? [s.slot] : [])),

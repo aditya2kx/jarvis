@@ -491,8 +491,8 @@ sandbox e2e (real-data rebuilds verify at max residual 0¢).
 
 ## 6. Review bonuses — `review_bonus_period`
 
-**From January 1, 2027, both stores** ([`docs/google-reviews-source.md`](../../../docs/google-reviews-source.md)): each qualifying
-review's $20 is split equally among **everyone clocked in** when it was posted, with no exclusions, and worked out again from
+**From January 1, 2027, both stores** ([`docs/google-reviews-source.md`](../../../docs/google-reviews-source.md)): every 5-star
+review's $20, with or without a comment, is split equally among **everyone clocked in** when it was posted, with no exclusions, and worked out again from
 the current timecards until payday (`review_bonus.py`). The rest of this section is how reviews **before** that date were paid.
 
 Google reviews (5★ + non-empty comment) earn baristas a bonus. The allocation logic is

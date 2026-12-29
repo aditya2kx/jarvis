@@ -88,9 +88,9 @@ def save(tasks: svc.Tasks, store_id: str, rows: list[dict]) -> int:
 
 
 def earns(review: dict, how: dict, tz: datetime.tzinfo) -> int:
-    """Dollars the crew on shift share for it: 5 stars, with a comment, once the bonus is running."""
+    """Dollars the crew on shift share for it: 5 stars, with or without a comment, once the bonus is running."""
     day = datetime.datetime.fromisoformat(review.get("posted_at") or review["seen_at"]).astimezone(tz).date()
-    ok = review["rating"] == 5 and review["comment"] and day.isoformat() >= how["bonus_from"]
+    ok = review["rating"] == 5 and day.isoformat() >= how["bonus_from"]
     return how["bonus"] if ok else 0
 
 

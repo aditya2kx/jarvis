@@ -278,7 +278,7 @@ soft-nudge reminder unless the review is low). Each links to that one review on 
 - **Settings** per store (`review_settings`, last 20 versions kept), changed in the Operator Console (`/automations/google-reviews`) through
   `GET|PUT /internal/stores/<s>/review-settings`: `enabled`; `mode` `right_away` or `daily` with `at`; `channel_id` and
   `channel_name` (none = the drafts channel). Not on that page: `bonus`, the dollars shared by the
-  crew on shift for a 5-star review with a comment, and `bonus_from`.
+  crew on shift for a 5-star review, and `bonus_from`.
 - **Posting:** straight through the bridge (`POST /internal/reviews`), not the event queue. A review counts as posted only once Slack
   has it; until then it is tried again, and the bridge first looks in the channel so one is never posted twice.
 - **Bonus:** the post announces it; payroll pays it from the same saved reviews (`GET /internal/stores/<s>/review-bonuses`,

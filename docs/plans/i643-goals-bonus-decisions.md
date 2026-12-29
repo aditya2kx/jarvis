@@ -234,9 +234,9 @@ $150 a quarter for each Austin AM, $200 for the Houston manager.
 - Every review, any star rating, is saved in the app and posted to Slack **right away**. Whether it posts right away or as a
   summary must be a setting.
 - **One Slack post per review, never edited afterwards, with no staff names** (2026-12-28).
-  - 5 stars with a comment: thank the team and say "If you were on shift when it was posted, you're sharing
+  - 5 stars: thank the team and say "If you were on shift when it was posted, you're sharing
     $20", which stays true before the exact time is known. Every other review, low ones included,
-    says how the bonus works: every 5-star review with a comment means $20 shared by the crew on shift.
+    says how the bonus works: every 5-star review means $20 shared by the crew on shift.
   - Asking for reviews is a soft nudge, never a push: a one-line reminder on 4 and 5 star posts, pointing to the script the
     managers will put by the POS.
   - The link opens that one review on Google Maps.
@@ -251,8 +251,9 @@ $150 a quarter for each Austin AM, $200 for the Houston manager.
   both store profiles.
 - **Approved by 2026-12-29** (applied 2026-12-28, Google case `8-4800000041828`, project `887772634501`). Reviews come from
   the newer Business Profile Reviews API; the older v4 one can't be switched on for this project.
-- Staff bonus rule: $20 in total per 5-star review with a comment, split equally among everyone clocked in when it
+- Staff bonus rule: $20 in total per 5-star review, split equally among everyone clocked in when it
   was posted. Same rule at both stores.
+- **A 5-star rating without a comment pays too** (2026-12-29). Before, the rule said "with a comment".
 - **Managers share it like everyone else clocked in, and reviews written by staff count like any other** (2026-12-29: "lets
   keep it simple"). No exclusions, trainees included.
 - **Missed punches are filled in before payroll**, so the split follows the current timecards until payday (2026-12-29).

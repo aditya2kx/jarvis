@@ -13,9 +13,9 @@ Google → store-tasks-reviews (every 15 min) → Store Tasks ┬→ Slack post,
 
 ## The rule (from January 1, 2027, both stores)
 
-- Each qualifying review shares its dollars (`bonus` in the store's review settings, $20) equally among **everyone clocked in
+- Every 5-star review, with or without a comment, shares its dollars (`bonus` in the store's review settings, $20) equally among **everyone clocked in
   at the minute it was posted**, managers and trainees included. Who wrote the review makes no difference.
-- Which reviews qualify is decided in one place: `earns()` in `cloud/store_tasks/reviews.py`.
+- That is decided in one place: `earns()` in `cloud/store_tasks/reviews.py`.
 - Nobody clocked in: nobody is paid.
 - Reviews before `bonus_from` pay nothing. Older bonuses stay as they were.
 

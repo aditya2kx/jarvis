@@ -82,7 +82,7 @@ def test_the_bridge_answers_for_slack_and_never_posts_twice(monkeypatch):
 def test_payroll_gets_every_review_since_the_start_with_its_dollars(env):
     env.clock.at = datetime.datetime(2027, 1, 5, 14, 5, tzinfo=TZ)
     reviews.save(env.tasks, "palmetto", [review("a", posted_at="2027-01-01T05:59:00Z"), review("b", posted_at="2027-01-01T06:00:00Z"),
-                                         review("c", posted_at="2027-01-02T18:00:00Z", comment=""), review("d")])
+                                         review("c", posted_at="2027-01-02T18:00:00Z", rating=4), review("d")])
     url = "/internal/stores/palmetto/review-bonuses"
     assert env.client.get(url).status_code == 401
     got = env.client.get(url, headers=H).get_json()["reviews"]
@@ -106,9 +106,9 @@ def test_once_a_day_waits_and_sends_them_together(env):
     assert env.tasks.docs.get(st.REVIEW_SETTINGS, "palmetto")["history"][0]["mode"] == "daily"
 
 
-@pytest.mark.parametrize("change,dollars", [({}, 20), ({"rating": 4}, 0), ({"comment": ""}, 0), ({"rating": None}, 0),
+@pytest.mark.parametrize("change,dollars", [({}, 20), ({"rating": 4}, 0), ({"comment": ""}, 20), ({"rating": None}, 0),
                                             ({"seen_at": "2026-12-31T23:30:00-06:00"}, 0), ({"seen_at": "2027-01-01T06:30:00+00:00"}, 20)])
-def test_only_a_five_star_comment_since_january_earns(change, dollars):
+def test_every_five_star_review_since_january_earns(change, dollars):
     assert reviews.earns({**review(), **change}, reviews.DEFAULTS, TZ) == dollars
 
 
@@ -116,7 +116,7 @@ def test_posts_thank_share_and_never_blame():
     say = lambda **kw: bridge.format_review({"id": "r1", "source": "google", "reviewer": "Jane D", "rating": 5, "comment": "Great", "bonus": 0, "url": None, **kw}, "Austin")
     five = say(bonus=20)
     assert five.startswith("⭐⭐⭐⭐⭐ *New Google review · Austin*\n> “Great” – Jane D\n\n") and "sharing *$20*" in five
-    assert "Every 5-star review with a comment means *$20* shared" in say(pool=20) and "From January 1, every" in say(pool=20, pool_from="2027-01-01")
+    assert "Every 5-star review means *$20* shared" in say(pool=20) and "From January 1, every" in say(pool=20, pool_from="2027-01-01")
     assert "$" not in say() and "What would have made it one?" in say(rating=4)
     low = say(rating=2, comment="Cold & <slow>")
     assert "Let's understand what happened and do better next time" in low and "Cold &amp; &lt;slow&gt;" in low

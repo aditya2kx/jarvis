@@ -305,7 +305,7 @@ def format_review(r: dict, store_name: str) -> str:
     elif r.get("pool"):
         start = r.get("pool_from")
         when = f"From {datetime.date.fromisoformat(start):%B %-d}, every" if start else "Every"
-        money = f"💵 {when} 5-star review with a comment means *${r['pool']}* shared by the crew on shift."
+        money = f"💵 {when} 5-star review means *${r['pool']}* shared by the crew on shift."
     link = f"<{_escape(r['url'])}|See this review on Google Maps>" if r.get("url") else ""
     return "\n\n".join(part for part in (f"{head}\n{quote}", note, money, link) if part)
 

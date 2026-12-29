@@ -196,6 +196,31 @@ jobs:
             --uri "https://run.googleapis.com/v2/projects/$PROJECT_ID/locations/$REGION/jobs/store-tasks-reviews:run" \
             --oauth-service-account-email $MAIL_SA
 
+      # What happened at the stores, for Goals & bonus: Square every 10 minutes; timecards, charges and order emails
+      # twice a day, after the nightlies have brought them in. Their own identity, as above.
+      - name: Goals jobs
+        run: |
+          GOALS_SA=store-tasks-goals@$PROJECT_ID.iam.gserviceaccount.com
+          job() {  # name, what to run, schedule
+            gcloud run jobs deploy "$1" \
+              --image $REGISTRY/store-tasks-api:${{ github.sha }} \
+              --region $REGION --project $PROJECT_ID --service-account $GOALS_SA \
+              --command python --args="-m,cloud.store_tasks.goal_job,$2" \
+              --max-retries 0 --task-timeout 300 --memory 512Mi --cpu 1 \
+              --set-env-vars "STORE_TASKS_API_URL=$API_URL,GOOGLE_CLOUD_PROJECT=$PROJECT_ID" \
+              --set-secrets "SQUARE_OAUTH=square_palmetto_oauth:latest,ORDER_INBOX_GRANT=gmail_texas_orders:latest,STORE_TASKS_INTERNAL_TOKEN=store-tasks-internal-token:latest"
+            gcloud run jobs add-iam-policy-binding "$1" --region $REGION --project $PROJECT_ID \
+              --member "serviceAccount:$GOALS_SA" --role roles/run.invoker --quiet >/dev/null
+            VERB=create
+            gcloud scheduler jobs describe "$1" --location $REGION --project $PROJECT_ID >/dev/null 2>&1 && VERB=update
+            gcloud scheduler jobs $VERB http "$1" --location $REGION --project $PROJECT_ID \
+              --schedule "$3" --time-zone America/Chicago --http-method POST \
+              --uri "https://run.googleapis.com/v2/projects/$PROJECT_ID/locations/$REGION/jobs/$1:run" \
+              --oauth-service-account-email $GOALS_SA
+          }
+          job store-tasks-goals-watch watch "*/10 6-22 * * *"
+          job store-tasks-goals-facts facts "0 5,13 * * *"
+
       - name: Smoke
         run: |
           curl -fsS "$API_URL/health"; echo

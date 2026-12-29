@@ -1,0 +1,300 @@
+# Goals & bonus tracker: decisions (Issue #643)
+
+The record of what the owner has decided, category by category. The implementation is built from
+this file.
+
+**How to use it**
+- Read this before asking the owner anything about goals. If the answer is here, use it.
+- Update it in the same turn a decision is made. When a decision changes, move the old one to
+  "Changed decisions" with the date; don't delete it.
+- Only the owner's own words or explicit agreement go under **Decided**. Agent ideas stay under
+  **Proposed** until he agrees.
+- No staff names, pay details or message text from real people (this repo's no-PII rule).
+
+## Status
+
+| # | Category | Status |
+|---|---|---|
+| 1 | Shift coverage & store hours | Agreed 2026-12-27 on real December data ("everything else looks great") |
+| 2 | Popup & sampler events | Agreed 2026-12-27 |
+| 3 | Menu in stock & under budget | Agreed 2026-12-27 on real December data ("looks good") |
+| 4 | Tasks done on time | Agreed 2026-12-28 on real December data ("this looks good") |
+| 5 | Google reviews | Rules decided 2026-12-28, real numbers in the preview; the owner said to build after seeing them |
+| 6 | Instagram influencers | A follow-up PR, not this build (owner, 2026-12-28) |
+
+One category at a time; the next one starts only when the current one is agreed.
+
+## Decided: applies to every goal
+
+| Decision | Date |
+|---|---|
+| Lives as its own section of the Store Tasks app. UX agreed on mock data ("looks great"). | Dec 2026 |
+| Measures are very easy to measure, objective, and simple enough that anyone can see why a goal was or wasn't met. | 2026-12-27 |
+| Every item behind a goal is visible (each shift, event, post, task). | Dec 2026 |
+| **No fixed split between the parts of a goal.** Show the facts for each part; the owner picks one % (100, 90, 80…) for the whole goal. | 2026-12-27 |
+| The owner approves and submits the bonus to payroll with a description, and the app shows which paycheck carries it. | Dec 2026 |
+| The owner can add and change goals from the UX. | Dec 2026 |
+| Program starts Jan 1, 2027. Goals recur monthly or quarterly; the next period shows once the current one is over. | Dec 2026 |
+| **Goals & bonus is its own entry in the app's project switcher,** next to the store lists and the leadership tasks. Only people the owner gives access to see it; for everyone else it isn't listed and its link doesn't open. | 2026-12-28 |
+| **A manager sees only their own bonus and the goals they are on.** The owner sees everything and controls access. | 2026-12-28 |
+| **The bonus shows where it stands,** to motivate: hit and only needs the owner's OK, on track (pays if the rest of the period goes the same way), still to earn, or missed. While a period runs, the big number is what they have so far, out of what is possible. | 2026-12-28 |
+| **Nothing gets built for real until every detail is agreed** and the owner says to build. **He said to build on 2026-12-28.** | 2026-12-28 |
+| **One way to handle anything flagged, on every goal:** each item is excused or counted on its own. **Only the owner can excuse.** Everyone on the goal can comment on an item or on the goal, so the owner can review and decide. | 2026-12-27 |
+| **The bonus card should feel motivating and exciting.** Big money in green once some is on track, one badge per goal that lights up as it is earned, and a confetti burst when the full bonus is on track or hit. | 2026-12-28 |
+| **An excused item is as good as a covered one.** It never lowers the score; once everything is excused, the goal says so instead of a %. | 2026-12-28 |
+| **One filter for the whole page, by store and by person.** It sits at the top and narrows Needs you, bonus cost, bonus cards and goals together. A shared goal shows for each person on it. | 2026-12-28 |
+| **Several flagged items at once.** Pick items (or all of a section) within a goal, then excuse, count or comment with one shared reason. Each item keeps its own record, and a bulk decision can be undone in one tap. Managers can only comment in bulk. | 2026-12-28 |
+| **One shared record for a shared goal.** When people at a store share a goal, there is one copy of it: same items, comments, excused status and %. Nothing is entered or synced twice. | 2026-12-27 |
+| **Sharing is set on the goal itself,** when creating or editing it: one shared goal, or one each. A shared goal can span stores. | 2026-12-27 |
+| **Share preview links, never localhost links.** The owner steers from his iPhone. | 2026-12-27 |
+| **Link the source wherever there is one** (Slack thread, Google comment, document) on items and comments. | 2026-12-27 |
+| **Wording is written for the people reading it:** plain store language, no system names such as ADP. | 2026-12-27 |
+| As each category is agreed, its part of the screen is filled with real December data so the owner can see it. The backend comes after all categories are agreed. | 2026-12-27 |
+| **One set of status words on every goal:** On track, Needs attention, Met, Not met. No "Flagged" on one goal and "At risk" on another. "Not met" shows only once the period is over. | 2026-12-27 |
+| **Nothing is counted in two goals.** A task that another goal already measures (weekly budget, popups and their photos) is left out of "Tasks done on time". It confuses the managers and is more to maintain. Applies to every goal and anything added later. | 2026-12-28 |
+| **No redundancy between goals and tasks:** if a goal already captures the information and how often it repeats, the separate recurring task goes away. | 2026-12-27 |
+| **Past months stay as history, and the next 3 months can be opened ahead of time.** An upcoming month shows what is already known (shifts scheduled, tasks due and where their dates moved from, events planned, the budget). Nothing in it is judged and its full bonus stays open until it starts. | 2026-12-28 |
+| **Editing a goal asks what it applies to:** all future months (the default, starting with the month being viewed) or only that month, after which the goal goes back to how it was. Earlier months never change. Who has the goal, and monthly or quarterly, always apply onward. | 2026-12-28 |
+| It should motivate: staff can see how much they will earn, when, and what to do next. | Dec 2026 |
+| Included: Needs you, year-to-date, bonus cost. Slack reminders were offered and not picked. | Dec 2026 |
+
+## 1. Shift coverage & store hours
+
+$150 a month at both stores.
+
+**Decided (2026-12-27)**
+- **Shifts:** show how much of the schedule was covered. Any shift that isn't covered is flagged, however
+  early or late the callout came. There is no 12-hour rule. How long before is shown as a fact only.
+- A manager calling out is treated the same as anyone else.
+- Both Austin AMs share one result.
+- **Late starts:** up to 1 hour late is fine, and the grace is configurable on the goal. Coming in
+  early or staying later is always fine.
+- **Leaving early is not flagged:** it can be an emergency or a slow day.
+- **Covered means no flag:** if the shift was covered, nothing is flagged.
+- **Callouts that changed store hours stand out.** An uncovered shift that led to a store-hours change is the
+  worst case and must be easy to spot. Either one without the other is fine and shown as usual.
+- **Nothing is told twice.** An uncovered shift and the hours change it caused are one item with one
+  decision, one set of comments and one link. Callouts a teammate covered are collapsed to one line.
+- **Not needed:** when nobody took an open shift but there were enough people, staff can say the
+  shift wasn't required. This is a comment on the flagged shift; it stays flagged until the owner
+  excuses it.
+- **Store hours:** assume hours stay the same and flag every change, holidays included. The owner
+  excuses the planned ones with a reason. No hours calendar for now; it may come to the Operator
+  Console later.
+
+**Used in the December trial, not confirmed by the owner**
+- A shift is linked to an hours change when it had no one at a time the store should have been open but
+  wasn't: same store, same day, overlapping times.
+- A late start is measured by how long the store was short of people because of it. If enough people were
+  in, it isn't flagged.
+- On a goal shared across stores, everyone on it sees both stores' items in that goal. Each person can
+  earn the full bonus. The store access rule is unchanged for everything else.
+- Splitting a shared goal gives each person their own store's facts and a copy of the comments; joining
+  goals merges both.
+- A goal only one person is on (tasks) keeps its comments between that person and the owner.
+- An excuse reason is optional, since the comments usually explain it.
+
+**How it works today (from the owner)**
+- Shifts and open shifts are published from the Operator Console. Callouts and swaps are posted in each
+  store's running and shift coverage channels. The owner's bot opens the shift; someone picks it up, or
+  a manager finds cover.
+- Planned hours changes are made through that bot (Square, DoorDash, Uber Eats, Grubhub, ClassPass, Per Diem).
+
+**Where the facts come from (checked on December data)**
+- Callout time: the Slack message timestamp, read by the Palmetto bot (`store-tasks-slack-bot-token`).
+- Who worked: `adp_punches` against `adp_scheduled_shifts`. The two spell some names differently, so
+  match on a normalized name. ADP can show a full shift for someone who called out, so Slack callouts
+  must be checked against clock-ins.
+- Hours changes: Slack plus Square. `square_location_hours` misses one-day changes: it caught Dec 24 but
+  not the late openings, the Dec 25 hours or a one-day closure.
+- `adp_shift_changes` is missing some shifts the bot moved, so it can't supply callout times.
+- **Built:** the facts job compares published shifts with clock-ins and the hours changes. A callout that timecards hide
+  (ADP shows a full shift) is not seen; one in Austin in December is missing for this reason.
+
+## 2. Popup & sampler events
+
+At least 4 a month, $50 a month, both stores.
+
+**Decided (2026-12-27)**
+- **Events are tasks.** A recurring monthly task where managers add the details of an event once it is decided:
+  name, address, short description, and photos on completion. The task types get extended for this.
+- **What counts:** the goal is visibility and doing events. Samples or a popup away from the store, or an event
+  hosted at the store, **free or paid**.
+- **Event tasks count only here,** not in the tasks goal (changed 2026-12-28, see "Nothing is counted in two goals").
+- The Austin AMs share one count, as with coverage.
+- **Same place, same day is one event,** however many classes or sessions it has.
+- **Fewer than 4:** the app suggests no %. The owner decides.
+
+**Proposed, shown in the trial, not confirmed by the owner**
+- A new "Event" task type in the leadership tasks. Each month starts with one empty event task per event in the
+  goal's target (4), and more can be added.
+- An event task is done, and counts, once its day has come and it has at least one photo.
+- The owner can mark an event as not counting, with a reason; everyone on the goal can comment.
+
+**Where the facts come from (December)**
+- Austin: one event found, a pilates studio anniversary on Dec 5 (leadership chat, timecards, store chat).
+  The owner confirmed it was free samples. Houston: none found.
+- Event photos go to the Texas marketing Slack channel, which the Palmetto bot is not in.
+
+## 3. Menu in stock & under budget
+
+Nothing runs out; spend under budget; $100 a month, both stores.
+
+**Decided (2026-12-27)**
+- **Stock:** every sold-out menu item is flagged, including ones that weren't prepped. The owner excuses the ones
+  outside the team's control.
+- **Budget (changed 2026-12-28):** one amount for the calendar month, set by the owner on the goal. **Austin $4,000,
+  Houston $2,000**, the same however long the month is. No weekly amounts or weekly totals. Not a share of sales.
+- **What counts:** everything the store orders (produce, WebstaurantStore, Amazon, Instacart, Favor, DoorDash and
+  the like), using the accounting categories. **What doesn't:** anything from HQ in California (frozen tubs, dry goods).
+- **Only inventory counts.** Food, dry packaging and anything bought again and again count: food labels, napkins, trash
+  bags, bottles, storage containers. One-offs such as decor, a blender or an appliance don't. HQ orders stay out.
+- **Items and order links are read for Amazon and WebstaurantStore only, for both stores.** Brothers, Favor, Instacart,
+  Terrasoul and the like are nearly all inventory, so their charges count in full from accounting. Their order links can
+  come later.
+- **No redundancy with the weekly tasks:** "Weekly Food Supply Cost Budget $1000 / $500" already repeats every Monday
+  in the leadership tasks. The goal captures the budget, so **the tasks are removed**.
+  Remove them when the real goal goes live, not before: until then they are the only live record.
+
+**How orders work (agreed 2026-12-27 with the trial)**
+- A nightly job reads only new order emails and stores a short record per order: vendor, order number, date, items,
+  amounts, link. No vendor passwords. The bank charge stays the source for the amount.
+- Products the app can't place go to the owner once, and the answer is remembered. The owner can change any product.
+- An order counts for the store it was delivered to, whichever store's card paid.
+- Sales tax goes on the non-food products; shipping and discounts are shared by all of them.
+- Left out as one-offs in the trial: blender jars, shelving, scales, whisks, measuring cups, scoops. Also the $99 a month
+  WebstaurantStore charge, which looks like a membership.
+- Artisana Market is counted; it is uncategorized in accounting.
+- Cancelled before being charged: never counts. Refunds come off the month they are credited in.
+
+**Used in the December trial, not confirmed by the owner**
+- One item per product group per day, with how long it was off and the Slack link.
+- Spending early in the month is not a warning; only going over is.
+- A purchase counts in the month it was charged; pending charges and refunds are included.
+- The goal lists the month's purchases, newest first.
+- Meals, Cintas, equipment, rent and software are not counted.
+
+**Where the facts come from (December)**
+- Sold-out items: the store's running and coverage channels, where the bot posts each item turned off and on.
+  Closing counts cover bases only, and a 0 at Houston means no full tub, not proof that it ran out.
+- Spend: `plaid_transactions` by subcategory against `vw_daily_sales`. No budget for this exists today; the
+  console's monthly cost targets cover labor and operations, not food.
+- Brothers Foodservice for Houston is filed under "Palmetto inventory purchases" in accounting, and WebstaurantStore
+  under store operations, so the goal needs its own vendor list or those categories fixed.
+- **Spike result (2026-12-27):** the shared Texas shop inbox gets Amazon, WebstaurantStore and Austin Brothers order emails
+  with items, prices and ship-to store. 32 of 35 December Amazon and WebstaurantStore charges matched an order by amount;
+  one order can be several charges (one per shipment).
+- **Use the ship-to store, not the card:** a $356.71 WebstaurantStore order on Houston's card shipped to Austin.
+- Brothers Austin charges weekly for several orders, and emailed prices are estimates: $4,703.65 ordered against
+  $4,709.95 charged over four weeks. Show the orders under the weekly charge; the charge is the amount.
+- Match a split order only on products listed together in the email. Trying any mix of products gave a false match.
+- Not in that inbox: Favor and Terrasoul (another manager's login) and Houston's Brothers orders.
+- Links: Amazon order page from the order number; WebstaurantStore tracking link and invoice PDF; Brothers has no link.
+- Houston's Brothers spend is read from bank transfers to "FOODSERVICE HOU"; whether those invoices include any HQ
+  stock is not checked.
+- Every Austin week from Sep 28 on was over $1,000 (lowest about $1,390).
+
+## 4. Tasks done on time
+
+None late; $100 a month, both stores.
+
+**Decided (2026-12-27)**
+- **Only leadership tasks** assigned to the manager count, not the daily store checklists.
+- **Late means more than 1 day after the due date.** The grace is configurable on the goal.
+- **The latest due date counts,** whoever moved it.
+- **Task activity shows every change** of due date and of who the task is assigned to: who changed it, when, from what to what.
+- A late task shared by both Austin AMs **counts for both**.
+- **A due date is mandatory** on leadership tasks: adding one without it is refused, and it can't be cleared. A repeating
+  task takes its first day from the schedule.
+
+**How it is built**
+- A task counts in the month of its due date. An open task is flagged once it is past the grace.
+- Each Austin AM has their own goal and record, so a shared late task is excused on each one separately.
+- Activity comes from the change log every task already keeps, so past changes show too.
+- An item links to the task (`/p/leadership?task=<id>`). Until this ships, the live app opens the list instead.
+
+**December facts (due Dec 1 to 26, 1-day grace, read Dec 28 after the owner moved dates)**
+- Counts leave out the weekly budget tasks and the popup photos task, which other goals measure.
+- A task whose due date moves to January leaves December and counts in January.
+- No open task is missing a due date; 48 finished ones have none, and those are left out.
+
+## 5. Google reviews
+
+$150 a quarter for each Austin AM, $200 for the Houston manager.
+
+**Decided (2026-12-28)**
+- **January to March:** the total Google shows by the end of March. Austin 250, Houston 150.
+- **From April:** 100 new reviews each quarter ("for now").
+- **Rating:** 4.8 or higher on the last day of the quarter. A dip before then can be recovered.
+- Reviews also feed the staff review bonus at both stores, and later sources (Yelp, Instagram) use the same path.
+- **Source: Google's own Business Profile API, both stores. Make.com is retired** (the owner switched it off 2026-12-28); no
+  interim feed through it.
+- Every review, any star rating, is saved in the app and posted to Slack **right away**. Whether it posts right away or as a
+  summary must be a setting.
+- **One Slack post per review, never edited afterwards, with no staff names** (2026-12-28).
+  - 5 stars with a comment: thank the team and say "If you were on shift when it was posted, you're sharing
+    $20", which stays true before the exact time is known. Every other review, low ones included,
+    says how the bonus works: every 5-star review with a comment means $20 shared by the crew on shift.
+  - Asking for reviews is a soft nudge, never a push: a one-line reminder on 4 and 5 star posts, pointing to the script the
+    managers will put by the POS.
+  - The link opens that one review on Google Maps.
+  - 4 stars: a thank-you and "what would have made it a 5?". No bonus.
+  - 1–3 stars: no blame and no mention of who was working. "Let's understand what happened and do better next time", and
+    ask for ideas in the thread.
+- **Until Google approves the API, the source is Google's review emails** to the account that manages both profiles
+  ("Customer reviews" emails switched on 2026-12-28; they had been off). Google sometimes bundles reviews into one late email
+  with only the start of each comment. The bonus waits for the exact time, which the emails do not give.
+- **Build now, posting only to the drafts channel** until the owner says otherwise (2026-12-28).
+- **Staff review bonus restarts January 1, 2027**, both stores. Reviews posted between Oct 30 and Dec 31 pay nothing.
+- Access: the Google project stays on the owner's personal account; the application must come from the account that manages
+  both store profiles.
+- **Applied 2026-12-28**, Google case `8-4800000041828`, for project `887772634501`, using the Austin profile. Google quotes
+  7–10 business days (about Jan 7–12). Don't apply again: duplicates slow it down. Approved when the project's Business
+  Profile quota shows 300 a minute instead of 0.
+- Staff bonus rule: $20 in total per 5-star review with a comment, split equally among part-time staff clocked in when it
+  was posted. Houston gets the same rule unless the owner says otherwise.
+
+**Facts (Google, 2026-12-28)**
+- Austin 4.8 with 153 reviews, one of them since Oct 30. Stored reviews by month: May 49, Jun 45, Jul 13, Aug 14, Sep 12, Oct 5.
+- Houston 5.0 with 7 reviews. Needed by March: Austin 97 more, Houston 143 more.
+
+**The old Make.com feed (studied 2026-12-28, nothing changed in it)**
+- Google Business Profile "Watch Reviews" (Austin, by creation time, up to 10 a run) then ClickUp "Send a Chat Message" to
+  the Austin running channel. Hourly from 8 AM to 9 PM. Still on, and every visible run succeeds; a new review would go to ClickUp.
+- The message had the time (Central), rating with stars, reviewer, comment and a link to the store's reviews page.
+- Its Google login can also read Houston, so no new approval from Google is needed.
+
+## 5–6. Starting points from the owner's sheet
+
+| Category | Austin AMs | Houston manager |
+|---|---|---|
+| Instagram influencers | 20+ posts, 20,000+ likes and views; $100 a month | 100+ posts, 150,000+; $400 a quarter; media day and grand opening count |
+| Google reviews | 4.8+ rating, 250 reviews; $150 a quarter | 4.8+ rating, 150 reviews; $200 a quarter |
+
+## Changed decisions
+
+| Date | Was | Now |
+|---|---|---|
+| 2026-12-27 | A callout 12+ hours ahead is excused (owner's sheet) | 12+ hours ahead must be covered; under 12 hours is flagged |
+| 2026-12-27 | Each part of a goal had a fixed share (50/50) that set a suggested payout | No split; the owner picks one % per goal |
+| 2026-12-27 | Goal notes were private between each manager and the owner | Comments on a shared goal are common to everyone on it |
+| 2026-12-27 | A manager could ask to excuse an item | Everyone comments; only the owner excuses |
+| 2026-12-27 | Late-start grace was 30 minutes | 1 hour, so fewer messages reach the owner |
+| 2026-12-27 | 12+ hours ahead must be covered; under 12 hours is flagged | No 12-hour rule: every uncovered shift is flagged, and every store-hours change |
+| 2026-12-27 | Each week was judged against its own budget | Weekly amounts are added up and judged over the month |
+| 2026-12-28 | Weekly amounts ($1,000 / $500) are added up and judged over the month | One monthly amount: Austin $4,000, Houston $2,000 |
+| 2026-12-28 | A task that serves another goal counts in both ("double benefit") | It counts only in that other goal |
+| 2026-12-28 | Managers at a store see each other's full dollar amounts | Each sees only their own bonus and goals |
+| 2026-12-27 | Paid catering doesn't count as an event | Free or paid both count; the goal is visibility |
+
+## December trial
+
+- Link: `https://store-tasks-goals-private-887772634501.us-central1.run.app/goals`, behind Google sign-in for
+  the owner's two accounts only. A trial service, deleted once the real screen ships.
+- Since 2026-12-28 it runs the real screen, API and jobs on the production `storetasks` database. What the owner
+  taps is saved there and shows on every device.
+- **All three managers were given access on 2026-12-28 (owner asked).** The trial link itself stays open to the owner only; they
+  see goals in the real app once this ships, so December's trial decisions are cleared before the merge, not after.
+- The first program (names, amounts) loads from `apps/store-tasks/local/program.json`, ignored by git.
+- Entered by hand for December: sold-out items from Slack, the one Austin event and the Google totals.
+- **Before the merge:** move the program's start from December to January 2027 and clear December's trial decisions.

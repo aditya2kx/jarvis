@@ -330,7 +330,7 @@ function authHeaders(token?: string): Record<string, string> {
 /** True when the request never reached the server (offline, timeout) — safe to retry later. */
 export const isOffline = (e: unknown) => !(e instanceof ApiError);
 
-async function call<T>(method: string, path: string, opts: { token?: string; body?: unknown; form?: FormData } = {}): Promise<T> {
+export async function call<T>(method: string, path: string, opts: { token?: string; body?: unknown; form?: FormData } = {}): Promise<T> {
   const headers = authHeaders(opts.token);
   if (opts.body !== undefined) headers["Content-Type"] = "application/json";
   const ctl = new AbortController();
@@ -362,7 +362,7 @@ async function call<T>(method: string, path: string, opts: { token?: string; bod
   }
 }
 
-const photoForm = (file: Blob) => {
+export const photoForm = (file: Blob) => {
   const form = new FormData();
   form.append("photo", file, "photo.jpg");
   return form;
@@ -419,7 +419,7 @@ export const api = {
     if (!url) {
       // A project's photos are served by the project, to its members only.
       const project = path.startsWith("_projects/") ? path.split("/")[1] : null;
-      url = fetch(project ? `/v1/projects/${project}/photos/${key}` : `/v1/photos/${key}`, { headers: authHeaders(token) }).then(async (res) => {
+      url = fetch(path.startsWith("_goals/") ? `/v1/goals/photos/${key}` : project ? `/v1/projects/${project}/photos/${key}` : `/v1/photos/${key}`, { headers: authHeaders(token) }).then(async (res) => {
         if (!res.ok) throw new ApiError("Photo not available", res.status);
         return URL.createObjectURL(await res.blob());
       });
@@ -463,7 +463,7 @@ export const api = {
     call<{ ok: true }>("DELETE", `/v1/accounts/${encodeURIComponent(email)}`, { token }),
   /** Where this Google account can go: its store's tasks, if any, and its projects. */
   projects: () =>
-    call<{ store: { id: string; name: string } | null; stores?: { id: string; name: string }[]; projects: { id: string; name: string }[] }>(
+    call<{ store: { id: string; name: string } | null; stores?: { id: string; name: string }[]; projects: { id: string; name: string }[]; goals?: true }>(
       "GET",
       "/v1/projects",
     ),

@@ -1,4 +1,4 @@
-import { Check, ChevronsUpDown, ListTodo, Store, type LucideIcon } from "lucide-react";
+import { Check, ChevronsUpDown, ListTodo, Store, Trophy, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { cx, Sheet, useEscape, useWide } from "./ui";
@@ -13,13 +13,14 @@ interface Place {
 
 let places: Promise<Place[]> | null = null;
 
+export const GOALS = "goals";
 export const storeKey = (id: string) => `store:${id}`;
 
 /** Everywhere this Google account can go. A shop device or an account with no projects gets none. */
 function loadPlaces(): Promise<Place[]> {
   places ??= api
     .projects()
-    .then(({ store, stores, projects }) => [
+    .then(({ store, stores, projects, goals }) => [
       ...(stores ?? (store ? [store] : [])).map((s) => ({
         key: storeKey(s.id),
         name: `${s.name} tasks`,
@@ -28,6 +29,7 @@ function loadPlaces(): Promise<Place[]> {
         Icon: Store,
       })),
       ...projects.map((p) => ({ key: p.id, name: p.name, hint: "Private project", href: `/p/${p.id}`, Icon: ListTodo })),
+      ...(goals ? [{ key: GOALS, name: "Goals & bonus", hint: "Your goals and what they pay", href: "/goals", Icon: Trophy }] : []),
     ])
     .catch(() => {
       places = null;

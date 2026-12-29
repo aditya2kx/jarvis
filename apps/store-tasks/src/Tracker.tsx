@@ -22,16 +22,16 @@ const points = (detail: string) => detail.split("\n").filter((l) => l.trim()).le
 const rowsFor = (text: string, max: number) => Math.min(max, Math.max(2, text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 34)), 0)));
 
 /** A project's own front door: sign in with Google, or be told this account is not on it. */
-function Door({ id, notice }: { id: string; notice: string }) {
+export function Door({ next, what = "this project", notice }: { next: string; what?: string; notice: string }) {
   return (
     <div className="flex min-h-full items-center justify-center bg-primary p-6 text-primary-foreground">
       <div className="w-full max-w-xs space-y-8 text-center">
         <div className="rise">
           <span role="img" aria-label="Palmetto Superfoods" className="brand-mark brand-word mx-auto block w-60" />
-          <p className="mt-4 text-[15px] text-primary-foreground/80">Sign in with your own Google account to see this project</p>
+          <p className="mt-4 text-[15px] text-primary-foreground/80">Sign in with your own Google account to see {what}</p>
         </div>
-        {notice && <Notice tone="error">{notice}</Notice>}
-        <GoogleSignIn next={`/p/${id}`} />
+        {notice && <div className="rounded-lg bg-card"><Notice tone="error">{notice}</Notice></div>}
+        <GoogleSignIn next={next} />
       </div>
     </div>
   );
@@ -151,7 +151,7 @@ export function ProjectScreen({ id, signInError }: { id: string; signInError: st
   // Undoing a tick goes back to where it was: in progress if someone had started it.
   const toggle = (item: TrackerItem) => setStatus(item, item.status !== "done" ? "done" : item.started_by ? "in_progress" : "open");
 
-  if (door !== null) return <Door id={id} notice={door} />;
+  if (door !== null) return <Door next={`/p/${id}`} notice={door} />;
   if (!data) {
     return (
       <div className="flex min-h-full items-center justify-center p-6">

@@ -12,13 +12,11 @@ import { setWhere, track } from "./steps";
 import type { Target } from "./App";
 import { TaskDetail } from "./TaskDetail";
 import { blankDraft, TaskForm, type TaskDraft } from "./TaskForm";
-import { addDays, Avatar, Button, cx, dayLabel, doneShown, type DoneWindow, firstName, Notice, shiftTone, time, Toast, updatedLabel, useWide } from "./ui";
+import { addDays, Avatar, Button, Confetti, cx, dayLabel, doneShown, type DoneWindow, firstName, Notice, shiftTone, time, Toast, updatedLabel, useWide } from "./ui";
 
 const REFRESH_MS = 60 * 1000;
 const TOAST_MS = 2800;
 const CONFETTI_MS = 1600;
-/** Açaí, mango, banana, palm leaf, pitaya, berry. */
-const CONFETTI = ["oklch(0.42 0.15 305)", "oklch(0.77 0.16 62)", "oklch(0.9 0.15 98)", "var(--success)", "oklch(0.68 0.2 355)", "var(--primary)"];
 const CHEERS = ["Berry well done.", "Açaí-mazing work.", "Bowl-ed it over.", "That was smooth-ie.", "Fresh work, team.", "Peachy keen."];
 
 /** The same list on the same day always gets the same cheer. */
@@ -565,13 +563,7 @@ export function DayScreen({ boot, session, target, onLock, onManage }: Props) {
             <div key={`cheer-${listKey}`} ref={cheerBanner} className="pop relative mb-3 flex scroll-mt-3 items-center gap-3 rounded-xl bg-success/10 px-4 py-3 font-medium text-success">
               <span aria-hidden className={cx("brand-mark brand-palm h-7 shrink-0", party === listKey && "sway")} />
               {shiftInfo?.label} is all done.{!readOnly && ` ${cheer(listKey)}`}
-              {party === listKey &&
-                Array.from({ length: 22 }, (_, i) => {
-                  const angle = (i / 22) * 2 * Math.PI;
-                  const reach = 70 + ((i * 37) % 80);
-                  const style = { "--dx": `${Math.cos(angle) * reach * 1.6}px`, "--dy": `${Math.sin(angle) * reach - 30}px`, "--rot": `${(i % 2 ? 1 : -1) * (200 + i * 20)}deg`, "--c": CONFETTI[i % CONFETTI.length], "--delay": `${(i % 5) * 25}ms` };
-                  return <span key={i} aria-hidden className="confetti" style={style as React.CSSProperties} />;
-                })}
+              {party === listKey && <Confetti />}
             </div>
           ) : (
             <p className={cx("mb-2 text-sm", overdue ? "font-medium text-destructive" : "text-muted-foreground")}>

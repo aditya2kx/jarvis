@@ -1,3 +1,7 @@
+## 2026-12-29 — Store Tasks: Goals & bonus for the managers (Issue #643)
+
+Bonus goals lived in a spreadsheet nobody could check. Goals & bonus is now its own project in Store Tasks: shift coverage, popups, menu in stock and budget, tasks on time and Google reviews, each with every item behind it. Two jobs read the facts (Square, timecards, bank charges, order emails). Only the owner excuses, awards a % and approves; managers comment and see only their own. Starts January 1. Approving records the paycheck but does not enter it in ADP. Instagram is a follow-up. Decisions: `docs/plans/i643-goals-bonus-decisions.md`.
+
 ## 2026-12-28 — Labor: holiday hours and future store hours (Issue #662)
 
 Shorter hours set in Square for Dec 24 / 31 changed every later Thursday's schedule, because Square only has one set of weekly hours. Scheduling rules now has **Holiday and future hours**: hours (or closed) for a date or range, and new regular hours from a date on. Schedules use them instead of Square's on those dates; Square itself is not changed.

@@ -3501,6 +3501,7 @@ Project tasks need a due date: adding one without it, or clearing it, returns 40
 | Data | Firestore database `storetasks`; photos in `gs://jarvis-store-tasks-photos` |
 | Schedule | Cloud Scheduler `store-tasks-tick`, every 10 minutes → `POST /internal/tick` |
 | Google reviews | Cloud Run job `store-tasks-reviews`, every 15 minutes (Cloud Scheduler job of the same name), own identity `store-tasks-reviews@`: the only one here that reads the inbox (`gmail_adi_palmetto`) |
+| Goals & bonus | `/goals` in the app. Cloud Run jobs `store-tasks-goals-watch` (Square, every 10 minutes 6 AM–10 PM) and `store-tasks-goals-facts` (timecards, charges, order emails, 5 AM and 1 PM), own identity `store-tasks-goals@`: the only one here that reads `adp_punches`, `plaid_transactions`, `square_palmetto_oauth` and the shops' order inbox (`gmail_texas_orders`) |
 | Secrets | `store-tasks-signing-key`, `store-tasks-internal-token`, `store-tasks-push-token` |
 
 ```bash
@@ -3519,6 +3520,13 @@ gcloud logging read 'resource.labels.service_name="store-tasks-api" AND textPayl
   --project jarvis-bhaga-prod --freshness 1d --limit 20
 ```
 
+- **Goals & bonus numbers look wrong or old:** `store-tasks fail reason=goal_job_watch|goal_job_facts|goal_orders_inbox|goals_refresh`
+  in the logs names the source that failed. Both jobs can be run again at any time:
+  `gcloud run jobs execute store-tasks-goals-facts --region us-central1 --project jarvis-bhaga-prod --wait`
+  (`--args="-m,cloud.store_tasks.goal_job,facts,--month,2027-01"` for one month). A run replaces facts only; excuses,
+  comments, awards and payroll entries are kept elsewhere and never touched. With the order inbox unreadable, Amazon and
+  WebstaurantStore charges count in full until the grant works again.
+- **Goals & bonus for payroll:** approving a bonus records the amount and its paycheck. It does not enter anything in ADP.
 - **Shop iPad code:** Manage → Sign-in lists every store you manage with the 6-digit code in
   plaintext (Copy / Issue new / optional custom digits). One active code per store; issuing or
   changing it signs that store’s shop devices out. A code set before digits were kept shows

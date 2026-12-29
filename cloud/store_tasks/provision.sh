@@ -67,7 +67,30 @@ for SECRET in gmail_adi_palmetto store-tasks-internal-token; do
     --member "serviceAccount:$MAIL_SA_EMAIL" --role roles/secretmanager.secretAccessor >/dev/null
 done
 
+# The goals jobs read what no one else here may: timecards, bank charges, Square and the shops' order emails. They have
+# their own identity, no address, and hand the API only the results. gmail_texas_orders is a read-only Gmail grant for
+# the shops' shared inbox, made once like gmail_adi_palmetto (skills/gmail/README.md).
+GOALS_SA=store-tasks-goals
+GOALS_SA_EMAIL="$GOALS_SA@$PROJECT.iam.gserviceaccount.com"
+have gcloud iam service-accounts describe "$GOALS_SA_EMAIL" --project "$PROJECT" \
+  || gcloud iam service-accounts create "$GOALS_SA" --project "$PROJECT" --display-name "Store Tasks goals facts"
+gcloud projects add-iam-policy-binding "$PROJECT" --member "serviceAccount:$GOALS_SA_EMAIL" \
+  --role roles/bigquery.jobUser --condition None >/dev/null
+for DATASET in bhaga bhaga_houston; do
+  for TABLE in adp_scheduled_shifts adp_punches plaid_transactions plaid_taxonomy_nodes; do
+    bq --project_id "$PROJECT" query --use_legacy_sql=false --quiet \
+      "GRANT \`roles/bigquery.dataViewer\` ON TABLE \`$PROJECT.$DATASET.$TABLE\` TO 'serviceAccount:$GOALS_SA_EMAIL'" \
+      >/dev/null || echo "note: no $DATASET.$TABLE yet — re-run after it exists"
+  done
+done
+for SECRET in square_palmetto_oauth gmail_texas_orders store-tasks-internal-token; do
+  gcloud secrets add-iam-policy-binding "$SECRET" --project "$PROJECT" \
+    --member "serviceAccount:$GOALS_SA_EMAIL" --role roles/secretmanager.secretAccessor >/dev/null
+done
+
 if [ -n "$DEPLOYER" ]; then
+  gcloud iam service-accounts add-iam-policy-binding "$GOALS_SA_EMAIL" --project "$PROJECT" \
+    --member "serviceAccount:$DEPLOYER" --role roles/iam.serviceAccountUser >/dev/null
   gcloud iam service-accounts add-iam-policy-binding "$MAIL_SA_EMAIL" --project "$PROJECT" \
     --member "serviceAccount:$DEPLOYER" --role roles/iam.serviceAccountUser >/dev/null
   gcloud iam service-accounts add-iam-policy-binding "$SA_EMAIL" --project "$PROJECT" \

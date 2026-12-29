@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import email.utils
 import json
 import urllib.parse
 import urllib.request
@@ -25,6 +26,22 @@ def get(path: str, access: str) -> dict:
     req = urllib.request.Request(f"{API}/{path}", headers={"Authorization": f"Bearer {access}"})
     with urllib.request.urlopen(req, timeout=20) as r:
         return json.loads(r.read())
+
+
+def headers(message: dict) -> dict[str, str]:
+    """By lower-case name. The first of each is kept: that is the one Gmail added."""
+    out: dict[str, str] = {}
+    for h in message["payload"].get("headers") or []:
+        out.setdefault(h["name"].lower(), h["value"])
+    return out
+
+
+def genuine(message: dict, sender: str) -> bool:
+    """Really from ``sender``: anyone can write that name, so Gmail's own check must have passed."""
+    h = headers(message)
+    checks = h.get("authentication-results", "")
+    return (email.utils.parseaddr(h.get("from", ""))[1].lower() == sender
+            and checks.lstrip().startswith("mx.google.com") and "dmarc=pass" in checks)
 
 
 def text(payload: dict, mime: str | None = None) -> str:

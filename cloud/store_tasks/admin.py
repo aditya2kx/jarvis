@@ -11,6 +11,7 @@
     python3 -m cloud.store_tasks.admin project-defaults --id leadership [--apply]
     python3 -m cloud.store_tasks.admin project --id leadership --name Leadership \
         --admin "First Last=a@b.com" --member "First Last=c@d.com" --tag Austin --tag Houston
+    python3 -m cloud.store_tasks.admin goals --file program.json   # the first Goals & bonus program; people and pay stay out of git
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ from zoneinfo import ZoneInfo
 
 from skills.google_signin import access
 
-from cloud.store_tasks import auth, model, service as svc, store as st, tracker as tr
+from cloud.store_tasks import auth, goals as gl, model, service as svc, store as st, tracker as tr
 
 SIGNIN_SERVICE = "store-tasks-app"
 STORES_DIR = pathlib.Path(__file__).parent / "stores"
@@ -104,8 +105,11 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("seed", "manager", "account", "cutover",
-                 "photo-sizes", "project", "project-defaults", "copy-templates", "due-times"):
+                 "photo-sizes", "project", "project-defaults", "copy-templates", "due-times", "goals"):
         sp = sub.add_parser(name)
+        if name == "goals":
+            sp.add_argument("--file", required=True, help="JSON with the arguments of goals.Goals.set_up")
+            continue
         if name == "project-defaults":
             sp.add_argument("--id", required=True, help="the project's address: /p/<id>")
             sp.add_argument("--apply", action="store_true", help="write the defaults; without it, only list them")
@@ -189,6 +193,9 @@ def main(argv: list[str] | None = None) -> int:
         for person in people:
             print(person["name"], "Google sign-in:", access.Access(SIGNIN_SERVICE).set(person["email"].lower(), True))
         print(f"project {p['name']!r} at /p/{p['id']}: {len(p['members'])} members")
+    elif args.cmd == "goals":
+        p = gl.Goals(tasks).set_up(**json.loads(pathlib.Path(args.file).read_text()))
+        print(f"goals: {len(p['goals'])} goals for {len(p['people'])} managers from {p['starts']}; give access in the app")
     elif args.cmd == "project-defaults":
         filled = tr.Tracker(tasks).fill_defaults(args.id, args.apply)
         for i in filled:

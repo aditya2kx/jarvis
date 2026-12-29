@@ -21,10 +21,12 @@ consume its events. See cloud/store_tasks/README.md.
     POST /v1/tasks/photo-rule        manager: needs_photo on/off for several tasks
     GET|POST /v1/templates (+ /order), /v1/staff, /v1/accounts, GET /v1/history, GET /v1/feedback   (manager)
     GET /v1/shop-codes, PUT /v1/shop-code and /v1/shop-codes/<store>  manager shop codes (plaintext; omit code to issue)
+    GET /v1/goals, POST …/acts (+ /undo), /events (+ /<id>/photo), /payroll, PUT …/program, /access   goals & bonus, by Google account
     /v1/projects[/<id> (+ /parse, /items, /items/<id>/notes, /members)]   private projects, by Google account (members)
     POST /internal/tick              scheduled: shared-shift sync, Slack accounts, duty summaries
     POST /internal/stores/<s>/reviews, GET|PUT …/review-settings   customer reviews in, and how they post
     POST /internal/stores/<s>/sync-shifts | tasks, GET|PUT …/duty-summaries, GET …/closing-counts
+    GET /internal/goals/sources, GET|PUT …/state/<key>, PUT …/facts   what the goals jobs read and found
 """
 
 from __future__ import annotations
@@ -42,7 +44,7 @@ from flask import Flask, Response, g, jsonify, redirect, request
 from skills.google_signin import access, identity
 
 
-from cloud.store_tasks import auth, notify, reviews, shared_sync, slack_people, summaries
+from cloud.store_tasks import auth, goal_own, goals as gl, notify, reviews, shared_sync, slack_people, summaries
 from cloud.store_tasks import service as svc
 from cloud.store_tasks import tracker as tr
 from cloud.store_tasks import store as st
@@ -64,6 +66,7 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
     signin_service = os.environ.get("STORE_TASKS_SIGNIN_SERVICE", "store-tasks-app")
     aud = identity.audience(signin_service)
     tracker = tr.Tracker(tasks)
+    goals = gl.Goals(tasks)
     signed_in = signed_in or (lambda headers: identity.email_from_headers(headers, aud))
     signin_access = signin_access or access.Access(signin_service)
 
@@ -394,8 +397,8 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
 
     def grant(emails: list[str], allowed: bool) -> None:
         for e in emails:
-            if not allowed and (tasks.docs.get(st.ACCOUNTS, e) or tracker.projects(e)):
-                continue  # still signs in for a store or another project
+            if not allowed and (tasks.docs.get(st.ACCOUNTS, e) or tracker.projects(e) or goals.allowed(e)):
+                continue  # still signs in for a store, another project or their goals
             signin_access.set(e, allowed)
 
     @app.get("/v1/projects")
@@ -406,7 +409,8 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
         stores = []
         if acct and acct.get("active", True):
             stores = [{"id": s, "name": tasks.store(s).name} for s in [acct["store"], *sorted(acct.get("also") or {})]]
-        return jsonify(store=stores[0] if stores else None, stores=stores, projects=tracker.projects(g.email))
+        return jsonify(store=stores[0] if stores else None, stores=stores, projects=tracker.projects(g.email),
+                       **({"goals": True} if goals.allowed(g.email) else {}))
 
     @app.get("/v1/projects/<pid>")
     @person_required
@@ -486,6 +490,88 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
             raise svc.Invalid("Google would not add one of those accounts — check each is a real Google account")
         grant(removed, False)
         return jsonify(tracker.view(pid, g.email))
+
+    # ── goals & bonus: only for the owner and the managers he gives access to ──
+
+    @app.get("/v1/goals")
+    @person_required
+    def goals_view():
+        device = auth.sign_google(g.email, tasks.now().timestamp()) if g.has_device else None
+        return jsonify({**goals.view(g.email), "device": device})
+
+    @app.post("/v1/goals/acts")
+    @person_required
+    def goals_act():
+        said = goals.act(g.email, body())
+        return jsonify(batch=said[0]["batch"], view=goals.view(g.email))
+
+    @app.post("/v1/goals/acts/undo")
+    @person_required
+    def goals_undo():
+        goals.undo(g.email, body().get("batch", ""), body().get("item"))
+        return jsonify(view=goals.view(g.email))
+
+    @app.post("/v1/goals/events")
+    @person_required
+    def goals_event():
+        event = goals.save_event(g.email, body())
+        return jsonify(event=event, view=goals.view(g.email))
+
+    @app.delete("/v1/goals/<goal_id>/events/<event_id>")
+    @person_required
+    def goals_remove_event(goal_id: str, event_id: str):
+        goals.remove_event(g.email, goal_id, event_id)
+        return jsonify(view=goals.view(g.email))
+
+    @app.post("/v1/goals/<goal_id>/events/<event_id>/photo")
+    @person_required
+    def goals_event_photo(goal_id: str, event_id: str):
+        goals.add_event_photo(g.email, goal_id, event_id, *upload())
+        return jsonify(view=goals.view(g.email))
+
+    @app.delete("/v1/goals/<goal_id>/events/<event_id>/photos/<path:path>")
+    @person_required
+    def goals_remove_event_photo(goal_id: str, event_id: str, path: str):
+        goals.remove_event_photo(g.email, goal_id, event_id, path)
+        return jsonify(view=goals.view(g.email))
+
+    @app.get("/v1/goals/photos/<path:path>")
+    @person_required
+    def goals_photo(path: str):
+        data, mimetype = goals.photo(g.email, path, request.args.get("size"))
+        return Response(data, mimetype=mimetype, headers={"Cache-Control": "private, max-age=604800, immutable"})
+
+    @app.put("/v1/goals/program")
+    @person_required
+    def goals_save():
+        b = body()
+        return jsonify(view=goals.save_goals(g.email, b.get("version"), list(b.get("goals") or [])))
+
+    @app.put("/v1/goals/access")
+    @person_required
+    def goals_access():
+        b = body()
+        on = bool(b.get("on"))
+        view, emails = goals.set_access(g.email, str(b.get("store") or ""), str(b.get("person") or ""), on)
+        try:
+            grant(emails, on)
+        except Exception as e:
+            log.error("store-tasks fail reason=goals_signin_grant person=%s on=%s err=%r", b.get("person"), on, e)
+            raise svc.Invalid("saved here, but Google sign-in did not take the change; try again")
+        return jsonify(view=view)
+
+    @app.post("/v1/goals/payroll")
+    @person_required
+    def goals_payroll():
+        goals.send(g.email, list(body().get("rows") or []))
+        return jsonify(view=goals.view(g.email))
+
+    @app.post("/v1/goals/payroll/withdraw")
+    @person_required
+    def goals_payroll_withdraw():
+        b = body()
+        goals.withdraw(g.email, str(b.get("person") or ""), str(b.get("period") or ""))
+        return jsonify(view=goals.view(g.email))
 
     @app.get("/v1/staff")
     @manager_required
@@ -656,6 +742,29 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
     def sync_shifts(store_id: str):
         return jsonify(shared_sync.sync(tasks, store_id))
 
+    @app.get("/internal/goals/sources")
+    @internal_required
+    def goals_sources():
+        return jsonify(goals.sources())
+
+    @app.get("/internal/goals/state/<key>")
+    @internal_required
+    def goals_state(key: str):
+        return jsonify(goals.state(key))
+
+    @app.put("/internal/goals/state/<key>")
+    @internal_required
+    def goals_save_state(key: str):
+        goals.save_state(key, body()["value"])
+        return jsonify(ok=True)
+
+    @app.put("/internal/goals/facts")
+    @internal_required
+    def goals_facts():
+        b = body()
+        goals.save_part(b["scope"], b["kind"], b["period"], b["part"], b["value"])
+        return jsonify(ok=True)
+
     @app.post("/internal/tick")
     @internal_required
     def tick():
@@ -687,6 +796,11 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
             except Exception as e:
                 log.error("store-tasks fail reason=reviews store=%s err=%r", sid, e)
                 out[sid]["reviews"] = "failed"
+        try:
+            out["goals"] = goal_own.refresh(goals)
+        except Exception as e:
+            log.error("store-tasks fail reason=goals_refresh err=%r", e)
+            out["goals"] = "failed"
         return jsonify(out)
 
     return app

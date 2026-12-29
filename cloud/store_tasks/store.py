@@ -32,6 +32,13 @@ SHIFTS = "shared_shifts"  # read-only shared data, written by shared_sync only
 JOBS = "jobs"
 TRACKERS = "trackers"  # projects: private action-item lists, apart from any store, and who is on each
 TRACKER_ITEMS = "tracker_items"
+GOALS = "goals"  # one document: the bonus program's owners, managers, access and goals
+GOAL_HISTORY = "goal_history"  # what the program said before each change, append-only
+GOAL_FACTS = "goal_facts"  # what happened, per store or person, goal kind and period; written by jobs only
+GOAL_STATE = "goal_state"  # what the goals jobs remember between runs
+GOAL_SAYS = "goal_says"  # excuses, comments and awards, one document each, never edited
+GOAL_EVENTS = "goal_events"
+GOAL_PAYROLL = "goal_payroll"  # bonuses the owner approved, per person and period
 FEEDBACK = "feedback"  # problems and ideas from the crew, with what was on screen and their last steps
 
 _BATCH = 400

@@ -60,6 +60,8 @@ from skills.adp_run_automation import unavailability_approve_backend as ab
 from skills.adp_run_automation import unavailability_write_backend as ub
 from skills.adp_run_automation.schedule_backend import MAX_SCHEDULE_WEEKS
 
+_STORE_PROFILES = Path(__file__).resolve().parents[1] / "knowledge-base" / "store-profiles"
+
 
 ASSIGN_TABLE = "labor_open_shift_assignments"
 
@@ -1741,11 +1743,25 @@ def start_apply_job(store: str, batch_id: str) -> str:
     return _start_write_job(store, "apply", "BHAGA_SCHEDULE_BATCH_ID", batch_id, timeout="7200s")
 
 
+def store_env(store: str) -> dict[str, str]:
+    """The env that points a job at one store's data (as the console's withStoreEnv).
+
+    The job's own defaults are Austin's, so only what the store's profile has different is sent.
+    """
+    profile = json.loads((_STORE_PROFILES / f"{store}.json").read_text())
+    own = {
+        "BHAGA_BQ_DATASET": (profile.get("bq_dataset"), "bhaga"),
+        "BHAGA_FIRESTORE_COLLECTION": (profile.get("firestore_collection"), "runs"),
+        "BHAGA_GCS_CACHE_BUCKET": (profile.get("gcs_cache_bucket"), "bhaga-scrape-cache"),
+    }
+    return {"BHAGA_STORE": store, **{k: v for k, (v, default) in own.items() if v and v != default}}
+
+
 def _start_write_job(store: str, mode: str, key: str, value: str, *, timeout: str | None = None) -> str:
     overrides: dict = {"containerOverrides": [{"env": [
         {"name": "BHAGA_ADP_SCHEDULE_WRITE", "value": mode},
         {"name": "BHAGA_IGNORE_HALT", "value": "1"},
-        {"name": "BHAGA_STORE", "value": store},
+        *({"name": k, "value": v} for k, v in store_env(store).items()),
         {"name": key, "value": value},
     ]}]}
     if timeout:

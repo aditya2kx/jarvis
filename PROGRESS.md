@@ -1,3 +1,7 @@
+## 2026-12-28 — Labor: fixed shift sets, set per store in Scheduling rules (Issue #658)
+
+Scheduling rules › Shift times has a **Fixed shifts** option: the same shifts every day per set of store hours, assigned over the whole week. Order of priority: the weekly hours cap, managers' own *At least* hours, everyone's weekly minimum, then personal *About* targets. A cleared week is re-planned from what people had before the clear, and `clear_adp_weeks.py` refuses a store / dataset mismatch. Previews can show unreleased rules from their own copy of the rules table. After deploy: save the reviewed settings to the live rules for both stores, then add the January shifts to ADP (both stores were cleared from Jan 4).
+
 ## 2026-12-28 — Store Tasks: new Google reviews post to Slack (Issue #643)
 
 Nobody saw new reviews once the Make.com feed was switched off. Google's own review emails are now read every 15 minutes, saved in Store Tasks for both stores, and posted once each to the drafts channel (the console's Automations → Google reviews sets each store's channel, timing and on/off). Posts link to the exact review on Google Maps, never name staff, and announce the shared $20; nothing here pays it. The emails stand in until Google approves the Business Profile API. `cloud/store_tasks/README.md` § Customer reviews.

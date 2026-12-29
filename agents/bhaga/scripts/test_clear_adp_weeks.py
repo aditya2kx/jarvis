@@ -78,6 +78,18 @@ class MainTests(unittest.TestCase):
         queue.assert_not_called()
         start.assert_not_called()
 
+    def test_refuses_another_stores_dataset(self):
+        rc, out, queue, start = self._main("--store", "houston", "2026-11-09", "2026-11-29")
+        self.assertEqual(rc, 2)
+        self.assertIn("BHAGA_BQ_DATASET=bhaga_houston", out)
+        queue.assert_not_called()
+        start.assert_not_called()
+
+    def test_jobs_run_on_the_stores_own_data(self):
+        self.assertEqual(w.store_env("houston"), {
+            "BHAGA_STORE": "houston", "BHAGA_BQ_DATASET": "bhaga_houston",
+            "BHAGA_FIRESTORE_COLLECTION": "runs_houston", "BHAGA_GCS_CACHE_BUCKET": "bhaga-scrape-cache-houston"})
+
     def test_refuses_without_queueing(self):
         for args, busy, why in (
             (["2026-11-02", "2026-11-29"], None, "after today"),

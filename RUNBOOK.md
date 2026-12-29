@@ -2120,6 +2120,17 @@ draft still schedules the floor and says so. *Follow recent weeks* (`staffing.tr
 orders-per-open-day ÷ the 8-week average (closed days ignored); the factor shows in the Staffing-basics
 hint and the **Needed** tooltip. Weeks already saved to ADP are never re-drafted.
 **Weekly cap mode:** Scheduling rules › Weekly cap has *No cap / % of sales / Fixed hours*. *Fixed hours* (`staffing.capHoursWeek`) is an absolute weekly paid-hours cap for a store with no sales history (Houston, week one); *% of sales* wins when both are set and forecastable. Switching clears the other. The old Labor-page header "Hours goal" control is gone (the goal is still edited on the Home scorecard and remains the fallback ceiling).
+**Fixed shifts:** Scheduling rules › Shift times › *Fixed shifts* (`staffing.shiftTimes = "fixed"`) drafts the same
+shifts every day from `staffing.shiftSets`, one set per store hours, whatever the order volume. Choosing it adds
+a starter set for the store's usual hours to edit. A day whose Square hours have no set uses the closest one (starts
+stay, the opener and closers follow the staffed window, and a shift that would fall under the shortest shift starts earlier or ends later instead of being dropped) and the editor offers to add one. The whole week is assigned at once: shifts filled → people's own
+*At least* (`min_week_hours`, for managers; their shifts may stretch up to the unpaid-meal limit) → everyone's
+`minWeekHours` where availability allows → people's own *About* (`target_week_hours`) → few hours lost against ADP → an even share. For a week
+cleared in ADP, "what people had" is what its last clear deleted (`adp_shift_changes`, applied `shift-delete`). At most 5 days
+a week unless the person has their own *At most … shifts / week* rule (`max_shifts_per_week`). With a hard cap, hours a
+manager's longer shift adds are taken back by trimming others' shifts by half hours: first where 3+ people are on, then where it leaves one person alone for at most an hour. Busy hours can
+add shifts on top, up to the cap. Everything comes from the store's saved rules; **Update weeks** re-plans weeks already in ADP.
+In every mode, someone's own weekly minimum lifts the common max hours / week when it is higher.
 **Hard cap (Issue #596, `staffing.hardCap`, off in versions saved before it):** with a cap set (either mode) and **Hard cap**
 on, the cap is a ceiling on the week's paid hours (ADP + draft). Priority: labor cost → `minPeople` coverage
 (always drafted; the card says *Over cap* when it alone needs more) → day & solo rules → busy hours, only what's
@@ -2233,7 +2244,8 @@ Every change made from Coverage waits in one sticky **Changes to ADP** tray (loc
   suggestions (Review & add). One Apply takes at most 160 changes. Agents run the same clear
   with `/prod-ops clear-weeks <from> <through> [limit=N] [dry-run]` (`clear_adp_weeks.py`: same rows, one
   batch, starts the Apply job, refuses while another schedule write runs; `limit=1` = one-shift canary;
-  counts only in the log).
+  counts only in the log). For Houston set `BHAGA_BQ_DATASET=bhaga_houston` and pass `--store houston`;
+  the script refuses when the store and dataset disagree, and starts the job with that store's own settings.
 - Unavailability changes (#427) stage into the same tray (`CONSOLE_ADP_UNAVAIL_WRITE`, on since
   2026-12-23). The job does all five kinds (#431, `unavailability_write_backend.py`): **approve / deny** press
   the matching request card's APPROVE / REJECT; **add** fills Actions › Create unavailability; **delete** uses
@@ -3110,6 +3122,11 @@ branch) saves access to its own `bhaga.console_access_grants_<tag>` table (creat
 090, 7-day expiry renewed per deploy) and edits its own IAP sign-in list, so `/access` can be tried
 end to end without touching prod grants — `POST /api/access` is the one write `CONSOLE_PREVIEW=1`
 lets through, and only when `CONSOLE_ACCESS_TABLE` is not the prod table.
+
+**Unreleased scheduling rules in a preview:** the live console cannot read settings it has no code for (its Labor page
+would fall back to default rules), so never save them to `labor_schedule_rules` before the release. Copy that table to
+`labor_schedule_rules_<tag>` in **both** `bhaga` and `bhaga_houston` (`<tag>` as in the access table), add a version
+there and re-push: the workflow sets `CONSOLE_RULES_TABLE`, which only a preview reads. Give the copies an expiry.
 
 **Pre-PR branch preview** (Issue #415): push a short `preview/<issue>-<slug>` (that prefix opens
 no PR; the WIF token subject carries the ref and GCP caps it at 127 bytes, so long names fail auth

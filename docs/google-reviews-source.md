@@ -23,10 +23,10 @@ daily_refresh.py → process_reviews.py → review_source.fetch_new_reviews()
 | Key | Required | Meaning | Business Profile field |
 |---|---|---|---|
 | `posted_at` | yes | ISO 8601 **with offset** (`Z` is fine) | `createTime` |
-| `rating` | yes | integer 1–5 | `starRating` (`ONE`…`FIVE`, convert to a number) |
+| `rating` | yes | integer 1–5 | `starRating` (already a number) |
 | `reviewer` | yes | public display name | `reviewer.displayName` |
 | `comment` | no | review text, `""` for a rating only | `comment` |
-| `review_url` | no | link to the review | not returned by the reviews list; leave empty or link the location's reviews page |
+| `review_url` | no | link to the review | built from the id in `reviewReplyUrl`, as `review_google.py` does |
 
 A record missing a required field is reported as unparseable and is not credited. Send the original
 comment text, not a translated copy: named staff are read from it.
@@ -34,16 +34,14 @@ comment text, not a translated copy: named staff are read from it.
 ## Access required
 
 - A Google account that is an owner or manager of the store's Business Profile.
-- A Google Cloud project approved for the Business Profile APIs (access is requested from Google;
-  a new project has no quota until approved).
-- OAuth with the `https://www.googleapis.com/auth/business.manage` scope. Keep the refresh token in
-  Secret Manager, readable by the service account of the `bhaga-daily-refresh` job
-  (`skills/credentials/registry.py` is where the credential is declared).
+- A Google Cloud project approved for the Business Profile APIs: `jarvis-bhaga-prod` is, since December 2026.
+- OAuth with the `https://www.googleapis.com/auth/business.manage` scope: secret `google_business_adi_palmetto` covers both
+  stores. Today only the Store Tasks review job can read it.
 - The account and location ids for each store. Put them in the store profile
   (`agents/bhaga/knowledge-base/store-profiles/<store>.json`), not in code.
-- Reviews are listed at `GET https://mybusiness.googleapis.com/v4/accounts/{account}/locations/{location}/reviews`
-  (paged; newest first with `orderBy=updateTime desc`). Check Google's current documentation before
-  building on it.
+- Reviews are listed at `GET https://businessprofilereviews.googleapis.com/v1alpha/locations/{location}/reviews`. The older
+  `mybusiness` v4 API can't be switched on for this project. `cloud/store_tasks/review_google.py` already reads both stores
+  this way.
 
 ## Backfill since 2026-10-30
 

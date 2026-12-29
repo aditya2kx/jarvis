@@ -243,17 +243,14 @@ $150 a quarter for each Austin AM, $200 for the Houston manager.
   - 4 stars: a thank-you and "what would have made it a 5?". No bonus.
   - 1–3 stars: no blame and no mention of who was working. "Let's understand what happened and do better next time", and
     ask for ideas in the thread.
-- **Until Google approves the API, the source is Google's review emails** to the account that manages both profiles
-  ("Customer reviews" emails switched on 2026-12-28; they had been off). Google sometimes bundles reviews into one late email
-  with only the start of each comment. The bonus waits for the exact time, which the emails do not give.
+- **Switched from Google's emails to the API on 2026-12-29**, once it had been read for both stores and matched what Google
+  shows. It gives the full comment and the exact time, which the staff bonus needs. Old reviews are saved without being posted.
 - **Build now, posting only to the drafts channel** until the owner says otherwise (2026-12-28).
 - **Staff review bonus restarts January 1, 2027**, both stores. Reviews posted between Oct 30 and Dec 31 pay nothing.
 - Access: the Google project stays on the owner's personal account; the application must come from the account that manages
   both store profiles.
-- **Approved by 2026-12-29:** the project's Business Profile quota shows 300 a minute, set by Google. The two list APIs are on.
-- **Applied 2026-12-28**, Google case `8-4800000041828`, for project `887772634501`, using the Austin profile. Google quotes
-  7–10 business days (about Jan 7–12). Don't apply again: duplicates slow it down. Approved when the project's Business
-  Profile quota shows 300 a minute instead of 0.
+- **Approved by 2026-12-29** (applied 2026-12-28, Google case `8-4800000041828`, project `887772634501`). Reviews come from
+  the newer Business Profile Reviews API; the older v4 one can't be switched on for this project.
 - Staff bonus rule: $20 in total per 5-star review with a comment, split equally among part-time staff clocked in when it
   was posted. Houston gets the same rule unless the owner says otherwise.
 

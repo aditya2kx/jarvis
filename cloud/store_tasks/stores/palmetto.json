@@ -3,6 +3,7 @@
   "name": "Austin",
   "tz": "America/Chicago",
   "shifts_dataset": "bhaga",
+  "google": {"location": "locations/6979069171034537245", "cid": "10222791826497716658"},
   "cutover_date": null,
   "shifts": [
     {"id": "opening", "label": "Opening", "due": "07:00", "team_from": "05:30", "team_to": "08:00"},

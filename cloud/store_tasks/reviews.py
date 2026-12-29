@@ -55,7 +55,8 @@ def overview(tasks: svc.Tasks, store_id: str) -> dict:
 
 
 def save(tasks: svc.Tasks, store_id: str, rows: list[dict]) -> int:
-    """Store the ones not stored yet; returns how many were new."""
+    """Store the ones not stored yet; returns how many were new. One we have is brought up to date when the source
+    knows exactly when it was posted: the full comment, and stars or words the customer changed since."""
     added = 0
     for r in rows:
         rating = r.get("rating")
@@ -68,11 +69,15 @@ def save(tasks: svc.Tasks, store_id: str, rows: list[dict]) -> int:
         if seen.tzinfo is None:
             raise svc.Invalid("seen_at needs a time zone")
         rid = f"{store_id}_{source}_{auth.sha256(key)[:16]}"
-        added += tasks.docs.create(st.REVIEWS, rid, {
-            "id": rid, "store": store_id, "source": source, "key": key, "reviewer": reviewer, "rating": rating,
-            "comment": str(r.get("comment") or "").strip(), "cut": bool(r.get("cut")),
-            "seen_at": seen.isoformat(), "posted_at": r.get("posted_at"),  # None: only when we heard of it is known
-            "url": r.get("url") or None, "slack_at": None, "saved_at": tasks.now().isoformat()})
+        said = {"reviewer": reviewer, "rating": rating, "comment": str(r.get("comment") or "").strip(), "cut": bool(r.get("cut")),
+                "posted_at": r.get("posted_at"), "url": r.get("url") or None}  # posted_at None: only when we heard of it is known
+        have = tasks.docs.get(st.REVIEWS, rid)
+        if have is None:
+            added += tasks.docs.create(st.REVIEWS, rid, {
+                "id": rid, "store": store_id, "source": source, "key": key, **said,
+                "seen_at": seen.isoformat(), "slack_at": None, "saved_at": tasks.now().isoformat()})
+        elif said["posted_at"] and any(have.get(k) != v for k, v in said.items()):
+            tasks.docs.set(st.REVIEWS, rid, said, merge=True)
     return added
 
 

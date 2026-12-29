@@ -3,6 +3,7 @@
   "name": "Houston",
   "tz": "America/Chicago",
   "shifts_dataset": "bhaga_houston",
+  "google": {"location": "locations/5582955042618417243", "cid": "16003946662636482928"},
   "cutover_date": "2026-11-22",
   "shifts": [
     {

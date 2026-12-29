@@ -3501,7 +3501,7 @@ Project tasks need a due date: adding one without it, or clearing it, returns 40
 | Tasks API | Cloud Run `store-tasks-api`, runtime identity `store-tasks@` (its database, bucket and topic only; read-only on `adp_scheduled_shifts` and `adp_directory_status`) |
 | Data | Firestore database `storetasks`; photos in `gs://jarvis-store-tasks-photos` |
 | Schedule | Cloud Scheduler `store-tasks-tick`, every 10 minutes → `POST /internal/tick` |
-| Google reviews | Cloud Run job `store-tasks-reviews`, every 15 minutes (Cloud Scheduler job of the same name), own identity `store-tasks-reviews@`: the only one here that reads the inbox (`gmail_adi_palmetto`) |
+| Google reviews | Cloud Run job `store-tasks-reviews`, every 15 minutes (Cloud Scheduler job of the same name), own identity `store-tasks-reviews@`: the only one here that can use the Google Business Profile grant (`google_business_adi_palmetto`) |
 | Goals & bonus | `/goals` in the app. Cloud Run jobs `store-tasks-goals-watch` (Square, every 10 minutes 6 AM–10 PM) and `store-tasks-goals-facts` (timecards, charges, order emails, 5 AM and 1 PM), own identity `store-tasks-goals@`: the only one here that reads `adp_punches`, `plaid_transactions`, `square_palmetto_oauth` and the shops' order inbox (`gmail_texas_orders`) |
 | Secrets | `store-tasks-signing-key`, `store-tasks-internal-token`, `store-tasks-push-token` |
 
@@ -3542,10 +3542,9 @@ gcloud logging read 'resource.labels.service_name="store-tasks-api" AND textPayl
   `admin manager --store <id> --name "<name>"`), then add their own Google account on each store's
   Sign-in page (or `admin account --store <id> --email … --staff "<name>"`). The second store is
   added to the same account; removing it there leaves their other stores and their Google sign-in.
-- **New Google reviews are not posting:** they come from Google's emails, which can be hours late. Look for
-  `reason=review_mail` or `review_mail skipped` (an email it did not recognise) in the job's log
-  (`resource.labels.job_name="store-tasks-reviews"`); if there is neither, check that
-  "Customer reviews" emails are on in Google Business Profile → Notifications for adi@mypalmetto.co. Reviews older than
+- **New Google reviews are not posting:** look for `reason=review_google` in the job's log
+  (`resource.labels.job_name="store-tasks-reviews"`). `review_google_access` means the grant stopped working: sign in again as
+  adi@mypalmetto.co and save a new version of `google_business_adi_palmetto`. Reviews older than
   3 days are saved but not posted. Run it now: `gcloud run jobs execute store-tasks-reviews --region us-central1
   --project jarvis-bhaga-prod --wait` (safe to repeat; a review posts once).
 - **Review post settings:** Operator Console `/automations/google-reviews`, per store: on/off, Slack channel (drafts until

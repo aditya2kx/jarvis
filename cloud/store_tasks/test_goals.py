@@ -275,6 +275,9 @@ def test_reviews_add_to_what_google_showed():
     rows = [r("old", "2026-12-20T12:00:00-06:00", 5), r("new", "2027-01-10T12:00:00-06:00", 1)]
     f = own.review_facts(rows, "austin", "2027-Q1", {"total": 9, "rating": 5.0, "day": "2026-12-28T12:00:00-06:00"})
     assert (f["count"]["value"], f["rating"]["value"], [i["id"] for i in f["count"]["items"]]) == (10, 4.6, ["new"])
+    # Google's times are in UTC: 17:30Z is 11:30 AM here, before the total was read at noon, so it is already in it.
+    f = own.review_facts([r("in", "2027-01-10T17:30:00+00:00", 5)], "austin", "2027-Q1", {"total": 9, "rating": 5.0, "day": "2027-01-10T12:00:00-06:00"})
+    assert f["count"]["value"] == 9
 
 
 def test_a_finished_quarter_keeps_the_last_numbers_read_in_it(g, clock):

@@ -108,7 +108,8 @@ $150 a month at both stores.
 - Hours changes: Slack plus Square. `square_location_hours` misses one-day changes: it caught Dec 24 but
   not the late openings, the Dec 25 hours or a one-day closure.
 - `adp_shift_changes` is missing some shifts the bot moved, so it can't supply callout times.
-- The December file was matched by hand. Reading callouts from Slack automatically is still to build.
+- **Built:** the facts job compares published shifts with clock-ins and the hours changes. A callout that timecards hide
+  (ADP shows a full shift) is not seen; one in Austin in December is missing for this reason.
 
 ## 2. Popup & sampler events
 
@@ -289,9 +290,9 @@ $150 a quarter for each Austin AM, $200 for the Houston manager.
 ## December trial
 
 - Link: `https://store-tasks-goals-private-887772634501.us-central1.run.app/goals`, behind Google sign-in for
-  the owner's two accounts only. It is a trial service to delete once the real screen ships.
-- Reads `apps/store-tasks/local/goals.json`: real names, ignored by git. Only `GOALS_LIVE=private` (that
-  service) or the dev server (`GOALS_LIVE=1`) includes it; every other build gets nothing. The public
-  preview `store-tasks-goals-preview` stays on made-up data.
-- What the owner clicks is kept in that browser only, so his phone and Mac don't share it yet.
-- Part weights, per-part dollars and the suggested % are gone from the screen and the rules.
+  the owner's two accounts only. A trial service, deleted once the real screen ships.
+- Since 2026-12-28 it runs the real screen, API and jobs on the production `storetasks` database. What the owner
+  taps is saved there and shows on every device. Managers have no access yet.
+- The first program (names, amounts) loads from `apps/store-tasks/local/program.json`, ignored by git.
+- Entered by hand for December: sold-out items from Slack, the one Austin event and the Google totals.
+- **At go-live:** move the program's start from December to January 2027 and clear December's trial decisions.

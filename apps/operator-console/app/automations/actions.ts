@@ -163,7 +163,7 @@ export async function postTeamPulseOnceAction(
     if (!rows.some((r) => Number(r.total_bonus) > 0)) {
       console.warn(`[team-pulse] BREADCRUMB skip=empty_leaderboard period=${periodStart}`);
       throw new Error(
-        "Nothing posted: there are no review bonuses for this period, so the leaderboard would be empty. New Google reviews are not being collected yet.",
+        "Nothing posted: there are no review bonuses for this period, so the leaderboard would be empty.",
       );
     }
     const [members, accounts] = await Promise.all([membersOrNone(), savedAccounts(DEFAULT_STORE)]);

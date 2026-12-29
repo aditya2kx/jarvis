@@ -3988,7 +3988,11 @@ def _run_refresh(run_id: str) -> int:
 
     # Step: the staff review bonus, worked out again from the current timecards.
     process_reviews_ran = False
-    if not args.skip_reviews and raw_sheets_ok:
+    # The sandbox job has no Store Tasks token: it must not read production's reviews.
+    no_reviews_here = os.environ.get("BHAGA_RUN_ENV") == "sandbox" and not os.environ.get("STORE_TASKS_INTERNAL_TOKEN")
+    if no_reviews_here:
+        print("[process_reviews] SKIPPED — sandbox without a Store Tasks token.")
+    elif not args.skip_reviews and raw_sheets_ok:
         review_cmd = [sys.executable, "-m", "agents.bhaga.scripts.review_bonus", "--store", args.store]
 
         # It writes google_reviews to BQ (the system of record) via

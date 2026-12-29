@@ -53,7 +53,7 @@ def bq(monkeypatch):
     out = {"loaded": [], "sql": [], "punches": [punch("Ash, A")], "reviews": [review()]}
     monkeypatch.setattr(rb.review_source, "fetch", lambda s: out["reviews"])
     monkeypatch.setattr(rb, "read_punches_bq", lambda s: out["punches"])
-    monkeypatch.setattr(rb, "resolve_data_window_end", lambda s: "2027-01-12")
+    monkeypatch.setattr(rb, "model_end", lambda: "2027-01-12")
     monkeypatch.setattr(rb, "load_rows", lambda t, rows, **kw: out["loaded"].append((t, rows)))
     monkeypatch.setattr(rb, "load_model_rows", lambda t, rows, **kw: out["loaded"].append((t, rows)))
     monkeypatch.setattr(rb, "read_query", lambda q: out["sql"].append(q))

@@ -79,6 +79,20 @@ def test_the_bridge_answers_for_slack_and_never_posts_twice(monkeypatch):
     assert (got.status_code, got.get_json()["error"]) == (502, "Slack said not_in_channel")
 
 
+def test_one_failure_does_not_hold_up_the_rest_and_a_late_december_review_promises_nothing(env):
+    at = env.clock.at = datetime.datetime(2027, 1, 1, 0, 5, tzinfo=TZ)
+    reviews.save(env.tasks, "palmetto", [review("a", seen_at="2026-12-31T23:50:00-06:00"), review("b", seen_at="2027-01-01T00:01:00-06:00")])
+    env.slack.up = False
+    assert reviews.publish_due(env.tasks, "palmetto") == []
+    assert len([r for r in env.tasks.docs.query(st.REVIEWS, store="palmetto") if r.get("tried_at")]) == 1, "one timeout, not one each"
+    env.slack.up, env.clock.at = True, at + datetime.timedelta(minutes=5)
+    assert len(reviews.publish_due(env.tasks, "palmetto")) == 1
+    env.clock.at = at + datetime.timedelta(minutes=20)
+    assert len(reviews.publish_due(env.tasks, "palmetto")) == 1
+    said = {r["bonus"]: r["pool_from"] for e in env.slack.sent for r in e["reviews"]}
+    assert said == {20: None, 0: "2027-01-01"}
+
+
 def test_payroll_gets_every_review_since_the_start_with_its_dollars(env):
     env.clock.at = datetime.datetime(2027, 1, 5, 14, 5, tzinfo=TZ)
     reviews.save(env.tasks, "palmetto", [review("a", posted_at="2027-01-01T05:59:00Z"), review("b", posted_at="2027-01-01T06:00:00Z"),

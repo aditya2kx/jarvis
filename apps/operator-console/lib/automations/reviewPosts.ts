@@ -17,7 +17,7 @@ export interface ReviewOverview {
   store: string;
   name: string;
   settings: ReviewPostSettings;
-  recent: { id: string; reviewer: string; rating: number | null; seen_at: string; slack_at: string | null; url: string | null }[];
+  recent: { id: string; reviewer: string; rating: number | null; seen_at: string; slack_at: string | null; tried_at?: string | null; url: string | null }[];
 }
 
 /** The channels to pick from besides drafts, the store's own first. */
@@ -29,7 +29,8 @@ export function reviewChannels(slack: SlackChannels, store: string, drafts: stri
 const TOO_LATE_MS = 3 * 24 * 60 * 60 * 1000; // as in Store Tasks (`reviews.py`)
 
 /** Where a review stands with Slack. One from before posting began was saved on purpose without a post. */
-export function reviewPostState(r: Pick<ReviewOverview["recent"][number], "seen_at" | "slack_at">, now: Date, when: (iso: string) => string): string {
+export function reviewPostState(r: Pick<ReviewOverview["recent"][number], "seen_at" | "slack_at" | "tried_at">, now: Date, when: (iso: string) => string): string {
   if (r.slack_at) return `Posted ${when(r.slack_at)}`;
+  if (r.tried_at) return "Slack has not taken it yet, still trying";
   return now.getTime() - new Date(r.seen_at).getTime() > TOO_LATE_MS ? `From ${when(r.seen_at)}, saved only` : "Not posted yet";
 }

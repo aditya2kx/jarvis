@@ -84,10 +84,8 @@ Entry point for the Cloud Run Job is `daily_refresh.py` (via `daily_refresh_wrap
    that window had due tickets). Replaces Sheet-reading verify. No Sheet
    projection steps (deleted 2026-06-15 Sheets exit). **Recovery retrigger:** `_prepare_projection_recovery`
    clears `materialize_model_bq` marker when BQ raw is present and a prior run failed.
-8. **Reviews** (`process_reviews.py`): take new Google reviews from `review_source.py`, allocate
-   bonuses via the date-bracketed pool model, and rebuild `review_bonus_period`. The source is not
-   connected yet (`docs/google-reviews-source.md`), so with no new reviews the step says why and
-   writes nothing: stored reviews and past bonuses stay as they are.
+8. **Reviews** (`review_bonus.py`, step name `process_reviews`): take the Google reviews from Store Tasks and split each one's
+   bonus among everyone clocked in when it was posted (`docs/google-reviews-source.md`). Skipped in the sandbox job, which has no token.
 8b. **ADP payroll draft** (Issue #251, `BHAGA_ADP_PAYROLL_DRAFT=1` only): Monday 07:00 after a Sunday period-end, **headless** Start → fill NQCCTips/Bonus/Misc → Preview (leave draft). Never Approve. Writes `payroll_draft_runs` (Preview URL). Default env unset. Visible browser only with `BHAGA_ADP_HEADED=1`. A Preview that disagrees with the keyed totals (`preview_matches`, 0.5h / $1) is stored `ok` with `fail_count` = attempt, so `_refresh_stale_payroll_drafts` re-runs it (3-attempt cap); premium lines left on employees now owed no premium are emptied before the split (`_fold_back_unowed_rate2`). See `RUNBOOK.md` § out-of-date drafts.
 
 9. **Inventory ingest** (`ingest_inventory.py`): read the closing counts entered in Store Tasks

@@ -26,8 +26,8 @@ hour with the payroll reconcile, and right before a draft is keyed. A missed pun
 
 - A period is left alone once its payday (`adp_run.check_date_lag_days` after its last day) has passed.
 - A shift with no clock-out yet does not count until it has one.
-- A review on a day with no timecards or sales yet waits for them.
-- If timecards or sales can't be read, nothing is written, so bonuses are never wiped by a failed read.
+- A review on a day with no timecards yet waits for them.
+- If timecards or pay periods can't be read, nothing is written, so bonuses are never wiped by a failed read.
 
 Look without writing: `python3 -m agents.bhaga.scripts.review_bonus --store palmetto --dry-run` (needs `STORE_TASKS_API_URL`,
 `STORE_TASKS_INTERNAL_TOKEN`, `BHAGA_DATASTORE=bigquery`, and `BHAGA_BQ_DATASET` for Houston).

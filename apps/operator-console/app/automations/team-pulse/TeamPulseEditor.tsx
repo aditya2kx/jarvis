@@ -179,21 +179,19 @@ export function TeamPulseEditor({
             {reviewMeta.period_start} – {reviewMeta.period_end}
           </Badge>
           {" · "}
-          rollup {formatRollup(reviewMeta.materialized_at_utc)} (CT). New Google
-          review bonuses appear after the nightly{" "}
-          <code className="rounded bg-muted px-1">process_reviews</code> rollup.
+          rollup {formatRollup(reviewMeta.materialized_at_utc)} (CT). Bonuses
+          update hourly from 8 AM to 8 PM, and overnight.
           Preview / Post once use this period; the morning schedule still uses
           the open period only.
         </p>
       ) : (
         <p className="text-xs text-muted-foreground">
-          No review-bonus rollup for{" "}
+          No review bonuses for{" "}
           <Badge variant="outline" className="font-normal">
             {periodLabel}
           </Badge>{" "}
-          yet — nothing is posted until{" "}
-          <code className="rounded bg-muted px-1">process_reviews</code> writes
-          one. Morning schedule still uses the open period only.
+          yet, so nothing is posted. The morning schedule still uses the open
+          period only.
         </p>
       )}
 

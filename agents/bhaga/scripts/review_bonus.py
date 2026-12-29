@@ -22,7 +22,6 @@ from agents.bhaga.scripts.model_inputs import read_punches_bq
 from agents.bhaga.scripts.process_reviews import REVIEW_PERIOD_HEADER_ROW, split_pool_equally
 from agents.bhaga.scripts.update_model_sheet import append_open_period, discover_periods
 from core.datastore import fq, load_rows, read_query
-from core.store_config import resolve_data_window_end
 
 CT = ZoneInfo("America/Chicago")
 PROFILES = pathlib.Path(__file__).resolve().parents[1] / "knowledge-base" / "store-profiles"
@@ -71,13 +70,18 @@ def work_out(reviews: list[dict], punches: list[dict], periods: list[dict], now:
     return saved, [REVIEW_PERIOD_HEADER_ROW, *rows]
 
 
+def model_end() -> str | None:
+    """Where the payroll tables' open period ends now. The payroll page joins on it, so newer sales alone must not move ours."""
+    return read_query(f"SELECT CAST(MAX(period_end) AS STRING) AS d FROM {fq('model_tip_alloc_period')}")[0]["d"]
+
+
 def refresh(store: str, *, dry_run: bool = False, now: datetime.datetime | None = None) -> dict:
     now = now or datetime.datetime.now(datetime.timezone.utc)
     reviews = review_source.fetch(store)
     punches = read_punches_bq(store)
-    last_day = resolve_data_window_end(store)  # the same end the other payroll tables use, or the rows would not join
+    last_day = model_end()
     if not punches or not last_day:  # also what a failed read looks like: never wipe bonuses over it
-        raise RuntimeError("no timecards or no sales could be read")
+        raise RuntimeError("no timecards or no pay periods could be read")
     profile = json.loads((PROFILES / f"{store}.json").read_text())
     periods = unpaid_periods(profile, now.astimezone(CT).date(), last_day)
     saved, rows = work_out(reviews, punches, periods, now)

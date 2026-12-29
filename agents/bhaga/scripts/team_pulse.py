@@ -357,8 +357,8 @@ def fetch_open_leaderboard(store: str = DEFAULT_STORE) -> list[dict]:
           SELECT period_start, period_end
           FROM {fq('model_review_bonus_period')}
           WHERE is_open = TRUE
-            -- the flag is only refreshed when reviews are processed
-            AND period_end >= CURRENT_DATE('America/Chicago')
+            -- An open period ends at its last day with data, usually yesterday; older ones are leftovers.
+            AND period_end >= DATE_SUB(CURRENT_DATE('America/Chicago'), INTERVAL 3 DAY)
           ORDER BY period_start DESC
           LIMIT 1
         )

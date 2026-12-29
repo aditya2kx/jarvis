@@ -57,7 +57,7 @@ def overview(tasks: svc.Tasks, store_id: str) -> dict:
     """What the console page shows: the settings and the latest reviews, with when each was posted."""
     rows = sorted(tasks.docs.query(st.REVIEWS, store=store_id), key=lambda r: r["seen_at"], reverse=True)
     return {"store": store_id, "name": tasks.store(store_id).name, "settings": settings(tasks, store_id),
-            "recent": [{k: r[k] for k in ("id", "reviewer", "rating", "seen_at", "slack_at", "url")} for r in rows[:KEPT]]}
+            "recent": [{**{k: r[k] for k in ("id", "reviewer", "rating", "seen_at", "slack_at", "url")}, "tried_at": r.get("tried_at")} for r in rows[:KEPT]]}
 
 
 def save(tasks: svc.Tasks, store_id: str, rows: list[dict]) -> int:
@@ -87,20 +87,22 @@ def save(tasks: svc.Tasks, store_id: str, rows: list[dict]) -> int:
     return added
 
 
+def posted_on(review: dict, tz: datetime.tzinfo) -> str:
+    return datetime.datetime.fromisoformat(review.get("posted_at") or review["seen_at"]).astimezone(tz).date().isoformat()
+
+
 def earns(review: dict, how: dict, tz: datetime.tzinfo) -> int:
     """Dollars the crew on shift share for it: 5 stars, with or without a comment, once the bonus is running."""
-    day = datetime.datetime.fromisoformat(review.get("posted_at") or review["seen_at"]).astimezone(tz).date()
-    ok = review["rating"] == 5 and day.isoformat() >= how["bonus_from"]
+    ok = review["rating"] == 5 and posted_on(review, tz) >= how["bonus_from"]
     return how["bonus"] if ok else 0
 
 
 def bonuses(tasks: svc.Tasks, store_id: str) -> list[dict]:
     """Every review since the bonus started, with the dollars it earns: what payroll splits."""
     how, zone = settings(tasks, store_id), ZoneInfo(tasks.store(store_id).tz)
-    day = lambda r: datetime.datetime.fromisoformat(r["posted_at"]).astimezone(zone).date().isoformat()
     return [{**{k: r[k] for k in ("id", "posted_at", "rating", "reviewer", "comment", "url")}, "bonus": earns(r, how, zone)}
             for r in sorted((r for r in tasks.docs.query(st.REVIEWS, store=store_id) if r.get("posted_at")), key=lambda r: r["posted_at"])
-            if day(r) >= how["bonus_from"]]
+            if posted_on(r, zone) >= how["bonus_from"]]
 
 
 def deliver(event: dict) -> bool:
@@ -141,19 +143,23 @@ def publish_due(tasks: svc.Tasks, store_id: str) -> list[str]:
     """Post every saved review due now; returns the ids Slack confirmed. The rest are tried again."""
     cfg, how, now = tasks.store(store_id), settings(tasks, store_id), tasks.now()
     zone = ZoneInfo(cfg.tz)
-    mine = [(r, n) for r in due(tasks, store_id) if (n := claim(tasks, r["id"], now))]
-    for r, _ in mine:
-        if not r.get("tried_at"):
-            tasks.docs.set(st.REVIEWS, r["id"], {"tried_at": now.isoformat()}, merge=True)
+    waiting = due(tasks, store_id)
     sent: list[str] = []
-    for group in ([mine] if how["mode"] == DAILY and mine else [[x] for x in mine]):
-        rows = [{**{k: r[k] for k in ("id", "source", "reviewer", "rating", "comment", "url")},
-                 "bonus": earns(r, how, zone), "pool": how["bonus"],
-                 "pool_from": None if now.astimezone(zone).date().isoformat() >= how["bonus_from"] else how["bonus_from"]} for r, _ in group]
+    for group in ([waiting] if how["mode"] == DAILY else [[r] for r in waiting]):
+        tries = {r["id"]: claim(tasks, r["id"], now) for r in group}
+        group = [r for r in group if tries[r["id"]]]
+        if not group:
+            continue
+        for r in group:
+            if not r.get("tried_at"):
+                tasks.docs.set(st.REVIEWS, r["id"], {"tried_at": now.isoformat()}, merge=True)
+        rows = [{**{k: r[k] for k in ("id", "source", "reviewer", "rating", "comment", "url")}, "bonus": earns(r, how, zone), "pool": how["bonus"],
+                 "pool_from": None if posted_on(r, zone) >= how["bonus_from"] else how["bonus_from"]} for r in group]
         # On a second try the bridge first looks in the channel: Slack may have posted without us hearing back.
-        if deliver({"type": ev.REVIEWS_NEW, "store": store_id, "store_name": cfg.name, "channel": how["channel_id"],
-                 "again": any(n > 1 for _, n in group), "since": min(r["seen_at"] for r, _ in group), "reviews": rows}):
-            for r, _ in group:
-                tasks.docs.set(st.REVIEWS, r["id"], {"slack_at": tasks.now().isoformat()}, merge=True)
-                sent.append(r["id"])
+        if not deliver({"type": ev.REVIEWS_NEW, "store": store_id, "store_name": cfg.name, "channel": how["channel_id"],
+                        "again": any(tries[r["id"]] > 1 for r in group), "since": min(r["seen_at"] for r in group), "reviews": rows}):
+            break  # Slack is likely down: the others wait for the next run instead of each timing out in this one
+        for r in group:
+            tasks.docs.set(st.REVIEWS, r["id"], {"slack_at": tasks.now().isoformat()}, merge=True)
+            sent.append(r["id"])
     return sent

@@ -1,5 +1,6 @@
 import "server-only";
 import { fq, intParam, mutate, q, qStore } from "@/lib/bq/client";
+import { scheduleRulesTable } from "@/lib/config/preview";
 import { STORE_IDS, type StoreId } from "@/lib/config/stores";
 import {
   DEFAULT_RULES,
@@ -32,7 +33,7 @@ export async function scheduleRulesHistory(store: string, limit = 50): Promise<R
     : (sql: string, params: Record<string, unknown>) => q<Row>(sql, params);
   const rows = await read(
     `SELECT version, rules_json, note, created_by, created_at
-     FROM ${fq("labor_schedule_rules")}
+     FROM ${fq(scheduleRulesTable())}
      WHERE store = @store
      ORDER BY version DESC
      LIMIT @limit`,

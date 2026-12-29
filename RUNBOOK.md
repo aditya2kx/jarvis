@@ -3122,6 +3122,11 @@ branch) saves access to its own `bhaga.console_access_grants_<tag>` table (creat
 end to end without touching prod grants — `POST /api/access` is the one write `CONSOLE_PREVIEW=1`
 lets through, and only when `CONSOLE_ACCESS_TABLE` is not the prod table.
 
+**Unreleased scheduling rules in a preview:** the live console cannot read settings it has no code for (its Labor page
+would fall back to default rules), so never save them to `labor_schedule_rules` before the release. Copy that table to
+`labor_schedule_rules_<tag>` in **both** `bhaga` and `bhaga_houston` (`<tag>` as in the access table), add a version
+there and re-push: the workflow sets `CONSOLE_RULES_TABLE`, which only a preview reads. Give the copies an expiry.
+
 **Pre-PR branch preview** (Issue #415): push a short `preview/<issue>-<slug>` (that prefix opens
 no PR; the WIF token subject carries the ref and GCP caps it at 127 bytes, so long names fail auth
 with `size of mapped attribute google.subject exceeds the 127 bytes limit`) to get the same

@@ -89,6 +89,7 @@ export const MUTATING_ACTIONS = [
   { name: "saveDutySummariesAction", page: "automations", heavy: null, access: ["automations:duty-summaries"] },
   { name: "previewDutySummaryAction", page: "automations", heavy: null, access: ["automations:duty-summaries"] },
   { name: "testDutySummaryAction", page: "automations", heavy: null, access: ["automations:duty-summaries"] },
+  { name: "saveReviewPostsAction", page: "automations", heavy: null, access: ["automations:google-reviews"] },
   { name: "saveReminderConfigAction", page: "automations", heavy: null, access: ["automations:unavailability-reminder"] },
   { name: "previewReminderAction", page: "automations", heavy: null, access: ["automations:unavailability-reminder"] },
   { name: "sendReminderOnceAction", page: "automations", heavy: null, access: ["automations:unavailability-reminder"] },

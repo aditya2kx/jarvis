@@ -7,18 +7,17 @@ sign-in needs no operator reply. The read-only OAuth grant lives in Secret Manag
 
 from __future__ import annotations
 
-import base64
 import json
 import re
 import time
 import urllib.parse
-import urllib.request
 
 from google.cloud import secretmanager
 
+from skills.gmail.inbox import get as _get, text as _text, token as _token
+
 SECRET = "gmail_adi_palmetto"
 PROJECT = "jarvis-bhaga-prod"
-API = "https://gmail.googleapis.com/gmail/v1/users/me"
 
 __all__ = ["available", "extract_code", "wait_for_code"]
 
@@ -35,33 +34,6 @@ def available() -> bool:
         return bool(_grant().get("refresh_token"))
     except Exception:  # noqa: BLE001
         return False
-
-
-def _token(grant: dict) -> str:
-    body = urllib.parse.urlencode({
-        "client_id": grant["client_id"],
-        "client_secret": grant["client_secret"],
-        "refresh_token": grant["refresh_token"],
-        "grant_type": "refresh_token",
-    }).encode()
-    with urllib.request.urlopen("https://oauth2.googleapis.com/token", body, timeout=20) as r:
-        return json.loads(r.read())["access_token"]
-
-
-def _get(path: str, token: str) -> dict:
-    req = urllib.request.Request(f"{API}/{path}", headers={"Authorization": f"Bearer {token}"})
-    with urllib.request.urlopen(req, timeout=20) as r:
-        return json.loads(r.read())
-
-
-def _text(payload: dict) -> str:
-    parts = []
-    data = (payload.get("body") or {}).get("data")
-    if data:
-        parts.append(base64.urlsafe_b64decode(data + "==").decode("utf-8", "ignore"))
-    for p in payload.get("parts") or []:
-        parts.append(_text(p))
-    return "\n".join(parts)
 
 
 def extract_code(text: str, digits: int = 6) -> str | None:

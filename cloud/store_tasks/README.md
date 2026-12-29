@@ -258,6 +258,25 @@ shoutouts (ticks per person), and the first five tasks still to do.
 - **Credit** goes to the person the task is assigned to: reassigning a done task moves it (`Tasks.assign`).
   Headlines are a fixed set picked by progress.
 
+## Customer reviews
+
+Every review, any rating, is saved in `reviews` and posted once to Slack (`reviews.py` decides when and where,
+the bridge's `format_review` words it: thanks for 5 stars, no names, no blame, the shared bonus on every post, and a
+soft-nudge reminder unless the review is low). Each links to that one review on Google Maps, which opens without signing in.
+
+- **Source today:** Google's own review emails, read every 15 minutes by the Cloud Run job `store-tasks-reviews`
+  (`review_mail.py`), which sends them to `POST /internal/stores/<s>/reviews`. Only that job's identity can read
+  the inbox. It needs "Customer reviews" emails on in Google Business Profile → Notifications. Long comments arrive
+  cut short (`cut`), and the exact time a review was posted is not in the email (`posted_at` stays empty).
+  Another source uses the same route with its own `source` and `key`; sending a review twice changes nothing.
+- **Settings** per store (`review_settings`, last 20 versions kept), changed in the Operator Console (`/automations/google-reviews`) through
+  `GET|PUT /internal/stores/<s>/review-settings`: `enabled`; `mode` `right_away` or `daily` with `at`; `channel_id` and
+  `channel_name` (none = the drafts channel). Not on that page: `bonus`, the dollars shared by the
+  crew on shift for a 5-star review with a comment, and `bonus_from`.
+- **Bonus:** the post only announces it. Nothing here pays it.
+- **Failures:** `reason=review_mail` (could not read or send) and `reason=review_mail_partial` (an email it could not
+  read in full; a batch that mixes stars is saved with no rating). `review_mail skipped` is an email it did not recognise.
+
 ## Slack
 
 The bridge posts as **Palmetto Texas Operator** (app `A0CKMG7KKHD`) in

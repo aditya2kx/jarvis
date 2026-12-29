@@ -92,6 +92,7 @@ export const ACCESS_PAGES = [
     sections: [
       { id: "team-pulse", label: "Team pulse" },
       { id: "duty-summaries", label: "Duty summaries" },
+      { id: "google-reviews", label: "Google reviews" },
       { id: "unavailability-reminder", label: "Unavailability reminder" },
       { id: "monthly-recognition", label: "Monthly recognition" },
     ],

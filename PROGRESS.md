@@ -1,3 +1,7 @@
+## 2026-12-28 — Store Tasks: new Google reviews post to Slack (Issue #643)
+
+Nobody saw new reviews once the Make.com feed was switched off. Google's own review emails are now read every 15 minutes, saved in Store Tasks for both stores, and posted once each to the drafts channel (the console's Automations → Google reviews sets each store's channel, timing and on/off). Posts link to the exact review on Google Maps, never name staff, and announce the shared $20; nothing here pays it. The emails stand in until Google approves the Business Profile API. `cloud/store_tasks/README.md` § Customer reviews.
+
 ## 2026-12-28 — Store Tasks: change due dates and priority on the leadership list (Issue #656)
 
 Auditing due dates meant opening every task. Due date and priority are now changed on the list, and a changed row keeps its place. Every leadership task must have a due date, and each task shows its activity: who moved the date or reassigned it, from what to what.

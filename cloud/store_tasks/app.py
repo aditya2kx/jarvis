@@ -23,6 +23,7 @@ consume its events. See cloud/store_tasks/README.md.
     GET /v1/shop-codes, PUT /v1/shop-code and /v1/shop-codes/<store>  manager shop codes (plaintext; omit code to issue)
     /v1/projects[/<id> (+ /parse, /items, /items/<id>/notes, /members)]   private projects, by Google account (members)
     POST /internal/tick              scheduled: shared-shift sync, Slack accounts, duty summaries
+    POST /internal/stores/<s>/reviews, GET|PUT …/review-settings   customer reviews in, and how they post
     POST /internal/stores/<s>/sync-shifts | tasks, GET|PUT …/duty-summaries, GET …/closing-counts
 """
 
@@ -41,7 +42,7 @@ from flask import Flask, Response, g, jsonify, redirect, request
 from skills.google_signin import access, identity
 
 
-from cloud.store_tasks import auth, notify, shared_sync, slack_people, summaries
+from cloud.store_tasks import auth, notify, reviews, shared_sync, slack_people, summaries
 from cloud.store_tasks import service as svc
 from cloud.store_tasks import tracker as tr
 from cloud.store_tasks import store as st
@@ -613,6 +614,26 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
             tasks.set_due(store_id, tid, due, by)
         return jsonify(shifts=summaries.save_settings(tasks, store_id, b.get("shifts") or {}, by))
 
+    @app.post("/internal/stores/<store_id>/reviews")
+    @internal_required
+    def add_reviews(store_id: str):
+        """New reviews from any source. Sending one again changes nothing."""
+        tasks.store(store_id)
+        added = reviews.save(tasks, store_id, list(body().get("reviews") or []))
+        return jsonify(added=added, posted=reviews.publish_due(tasks, store_id))
+
+    @app.get("/internal/stores/<store_id>/review-settings")
+    @internal_required
+    def review_settings(store_id: str):
+        return jsonify(reviews.overview(tasks, store_id))
+
+    @app.put("/internal/stores/<store_id>/review-settings")
+    @internal_required
+    def save_review_settings(store_id: str):
+        tasks.store(store_id)
+        b = body()
+        return jsonify(reviews.save_settings(tasks, store_id, b, f"console:{b.get('by') or 'operator'}"))
+
     @app.post("/internal/stores/<store_id>/tasks")
     @internal_required
     def internal_task(store_id: str):
@@ -661,6 +682,11 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
             except Exception as e:  # one store's trouble must not stop the other's
                 log.error("store-tasks fail reason=summaries store=%s err=%r", sid, e)
                 out[sid]["summaries"] = "failed"
+            try:
+                out[sid]["reviews"] = reviews.publish_due(tasks, sid)
+            except Exception as e:
+                log.error("store-tasks fail reason=reviews store=%s err=%r", sid, e)
+                out[sid]["reviews"] = "failed"
         return jsonify(out)
 
     return app

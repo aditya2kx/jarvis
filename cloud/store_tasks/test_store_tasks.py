@@ -681,7 +681,7 @@ def test_tick_runs_hourly_jobs_once_per_hour(env, monkeypatch):
     env.client.post("/internal/tick", headers=h)
     env.clock.at += datetime.timedelta(minutes=55)
     out = env.client.post("/internal/tick", headers=h).get_json()
-    assert runs == ["palmetto", "palmetto"] and set(out["palmetto"]) == {"summaries", "sync_shifts"}
+    assert runs == ["palmetto", "palmetto"] and set(out["palmetto"]) == {"summaries", "sync_shifts", "reviews"}
 
 
 def test_shift_summary_counts_top_level_tasks_and_credits_people(env):

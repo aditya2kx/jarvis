@@ -20,6 +20,7 @@ TASK_REOPENED = "task.reopened"
 TASK_CREATED = "task.created"
 SHIFT_SUMMARY = "shift.summary"
 COUNT_SUBMITTED = "count.submitted"
+REVIEWS_NEW = "reviews.new"
 
 
 class Events:

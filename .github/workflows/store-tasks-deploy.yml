@@ -13,6 +13,7 @@ on:
       - "cloud/store_tasks_slack/**"
       - "apps/store-tasks/**"
       - "skills/google_signin/**"
+      - "skills/gmail/inbox.py"
       - "agents/bhaga/knowledge-base/store-profiles/palmetto.json"
       - "agents/bhaga/knowledge-base/store-profiles/houston.json"
       - ".github/workflows/store-tasks-deploy.yml"
@@ -22,6 +23,7 @@ on:
       - "cloud/store_tasks_slack/**"
       - "apps/store-tasks/**"
       - "skills/google_signin/**"
+      - "skills/gmail/inbox.py"
       - "agents/bhaga/knowledge-base/store-profiles/palmetto.json"
       - "agents/bhaga/knowledge-base/store-profiles/houston.json"
       - ".github/workflows/store-tasks-deploy.yml"
@@ -55,7 +57,7 @@ jobs:
       - name: API and bridge tests
         run: |
           pip install -q -r cloud/store_tasks/requirements.txt -r requirements.txt pytest
-          python -m pytest cloud/store_tasks cloud/store_tasks_slack skills/google_signin -q
+          python -m pytest cloud/store_tasks cloud/store_tasks_slack skills/google_signin skills/gmail -q
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -172,6 +174,27 @@ jobs:
             --uri "$API_URL/internal/tick" --http-method POST \
             $([ "$VERB" = create ] && echo --headers || echo --update-headers) "Authorization=Bearer $TOKEN" \
             --attempt-deadline 300s
+
+      # Google's review emails → the API, every 15 minutes, until the Business Profile API is approved.
+      # Its own identity: nothing with a public address can read the inbox.
+      - name: Review email job
+        run: |
+          MAIL_SA=store-tasks-reviews@$PROJECT_ID.iam.gserviceaccount.com
+          gcloud run jobs deploy store-tasks-reviews \
+            --image $REGISTRY/store-tasks-api:${{ github.sha }} \
+            --region $REGION --project $PROJECT_ID --service-account $MAIL_SA \
+            --command python --args="-m,cloud.store_tasks.review_mail" \
+            --max-retries 0 --task-timeout 120 --memory 512Mi --cpu 1 \
+            --set-env-vars "STORE_TASKS_API_URL=$API_URL" \
+            --set-secrets "REVIEW_INBOX_GRANT=gmail_adi_palmetto:latest,STORE_TASKS_INTERNAL_TOKEN=store-tasks-internal-token:latest"
+          gcloud run jobs add-iam-policy-binding store-tasks-reviews --region $REGION --project $PROJECT_ID \
+            --member "serviceAccount:$MAIL_SA" --role roles/run.invoker --quiet >/dev/null
+          VERB=create
+          gcloud scheduler jobs describe store-tasks-reviews --location $REGION --project $PROJECT_ID >/dev/null 2>&1 && VERB=update
+          gcloud scheduler jobs $VERB http store-tasks-reviews --location $REGION --project $PROJECT_ID \
+            --schedule "*/15 * * * *" --time-zone America/Chicago --http-method POST \
+            --uri "https://run.googleapis.com/v2/projects/$PROJECT_ID/locations/$REGION/jobs/store-tasks-reviews:run" \
+            --oauth-service-account-email $MAIL_SA
 
       - name: Smoke
         run: |

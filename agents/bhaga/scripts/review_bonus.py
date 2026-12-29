@@ -89,9 +89,11 @@ def refresh(store: str, *, dry_run: bool = False, now: datetime.datetime | None 
     else:
         if saved:
             load_rows("google_reviews", saved, merge_keys=["review_id"], column_bq_types={"ingested_at_utc": "TIMESTAMP"})
+        # Replaces the whole period, Dec 28 to Jan 10 included: reviews before January pay nothing, so nothing is lost there.
         load_model_rows("model_review_bonus_period", rows, replace_scope=True)
         paying = {r[0] for r in rows[1:]}
         for p in periods:  # a period whose last bonus went away has no row to replace the old ones
+            # No reviews at all: nothing was ever written here. Periods from before the bonus started are not ours to clear.
             if p["start"] not in paying and reviews and p["end"] >= min(r["posted_at"][:10] for r in reviews):
                 read_query(f"DELETE FROM {fq('model_review_bonus_period')} WHERE period_start = DATE '{p['start']}'")
     out = {"reviews": len(saved), "paying": sum(1 for r in saved if r["total_bonus"]), "dollars": round(sum(r[8] for r in rows[1:]), 2)}

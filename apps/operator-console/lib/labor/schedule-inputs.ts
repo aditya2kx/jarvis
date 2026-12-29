@@ -104,6 +104,8 @@ export type StaffingBasics = {
   prepMin: number;
   /** …and stay this long after its closing time. */
   closeoutMin: number;
+  /** Hours for given dates that replace Square's weekly hours: holidays, and new regular hours from a date. */
+  hoursChanges: HoursChange[];
   /** Shortest shift the draft proposes. */
   minShiftMin: number;
   /** Longest shift the draft proposes ("need" shift times only). */
@@ -172,6 +174,22 @@ export type ScheduleRules = { staffing: StaffingBasics; dayRules: DayRule[]; sta
 /** One day's opening hours, minute of day; null = closed. */
 export type OpenHours = { openMin: number; closeMin: number } | null;
 
+/**
+ * Store hours for a stretch of dates. Square holds one set of weekly hours and no dates, so a
+ * holiday or a future change can't be read from it.
+ */
+export type HoursChange = {
+  id: string;
+  /** First and last date (YYYY-MM-DD, inclusive); `to` null = from then on. */
+  from: string;
+  to: string | null;
+  /** Weekdays it covers, Mon = 0 (sorted, at least one). */
+  days: number[];
+  /** null = closed. */
+  open: OpenHours;
+  note: string;
+};
+
 /** The store's opening hours per weekday (Mon = 0) from Square. Read at page load, never saved in the rules. */
 export type StoreHours = {
   days: OpenHours[];
@@ -183,7 +201,41 @@ export type StoreHours = {
   changed: { on: string; before: OpenHours[] } | null;
 };
 
-/** First clock-in → end of closing duties for a weekday; null when the store is closed. */
+/**
+ * The dated hours that apply on `iso`, if any. The shortest stretch wins, so a holiday beats the
+ * regular hours around it; between two open-ended changes, the later start.
+ */
+export function hoursChangeOn(changes: readonly HoursChange[], iso: string): HoursChange | null {
+  const day = iso.slice(0, 10);
+  const length = (c: HoursChange) => (c.to ? Date.parse(c.to) - Date.parse(c.from) : Infinity);
+  return changes
+    .filter((c) => ISO_DATE.test(c.from) && c.from <= day && (!c.to || day <= c.to) && c.days.includes(isoWeekdayMon0(day)))
+    .reduce<HoursChange | null>((best, c) => {
+      if (!best) return c;
+      const [a, b] = [length(c), length(best)];
+      return a < b || (a === b && c.from >= best.from) ? c : best;
+    }, null);
+}
+
+/** Opening hours on a date: a dated change, else Square's for that weekday; null = closed, undefined = unknown. */
+export function openHoursOn(s: StaffingBasics, hours: StoreHours | null | undefined, iso: string): OpenHours | undefined {
+  const change = hoursChangeOn(s.hoursChanges, iso);
+  return change ? change.open : hours?.days[isoWeekdayMon0(iso.slice(0, 10))];
+}
+
+const aroundOpen = (s: StaffingBasics, d: NonNullable<OpenHours>): [number, number] => [
+  Math.max(0, d.openMin - s.prepMin),
+  Math.min(24 * 60, d.closeMin + s.closeoutMin),
+];
+
+/** First clock-in → end of closing duties on a date; null when the store is closed. */
+export function staffedOn(s: StaffingBasics, hours: StoreHours | null | undefined, iso: string): [number, number] | null {
+  const d = openHoursOn(s, hours, iso);
+  if (d === undefined) return [s.openMin, s.closeMin];
+  return d && aroundOpen(s, d);
+}
+
+/** First clock-in → end of closing duties for a usual weekday (Square's hours); null when the store is closed. */
 export function staffedWindow(
   s: StaffingBasics,
   hours: StoreHours | null | undefined,
@@ -192,7 +244,7 @@ export function staffedWindow(
   if (!hours) return [s.openMin, s.closeMin];
   const d = hours.days[weekday];
   if (!d) return null;
-  return [Math.max(0, d.openMin - s.prepMin), Math.min(24 * 60, d.closeMin + s.closeoutMin)];
+  return aroundOpen(s, d);
 }
 
 /** One saved, immutable version of a store's rules (labor_schedule_rules row). */
@@ -234,6 +286,7 @@ export const DEFAULT_STAFFING: StaffingBasics = {
   closeMin: 20 * 60 + 30,
   prepMin: 30,
   closeoutMin: 30,
+  hoursChanges: [],
   minShiftMin: 270,
   maxShiftMin: 8 * 60,
   shiftTimes: "history",
@@ -477,6 +530,7 @@ const KINDS = new Set<string>([
   "shift_windows",
 ]);
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const isDate = (v: string) => ISO_DATE.test(v) && !Number.isNaN(Date.parse(v));
 const isMin = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 24 * 60;
 
 /** Validate untrusted JSON (a saved version or a client save) into ScheduleRules; throws on bad shape. */
@@ -676,6 +730,7 @@ function parseStaffing(raw: unknown): StaffingBasics {
     closeMin: s.closeMin,
     prepMin,
     closeoutMin,
+    hoursChanges: parseHoursChanges(s.hoursChanges),
     minShiftMin: s.minShiftMin!,
     maxShiftMin,
     shiftTimes,
@@ -689,6 +744,32 @@ function parseStaffing(raw: unknown): StaffingBasics {
     mealAfterMin,
     training: parseTraining(s.training),
   };
+}
+
+function parseHoursChanges(raw: unknown): HoursChange[] {
+  if (raw == null) return [];
+  if (!Array.isArray(raw) || raw.length > 200) throw new Error("Holiday and future hours must be a list of up to 200");
+  return (raw as Partial<HoursChange>[]).map((c, i): HoursChange => {
+    const from = String(c?.from ?? "");
+    const to = c?.to ? String(c.to) : null;
+    if (!isDate(from)) throw new Error("Holiday and future hours: each row needs a date");
+    const at = `Hours for ${from}`;
+    if (to && (!isDate(to) || to < from)) throw new Error(`${at}: the last date must be on or after the first`);
+    const days = parseDays(c as Record<string, unknown>);
+    if (!days) throw new Error(`${at}: pick at least one day`);
+    const open = c.open ?? null;
+    if (open && (!isMin(open.openMin) || !isMin(open.closeMin) || open.closeMin <= open.openMin)) {
+      throw new Error(`${at}: opening time must be before closing time`);
+    }
+    return {
+      id: String(c.id || `hours-${i}`),
+      from,
+      to,
+      days,
+      open: open && { openMin: open.openMin, closeMin: open.closeMin },
+      note: String(c.note ?? "").trim().slice(0, 60),
+    };
+  }).sort((a, b) => a.from.localeCompare(b.from));
 }
 
 function parseShiftSets(raw: unknown): ShiftSet[] {

@@ -23,11 +23,15 @@ export interface Note {
   reason: string;
   /** The message this was said in, when it came from Slack, a Google review… */
   link?: string;
+  /** The tap that made it, for taking it back. */
+  batch?: string;
 }
 
 /** One product in an order, with its share of tax and shipping. */
 export interface Bought {
   title: string;
+  /** How many, when more than one. */
+  qty?: number;
   value: number;
   /** Not inventory: a one-off such as decor or an appliance. */
   skip?: boolean;
@@ -116,6 +120,8 @@ export interface Goal {
   retiredFrom?: string;
   /** Versions of one goal share a series: its progress, notes and awards stay with it across edits. */
   series?: string;
+  /** Goals this one was split from or joined with: what was said on them until then shows here too. */
+  from?: { series: string; until: string }[];
   parts: Part[];
   history: Change[];
 }
@@ -145,10 +151,6 @@ export const counts = (item: Item) => item.state === "counts";
 /** Flagged and still waiting for the owner to excuse it or count it. */
 export const needsReview = (item: Item) => item.state === "counts" && !item.decision;
 
-/** Excuse a flagged item or count it. Only the owner's decision is taken; anyone else's leaves it as it was. */
-export const decideItem = (viewer: Viewer, item: Item, decision: Note & { approved: boolean }): Item =>
-  viewer.owner && item.state !== "covered" ? { ...item, state: decision.approved ? "excused" : "counts", decision } : item;
-
 export const isInventory = (b: Bought, sorted?: Record<string, boolean>) => sorted?.[b.title] ?? !b.skip;
 
 /** The part of a charge that goes against the budget. */
@@ -157,22 +159,12 @@ export const countedOf = (p: Purchase, sorted?: Record<string, boolean>): number
 
 const cents = (n: number) => Math.round(n * 100) / 100;
 
-/** Only the owner says what is inventory. */
-export const sortProduct = (viewer: Viewer, item: Item, product: string, inventory: boolean): Item =>
-  viewer.owner ? { ...item, sorted: { ...item.sorted, [product]: inventory } } : item;
-
 /** What an event task still needs before it can be marked done; null when it is ready. */
 export function eventGap(item: Item, today: string): string | null {
   if (!item.title.trim() || !item.date) return "Add a name and a date.";
   if (item.date > today) return "You can mark it done once it has happened.";
   return item.event?.photos?.length ? null : "Add a photo to mark it done.";
 }
-
-/** Marks an event task done, which counts it; one still missing something stays as it was. */
-export const doneEvent = (item: Item, today: string): Item => (item.state === "planned" && eventGap(item, today) === null ? { ...item, state: "counts" } : item);
-
-/** Only the owner can say an event doesn't count. */
-export const dropEvent = (viewer: Viewer, item: Item, note: Note): Item => (viewer.owner ? { ...item, state: "dropped", decision: { ...note, approved: false } } : item);
 
 const place = (i: Item) => (i.event?.address?.trim() || i.title.trim()).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
@@ -231,32 +223,6 @@ export function joinHours(progress: GoalProgress | undefined): GoalProgress | un
   );
   return { ...progress, shifts: { ...shifts, items: shiftItems }, hours: { ...hours, items: hoursItems } };
 }
-
-/** Two goals' facts as one, for goals that become shared. The same item is kept once. */
-export function mergeProgress(a: GoalProgress | undefined, b: GoalProgress | undefined): GoalProgress {
-  const out: GoalProgress = { ...a };
-  for (const [id, p] of Object.entries(b ?? {})) {
-    const mine = out[id];
-    const seen = new Set(mine?.items.map((i) => i.id));
-    out[id] = mine
-      ? {
-          ...mine,
-          items: [...mine.items, ...p.items.filter((i) => !seen.has(i.id))].sort((x, y) => x.date.localeCompare(y.date)),
-          byStore: mine.byStore || p.byStore ? { ...mine.byStore, ...p.byStore } : undefined,
-        }
-      : p;
-  }
-  return out;
-}
-
-/** The facts from these stores only, for someone who no longer shares a goal with another store. */
-export const fromStores = (progress: GoalProgress | undefined, stores: string[]): GoalProgress =>
-  Object.fromEntries(
-    Object.entries(progress ?? {}).map(([id, p]) => [
-      id,
-      { ...p, items: p.items.filter((i) => !i.store || stores.includes(i.store)), byStore: p.byStore && Object.fromEntries(Object.entries(p.byStore).filter(([s]) => stores.includes(s))) },
-    ]),
-  );
 
 /** How many there were in all, over the stores in it; undefined when misses are only counted. */
 export function totalOf(p: PartProgress | undefined): number | undefined {

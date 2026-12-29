@@ -508,7 +508,7 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
     @app.post("/v1/goals/acts/undo")
     @person_required
     def goals_undo():
-        goals.undo(g.email, body().get("batch", ""))
+        goals.undo(g.email, body().get("batch", ""), body().get("item"))
         return jsonify(view=goals.view(g.email))
 
     @app.post("/v1/goals/events")
@@ -516,6 +516,12 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
     def goals_event():
         event = goals.save_event(g.email, body())
         return jsonify(event=event, view=goals.view(g.email))
+
+    @app.delete("/v1/goals/<goal_id>/events/<event_id>")
+    @person_required
+    def goals_remove_event(goal_id: str, event_id: str):
+        goals.remove_event(g.email, goal_id, event_id)
+        return jsonify(view=goals.view(g.email))
 
     @app.post("/v1/goals/<goal_id>/events/<event_id>/photo")
     @person_required

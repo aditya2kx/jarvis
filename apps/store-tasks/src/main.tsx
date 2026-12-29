@@ -1,7 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App, takeSignIn, takeTarget } from "./App";
-import { GoalsScreen } from "./Goals";
+import { GoalsPage } from "./Goals";
 import { PullToRefresh } from "./PullToRefresh";
 import { ProjectScreen } from "./Tracker";
 import "./index.css";
@@ -21,7 +21,7 @@ const goals = /^\/goals\/?$/.test(location.pathname);
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    {goals ? <GoalsScreen /> : project ? <ProjectScreen id={project} signInError={signInError} /> : <App signInError={signInError} link={target} />}
+    {goals ? <GoalsPage signInError={signInError} /> : project ? <ProjectScreen id={project} signInError={signInError} /> : <App signInError={signInError} link={target} />}
     <PullToRefresh />
   </StrictMode>,
 );

@@ -103,7 +103,9 @@ def test_a_bulk_excuse_is_undone_in_one_go_and_the_earlier_decision_returns(g):
     assert shift(g, PRIYA, "a1")["decision"]["reason"] == "storm"
     with pytest.raises(svc.NotFound):
         g.undo(MAYA, said[0]["batch"])
-    assert g.undo(OWNER, said[0]["batch"]) == 2
+    assert g.undo(OWNER, said[0]["batch"], "a2") == 1
+    assert shift(g, MAYA, "a1")["state"] == "excused" and "decision" not in shift(g, MAYA, "a2")
+    assert g.undo(OWNER, said[0]["batch"]) == 1
     assert shift(g, MAYA, "a1")["decision"]["reason"] == "not planned" and "decision" not in shift(g, MAYA, "a2")
 
 
@@ -166,7 +168,7 @@ def test_editing_goals_never_changes_a_month_that_is_over(g, clock):
         g.save_goals(OWNER, v["version"], [*rest, {**cover, "bonus": 200}])
     split = [*rest, {**cover, "retiredFrom": "2027-02"}, {**cover, "id": "cover-2", "series": "cover", "starts": "2027-02", "bonus": 200}]
     new = g.save_goals(OWNER, v["version"], split)
-    assert "cover@2027-01" in new["progress"] and "cover-2@2027-02" in new["progress"] and "cover@2027-02" not in new["progress"]
+    assert {"cover@2027-01", "cover@2027-02"} <= set(new["progress"]) and not any(k.startswith("cover-2@") for k in new["progress"])
     with pytest.raises(svc.Invalid, match="reload"):
         g.save_goals(OWNER, v["version"], split)
 

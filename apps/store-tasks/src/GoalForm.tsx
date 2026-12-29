@@ -1,7 +1,7 @@
 import { Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { goalProblems, PURCHASES, type Cadence, type EditScope, type Goal, type GoalKind, type Measure, type Part } from "./goalRules";
-import { MANAGERS, STORES } from "./goalsMock";
+import { MANAGERS, STORES } from "./goalsData";
 import { Section } from "./parts";
 import { Avatar, Button, cx, Field, Input, inputClass, Notice, Sheet } from "./ui";
 

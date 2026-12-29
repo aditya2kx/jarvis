@@ -1,9 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
-  activeIn, monthsAhead, notBegun, awarded, decideItem, canReadNotes, openFrom, revise, reviseAll, stopFrom, daysLeft, nextStep, paycheckAfter, canSee, dateRange, describeChanges, needsReview, goalProblems, elapsedFraction, goalResult, paycheckFor, partStatus, partValue, periodOf, periodRange, validPct, type Goal, type Item, withinRules, hoursImpact, joinHours, mergeProgress, fromStores, totalOf, teams, sameGoal, eventGap, doneEvent, dropEvent, sameEvent, standing, flagSummary, statusWord, countedOf, sortProduct, PURCHASES,
+  activeIn, monthsAhead, notBegun, awarded, canReadNotes, openFrom, revise, reviseAll, stopFrom, daysLeft, nextStep, paycheckAfter, canSee, dateRange, describeChanges, needsReview, goalProblems, elapsedFraction, goalResult, paycheckFor, partStatus, partValue, periodOf, periodRange, validPct, type Goal, type Item, withinRules, hoursImpact, joinHours, teams, sameGoal, eventGap, sameEvent, standing, flagSummary, statusWord, countedOf, PURCHASES,
 } from "./goalRules";
 import { linkLabel } from "./parts";
-import { ACCESS, GOALS, mockProgress, MONTHS, PAY, TODAY } from "./goalsMock";
+
+const TODAY = "2027-02-20";
+const PAY = { anchorEnd: "2026-05-17", days: 14, checkLagDays: 5 };
+const ACCESS = { austin: ["maya", "priya"], houston: ["jordan"] };
+const goalOf = (kind: Goal["kind"], people: string[], part: Goal["parts"][number]): Goal => ({
+  id: `${kind}-${people.join("-")}`, people, stores: ["austin"], kind, title: kind, cadence: "monthly", bonus: 50, history: [], parts: [part],
+});
+const POPUPS = goalOf("events", ["maya", "priya"], { id: "events", label: "Popups", measure: { kind: "atLeast", target: 4, unit: "event" } });
+const COVERAGE = goalOf("coverage", ["maya", "priya"], { id: "shifts", label: "Shifts", measure: { kind: "zero", unit: "uncovered shift" }, graceMinutes: 60 });
 
 const item = (state: Item["state"], value?: number): Item => ({ id: Math.random().toString(), date: "2026-12-01", title: "x", source: "test", state, value });
 
@@ -73,12 +81,6 @@ describe("facts and pay", () => {
   it("a flagged item waits for the owner until it is excused or counted", () => {
     const decision = { by: "Adi", at: "2026-12-01", reason: "", approved: false };
     expect([item("counts"), item("excused"), item("covered"), { ...item("counts"), decision }].map(needsReview)).toEqual([true, false, false, false]);
-  });
-  it("only the owner can excuse or count an item", () => {
-    const decision = { by: "x", at: "2026-12-01", reason: "", approved: true };
-    const i = item("counts");
-    expect(decideItem({ id: "maya", owner: false }, i, decision)).toBe(i);
-    expect(decideItem({ id: "owner", owner: true }, i, decision).state).toBe("excused");
   });
   it("a goal for a store that had not opened yet pays nothing and is not lost", () => {
     const r = goalResult({ ...twoPart, starts: "2026-12" }, undefined, 1, "2026-11");
@@ -165,28 +167,6 @@ describe("access", () => {
   });
 });
 
-describe("mock data mirrors the bonus sheet", () => {
-  it("keeps one record per shared goal and still pays each person the sheet's amounts", () => {
-    expect(GOALS).toHaveLength(13);
-    expect(GOALS.filter((g) => g.stores.join() === "austin" && g.kind === "coverage").map((g) => g.people)).toEqual([["maya", "priya"]]);
-    expect(GOALS.reduce((n, g) => n + g.people.length, 0)).toBe(18);
-    const per = (p: string, cadence: string) => GOALS.filter((g) => g.people.includes(p) && g.cadence === cadence).reduce((a, g) => a + g.bonus, 0);
-    expect([per("maya", "monthly"), per("maya", "quarterly")]).toEqual([500, 150]);
-    expect([per("jordan", "monthly"), per("jordan", "quarterly")]).toEqual([400, 600]);
-  });
-  it("shows every status somewhere, so the demo covers them", () => {
-    const progress = mockProgress();
-    const seen = new Set<string>();
-    for (const month of MONTHS) {
-      for (const g of GOALS) {
-        const period = periodOf(g.cadence, month);
-        seen.add(goalResult(g, progress[`${g.id}@${period}`], elapsedFraction(period, TODAY), month).status);
-      }
-    }
-    expect([...seen].sort()).toEqual(["at_risk", "earned", "missed", "on_track"]);
-  });
-});
-
 describe("what it takes and when it pays", () => {
   it("counts the days left, including the last one", () => {
     expect(daysLeft("2027-02", "2027-02-20")).toBe(9);
@@ -234,9 +214,8 @@ describe("what counts in an order", () => {
     expect(countedOf(line)).toBe(40.05);
     expect(judged([month], 0.5).value).toBe(1010.05);
   });
-  it("follows the owner's say on a product, and only the owner's", () => {
-    expect(judged([sortProduct({ id: "owner", owner: true }, month, "Labels", false)], 0.5).value).toBe(970);
-    expect(judged([sortProduct({ id: "maya", owner: false }, month, "Labels", false)], 0.5).value).toBe(1010.05);
+  it("follows the owner's say on a product", () => {
+    expect(judged([{ ...month, sorted: { Labels: false } }], 0.5).value).toBe(970);
   });
 });
 
@@ -256,15 +235,9 @@ describe("event tasks", () => {
   it("counts only once it has happened and has a photo", () => {
     expect(eventGap(event(), "2026-12-04")).toMatch(/once it has happened/);
     expect(eventGap(event({ event: {} }), "2026-12-05")).toMatch(/photo/);
-    expect(doneEvent(event({ event: {} }), "2026-12-05").state).toBe("planned");
+    expect(eventGap(event(), "2026-12-05")).toBeNull();
     expect(partValue(m, { items: [event()] })).toBe(0);
-    expect(partValue(m, { items: [doneEvent(event(), "2026-12-05")] })).toBe(1);
-  });
-  it("lets only the owner say one doesn't count", () => {
-    const done = doneEvent(event(), "2026-12-05");
-    const note = { by: "x", at: "", reason: "" };
-    expect(dropEvent({ id: "maya", owner: false }, done, note).state).toBe("counts");
-    expect(partValue(m, { items: [dropEvent({ id: "owner", owner: true }, done, note)] })).toBe(0);
+    expect(partValue(m, { items: [event({ state: "counts" })] })).toBe(1);
   });
   it("treats one place on one day as one event", () => {
     expect(sameEvent([event()], event({ id: "e2", title: "Second class", event: { address: "1 main st." } }))?.id).toBe("e1");
@@ -274,7 +247,7 @@ describe("event tasks", () => {
 });
 
 describe("changing a goal over time", () => {
-  const popup = GOALS.find((g) => g.people.includes("maya") && g.kind === "events")!;
+  const popup = POPUPS;
   const events = { items: [1, 2, 3, 4].map(() => item("counts")) };
 
   it("keeps closed months on the rules they were judged by", () => {
@@ -347,7 +320,7 @@ describe("links", () => {
 });
 
 describe("late starts", () => {
-  const goal = GOALS.find((g) => g.kind === "coverage")!;
+  const goal = COVERAGE;
   const late = (id: string, lateMinutes?: number) => ({ id, date: "2027-01-05", title: id, source: "Timecards", state: "counts" as const, lateMinutes });
   const facts = { shifts: { items: [late("missed"), late("exactly", 60), late("over", 61)] } };
 
@@ -365,17 +338,9 @@ describe("sharing a goal", () => {
     expect(teams(["maya", "jordan"], true)).toEqual([["maya", "jordan"]]);
     expect(teams(["maya", "jordan"], false)).toEqual([["maya"], ["jordan"]]);
   });
-  it("joins two stores' facts without repeating an item", () => {
-    const i = (id: string, date: string, store = "austin") => ({ id, date, title: id, source: "", state: "counts" as const, store });
-    const joined = mergeProgress({ a: { items: [i("1", "2027-01-09")], byStore: { austin: { total: 5 } } } }, { a: { items: [i("1", "2027-01-09"), i("2", "2027-01-02", "houston")], byStore: { houston: { total: 7 } } } });
-    expect(joined.a.items.map((x) => x.id)).toEqual(["2", "1"]);
-    expect(totalOf(joined.a)).toBe(12);
-    const alone = fromStores(joined, ["houston"]);
-    expect(alone.a.items.map((x) => x.id)).toEqual(["2"]);
-    expect(totalOf(alone.a)).toBe(7);
-  });
   it("recognises the same goal held by someone else", () => {
-    const [a, b] = GOALS.filter((g) => g.kind === "tasks");
+    const task = (who: string) => goalOf("tasks", [who], { id: "tasks", label: "Tasks", measure: { kind: "zero", unit: "late task" } });
+    const [a, b] = [task("maya"), task("priya")];
     expect(sameGoal(a, b)).toBe(true);
     expect(sameGoal(a, a)).toBe(false);
   });
@@ -412,7 +377,7 @@ describe("months ahead", () => {
     expect(monthsAhead("2027-01-31", 2)).toEqual(["2027-02", "2027-03"]);
   });
   it("judges nothing before the month begins, and keeps the full bonus open", () => {
-    const goal = GOALS.find((g) => g.kind === "events")!;
+    const goal = POPUPS;
     const r = notBegun(goalResult(goal, undefined, 0, "2027-12"));
     expect([r.status, r.parts[0].status, r.open]).toEqual(["not_started", "not_started", goal.bonus]);
   });

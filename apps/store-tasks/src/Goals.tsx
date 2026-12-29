@@ -1,14 +1,17 @@
 import { AlertTriangle, ArrowRight, ChevronDown, BadgeCheck, CalendarCheck, Flag, Landmark, MessageSquare, Pencil, Plus, Target, Camera, Check, ListChecks, Package, PartyPopper, Star, Trophy, Users, X, type LucideIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  activeIn, monthsAhead, notBegun, awarded, decideItem, canReadNotes, canSee, openFrom, reviseAll, type EditScope, stopFrom, dateRange, daysLeft, describeChanges, elapsedFraction, goalResult, nextStep, paycheckAfter, paycheckFor, periodLabel, periodOf, periodRange, needsReview, validPct, withinRules, hoursImpact, joinHours, mergeProgress, fromStores, totalOf, sameGoal, teams, standing, flagSummary, statusWord, countedOf, isInventory, sortProduct, PURCHASES,
-  type Award, type Paycheck,
+  activeIn, monthsAhead, notBegun, awarded, canReadNotes, canSee, openFrom, reviseAll, type EditScope, stopFrom, dateRange, daysLeft, describeChanges, elapsedFraction, goalResult, nextStep, paycheckAfter, paycheckFor, periodLabel, periodOf, periodRange, needsReview, validPct, withinRules, hoursImpact, joinHours, totalOf, sameGoal, teams, standing, flagSummary, statusWord, countedOf, isInventory, PURCHASES,
+  type Award,
   type Access, type Change, type Goal, type GoalKind, type GoalProgress, type GoalResult, type Item, type Measure, type Part, type PartProgress, type PartResult, type Purchase, type Standing, type Status, type StatusWord, type Viewer,
 } from "./goalRules";
-import { ACCESS, GOALS, LIVE, MANAGERS, mockComments, mockProgress, PAY, MONTHS, OWNER, STORES, TODAY, type Manager } from "./goalsMock";
-import { EventTasks } from "./EventTasks";
+import { ApiError, device } from "./api";
+import { applyView, goalsApi, MANAGERS, MONTHS, OWNER, PAY, problem, STORES, TODAY, type Act, type GoalsView, type Manager, type Submission } from "./goalsData";
+import { EventTasks, type EventActions } from "./EventTasks";
 import { GoalForm, type GoalDraft } from "./GoalForm";
 import { DetailPane, FilterBar, FilterSelect, LinkText, Notes, OutLink, Section, type NoteLike } from "./parts";
+import { GOALS, ProjectSwitch, usePlaces } from "./Projects";
+import { Door } from "./Tracker";
 import { Avatar, Button, Confetti, cx, dayLabel, Input, Notice, Sheet, time, Toast, useWide } from "./ui";
 
 const KIND_ICON: Record<GoalKind, LucideIcon> = {
@@ -44,15 +47,13 @@ const money = (n: number) => `$${n.toLocaleString("en-US")}`;
 const plural = (n: number, unit: string) => `${n.toLocaleString("en-US")} ${unit}${n === 1 || unit.endsWith("s") || unit === "likes + views" ? "" : "s"}`;
 const key = (goal: Goal, month: string) => `${goal.series ?? goal.id}@${periodOf(goal.cadence, month)}`;
 const nameOf = (id: string) => (id === OWNER.id ? OWNER.name : MANAGERS.find((m) => m.id === id)?.name ?? id);
-/** The mock runs on its own calendar day, so a decision made now is dated that day. */
-const nowIso = () => `${TODAY}T${new Date().toISOString().slice(11)}`;
 const fmtDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
 const firstOf = (id: string) => nameOf(id).split(" ")[0];
 /** "Maya", "Maya and Priya", "Maya, Priya and Sam". */
 const team = (ids: string[]) => ids.map(firstOf).join(", ").replace(/, ([^,]*)$/, " and $1");
 const each = (goal: Goal) => (goal.people.length > 1 ? " each" : "");
 const storeNames = (ids: string[]) => STORES.filter((s) => ids.includes(s.id)).map((s) => s.name).join(" + ");
-const NAMES = new Map([[OWNER.id, OWNER.name], ...MANAGERS.map((m) => [m.id, m.name] as [string, string])]);
+const namesNow = () => new Map([[OWNER.id, OWNER.name], ...MANAGERS.map((m) => [m.id, m.name] as [string, string])]);
 const noteWhen = (iso: string) => `${dayLabel(iso.slice(0, 10))} · ${time(iso)}`;
 const monthShort = (month: string) => new Date(`${month}-01T12:00:00Z`).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
 
@@ -341,14 +342,6 @@ interface Row {
   /** Flagged shifts, not excused, that changed the store's hours: the worst kind. */
   hitHours: number;
   comments: NoteLike[];
-}
-
-export interface Submission {
-  amount: number;
-  description: string;
-  paycheck: Paycheck;
-  by: string;
-  at: string;
 }
 
 /** One person's bonus for one period, on its way to payroll. */
@@ -686,35 +679,43 @@ function StoreGoals({ rows, month, managers, viewer, onOpen, openId }: {
   );
 }
 
+/** What can be done with the items of a goal. Each resolves once it is saved. */
+interface ItemActions {
+  /** Returns the tap's id, for undoing it. */
+  act: (act: Act, ids: string[], reason: string) => Promise<string>;
+  undo: (batch: string, id?: string) => Promise<void>;
+  sort: (id: string, product: string, inventory: boolean) => Promise<void>;
+  event: EventActions;
+}
+
+/** For taps that need nothing after: the reason a save failed is already on screen. */
+const quietly = (p: Promise<unknown>) => void p.catch(() => {});
+
 interface DetailProps {
   row: Row;
   progress: GoalProgress | undefined;
   period: string;
   viewer: Viewer;
-  onItems: (partId: string, change: (items: Item[]) => Item[]) => void;
-  onAward: (pct: number, reason: string) => void;
+  on: ItemActions;
+  onAward: (pct: number, reason: string) => Promise<void>;
   onComment: (text: string) => Promise<void>;
   onEdit: () => void;
   /** Sent to payroll: the payout is fixed until the owner takes it back. */
   sent: boolean;
 }
 
-function GoalDetail({ row, progress, period, viewer, onItems, onAward, onComment, onEdit, sent }: DetailProps) {
+function GoalDetail({ row, progress, period, viewer, on, onAward, onComment, onEdit, sent }: DetailProps) {
   const { goal, result, award } = row;
   const impact = hoursImpact(progress);
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
-  const [last, setLast] = useState<{ ids: ReadonlySet<string>; what: string } | null>(null);
+  const [last, setLast] = useState<{ batch: string; what: string } | null>(null);
   const pick = (ids: string[], on: boolean) => {
     setLast(null);
     setPicked((was) => new Set(on ? [...was, ...ids] : [...was].filter((id) => !ids.includes(id))));
   };
-  /** The same change to several items, whichever part of the goal they sit in. */
-  const changeAll = (ids: ReadonlySet<string>, change: (i: Item) => Item) =>
-    goal.parts.forEach((p) => onItems(p.id, (items) => items.map((i) => (ids.has(i.id) ? change(i) : i))));
-  const actOnPicked = (act: Act, reason: string) => {
-    const note = { by: nameOf(viewer.id), at: nowIso(), reason };
-    changeAll(picked, (i) => withAct(viewer, i, act, note));
-    setLast(act === "comment" ? null : { ids: picked, what: `${picked.size} ${act === "excuse" ? "excused" : "counted"}` });
+  const actOnPicked = async (act: Act, reason: string) => {
+    const batch = await on.act(act, [...picked], reason);
+    setLast(act === "comment" ? null : { batch, what: `${picked.size} ${act === "excuse" ? "excused" : "counted"}` });
     setPicked(new Set());
   };
   return (
@@ -737,7 +738,7 @@ function GoalDetail({ row, progress, period, viewer, onItems, onAward, onComment
       )}
       {result.status !== "not_started" && <Payout key={`${goal.id}@${period}`} goal={goal} award={award} viewer={sent ? { ...viewer, owner: false } : viewer} period={period} sent={sent} onAward={onAward} />}
       {result.parts.map((p) => (
-        <PartSection key={p.part.id} result={p} across={goal.stores.length > 1} impact={impact} days={!award ? daysLeft(period, TODAY) : 0} progress={progress?.[p.part.id]} viewer={viewer} period={period} store={goal.stores[0]} picked={picked} onPick={pick} onItems={(change) => onItems(p.part.id, change)} />
+        <PartSection key={p.part.id} result={p} across={goal.stores.length > 1} impact={impact} days={!award ? daysLeft(period, TODAY) : 0} progress={progress?.[p.part.id]} viewer={viewer} period={period} store={goal.stores[0]} picked={picked} onPick={pick} on={on} />
       ))}
       {canReadNotes(viewer, goal) && (
         <Notes
@@ -750,19 +751,19 @@ function GoalDetail({ row, progress, period, viewer, onItems, onAward, onComment
           }
           placeholder="Add a comment on this goal"
           notes={row.comments}
-          names={NAMES}
+          names={namesNow()}
           readOnly={false}
           when={noteWhen}
           onSend={onComment}
         />
       )}
       <History changes={goal.history} />
-      {picked.size > 0 && <BulkBar count={picked.size} viewer={viewer} onAct={actOnPicked} onClear={() => setPicked(new Set())} />}
+      {picked.size > 0 && <BulkBar count={picked.size} viewer={viewer} onAct={(act, reason) => quietly(actOnPicked(act, reason))} onClear={() => setPicked(new Set())} />}
       {picked.size === 0 && last && (
         <div role="status" className={cx(BAR, "flex items-center gap-2")}>
           <Check aria-hidden className="size-4 text-success" />
           <span className="mr-auto text-sm font-medium tabular-nums">{last.what}</span>
-          <Button variant="outline" className="min-h-10" onClick={() => { changeAll(last.ids, undecided); setLast(null); }}>Undo</Button>
+          <Button variant="outline" className="min-h-10" onClick={() => quietly(on.undo(last.batch).then(() => setLast(null)))}>Undo</Button>
           <button aria-label="Dismiss" onClick={() => setLast(null)} className="rounded-full p-2 text-muted-foreground hover:bg-muted"><X className="size-5" /></button>
         </div>
       )}
@@ -794,7 +795,7 @@ function BulkBar({ count, viewer, onAct, onClear }: { count: number; viewer: Vie
   );
 }
 
-function PartSection({ result, across, impact, days, progress, viewer, period, store, picked, onPick, onItems }: {
+function PartSection({ result, across, impact, days, progress, viewer, period, store, picked, onPick, on }: {
   result: PartResult;
   across: boolean;
   /** Uncovered shifts and store-hours changes that go together (`hoursImpact`). */
@@ -807,9 +808,8 @@ function PartSection({ result, across, impact, days, progress, viewer, period, s
   store: string;
   picked: ReadonlySet<string>;
   onPick: (ids: string[], on: boolean) => void;
-  onItems: (change: (items: Item[]) => Item[]) => void;
+  on: ItemActions;
 }) {
-  const onItem = (id: string, change: (i: Item) => Item) => onItems((all) => all.map((i) => (i.id === id ? change(i) : i)));
   const { part, value, status } = result;
   const m = part.measure;
   const [all, setAll] = useState(false);
@@ -829,7 +829,7 @@ function PartSection({ result, across, impact, days, progress, viewer, period, s
   const waiting = m.kind === "zero" ? [...hit, ...rest].filter(needsReview).map((i) => i.id) : [];
   const allPicked = waiting.every((id) => picked.has(id));
   const row = (i: Item) => (
-    <ItemRow key={i.id} item={i} picked={picked.has(i.id)} onPick={waiting.length > 1 && waiting.includes(i.id) ? () => onPick([i.id], !picked.has(i.id)) : undefined} linked={impact.get(i.id)} zero={m.kind === "zero"} dollars={m.unit === "$"} shift={part.id === "shifts" && i.lateMinutes === undefined} across={across} viewer={viewer} onChange={(change) => onItem(i.id, change)} />
+    <ItemRow key={i.id} item={i} picked={picked.has(i.id)} onPick={waiting.length > 1 && waiting.includes(i.id) ? () => onPick([i.id], !picked.has(i.id)) : undefined} linked={impact.get(i.id)} zero={m.kind === "zero"} dollars={m.unit === "$"} shift={part.id === "shifts" && i.lateMinutes === undefined} across={across} viewer={viewer} on={on} />
   );
   const step = nextStep(m, value, status, days);
   return (
@@ -856,12 +856,12 @@ function PartSection({ result, across, impact, days, progress, viewer, period, s
           <p key={s} className="text-[13px] text-muted-foreground">{across && <span className="font-medium">{storeNames([s])}: </span>}{x.note}</p>
         ))}
         {part.source === "Event tasks" ? (
-          <EventTasks items={items} target={m.kind === "atLeast" ? m.target : 0} viewer={viewer} me={nameOf(viewer.id)} owner={OWNER.name} today={TODAY} now={nowIso} range={periodRange(period)} store={store} when={noteWhen} onChange={onItems} />
+          <EventTasks items={items} target={m.kind === "atLeast" ? m.target : 0} viewer={viewer} owner={OWNER.name} today={TODAY} range={periodRange(period)} store={store} when={noteWhen} on={on.event} />
         ) : bought.length > 0 ? (
           <>
             <ul className="divide-y divide-border text-[13px]">
               {(all || !short ? bought : bought.slice(0, 6)).map(({ line, item: i }, n) => (
-                <PurchaseRow key={n} line={line} sorted={i.sorted} onSort={viewer.owner ? (product, inventory) => onItem(i.id, (x) => sortProduct(viewer, x, product, inventory)) : undefined} />
+                <PurchaseRow key={n} line={line} sorted={i.sorted} onSort={viewer.owner ? (product, inventory) => quietly(on.sort(i.id, product, inventory)) : undefined} />
               ))}
             </ul>
             {items.some((i) => i.comments?.length) && <ul className="space-y-1 rounded-lg bg-muted/60 px-3 py-2 text-[13px]">{items.flatMap((i) => i.comments ?? []).map((c, n) => <ThreadLine key={n} note={c} />)}</ul>}
@@ -905,7 +905,7 @@ function PartSection({ result, across, impact, days, progress, viewer, period, s
             </button>
             {showSwaps && <ul className="-mx-1 divide-y divide-border">
               {swaps.map((i) => (
-                <ItemRow key={i.id} item={i} zero dollars={false} shift across={across} viewer={viewer} onChange={(change) => onItem(i.id, change)} />
+                <ItemRow key={i.id} item={i} zero dollars={false} shift across={across} viewer={viewer} on={on} />
               ))}
             </ul>}
           </div>
@@ -914,12 +914,6 @@ function PartSection({ result, across, impact, days, progress, viewer, period, s
     </Section>
   );
 }
-
-type Act = "excuse" | "count" | "comment";
-
-const withAct = (viewer: Viewer, item: Item, act: Act, note: { by: string; at: string; reason: string }): Item =>
-  act === "comment" ? { ...item, comments: [...(item.comments ?? []), note] } : decideItem(viewer, item, { ...note, approved: act === "excuse" });
-const undecided = (item: Item): Item => ({ ...item, state: "counts", decision: undefined });
 
 /** The reason or comment, for one item or for everything picked. */
 function ActForm({ act, prefill = "", count = 1, onSubmit, onCancel }: { act: Act; prefill?: string; count?: number; onSubmit: (text: string) => void; onCancel: () => void }) {
@@ -941,7 +935,7 @@ function ActForm({ act, prefill = "", count = 1, onSubmit, onCancel }: { act: Ac
 
 /** One item behind a number. Every flagged item works the same way on every goal: anyone who can see it
  * comments, and only the owner excuses it or counts it. */
-function ItemRow({ item, picked = false, onPick, linked = [], zero, dollars, shift, across, viewer, onChange }: {
+function ItemRow({ item, picked = false, onPick, linked = [], zero, dollars, shift, across, viewer, on }: {
   item: Item;
   picked?: boolean;
   /** Set when this item can be picked for a bulk action. */
@@ -955,7 +949,7 @@ function ItemRow({ item, picked = false, onPick, linked = [], zero, dollars, shi
   /** The goal spans stores: say which one this happened at. */
   across: boolean;
   viewer: Viewer;
-  onChange: (change: (i: Item) => Item) => void;
+  on: ItemActions;
 }) {
   const [act, setAct] = useState<Act | null>(null);
   const [text, setText] = useState("");
@@ -964,8 +958,7 @@ function ItemRow({ item, picked = false, onPick, linked = [], zero, dollars, shi
     setText(prefill);
   };
   const submit = (reason: string) => {
-    if (act) onChange((i) => withAct(viewer, i, act, { by: nameOf(viewer.id), at: nowIso(), reason }));
-    setAct(null);
+    if (act) quietly(on.act(act, [item.id], reason).then(() => setAct(null)));
   };
   const day = dayLabel(item.date).replace(/^\w+, /, "");
   const open = zero && needsReview(item);
@@ -1022,8 +1015,8 @@ function ItemRow({ item, picked = false, onPick, linked = [], zero, dollars, shi
             </>
           )}
           {open && !viewer.owner && shift && <button className={link} onClick={() => start("comment", "We didn't need this shift, we had enough people")}>Shift wasn't needed</button>}
-          {viewer.owner && item.decision && (
-            <button className={link} onClick={() => onChange(undecided)}>Undo</button>
+          {viewer.owner && item.decision?.batch && (
+            <button className={link} onClick={() => item.decision?.batch && quietly(on.undo(item.decision.batch, item.id))}>Undo</button>
           )}
           <button className={viewer.owner ? "min-h-8 text-[13px] text-muted-foreground hover:text-foreground hover:underline" : link} onClick={() => start("comment")}>Add a comment</button>
         </div>
@@ -1066,7 +1059,7 @@ function PurchaseRow({ line, sorted, onSort }: { line: Purchase; sorted?: Record
             return (
               <li key={b.title} className="flex items-start justify-between gap-3 py-1.5">
                 <span className="min-w-0">
-                  <span className={cx("block break-words", !yes && "text-muted-foreground")}>{b.title}</span>
+                  <span className={cx("block break-words", !yes && "text-muted-foreground")}>{(b.qty ?? 1) > 1 && `${b.qty} × `}{b.title}</span>
                   {onSort ? (
                     <button aria-label={`${b.title}: ${yes ? "counts" : "not inventory"}. Change`} onClick={() => onSort(b.title, !yes)} className={cx(tag, "min-h-8 hover:underline")}>{yes ? "Counts" : "Not inventory"} · Change</button>
                   ) : (
@@ -1100,7 +1093,7 @@ function Payout({ goal, award, viewer, period, sent, onAward }: {
   viewer: Viewer;
   period: string;
   sent: boolean;
-  onAward: (pct: number, reason: string) => void;
+  onAward: (pct: number, reason: string) => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
   const [pct, setPct] = useState(award ? String(award.pct) : "");
@@ -1109,8 +1102,7 @@ function Payout({ goal, award, viewer, period, sent, onAward }: {
   const ok = pct !== "" && validPct(n);
   const pay = (p: number) => money(Math.round((goal.bonus * p) / 100));
   const decided = award && !editing;
-  // The December trial can be decided early, to try it out.
-  const closed = Boolean(LIVE) || elapsedFraction(period, TODAY) >= 1;
+  const closed = elapsedFraction(period, TODAY) >= 1;
   const ends = fmtDay(periodRange(period)[1]);
   return (
     <Section title="Payout">
@@ -1161,9 +1153,10 @@ function Payout({ goal, award, viewer, period, sent, onAward }: {
               <Button
                 disabled={!ok}
                 onClick={() => {
-                  onAward(n, reason.trim());
-                  setEditing(false);
-                  setReason("");
+                  quietly(onAward(n, reason.trim()).then(() => {
+                    setEditing(false);
+                    setReason("");
+                  }));
                 }}
               >
                 Award {ok ? `${pay(n)}${each(goal)}` : ""}
@@ -1196,13 +1189,13 @@ function History({ changes }: { changes: Change[] }) {
 
 function AccessSheet({ access, history, onToggle, onClose }: { access: Access; history: Change[]; onToggle: (store: string, person: string) => void; onClose: () => void }) {
   return (
-    <Sheet title="Who sees which store's goals" onClose={onClose}>
+    <Sheet title="Who can open Goals & bonus" onClose={onClose}>
       <div className="space-y-6">
-        <p className="text-[14px] text-muted-foreground">Everyone ticked under a store sees every manager's goals there. You always see both stores.</p>
+        <p className="text-[14px] text-muted-foreground">Someone ticked here can open Goals & bonus and sees only their own goals and bonus. For everyone else it isn't listed. You always see both stores.</p>
         {STORES.map((s) => (
           <Section key={s.id} title={s.name}>
             <ul className="divide-y divide-border rounded-xl border border-border">
-              {MANAGERS.map((m) => {
+              {MANAGERS.filter((m) => m.store === s.id).map((m) => {
                 const on = (access[s.id] ?? []).includes(m.id);
                 return (
                   <li key={m.id}>
@@ -1226,95 +1219,43 @@ function AccessSheet({ access, history, onToggle, onClose }: { access: Access; h
   );
 }
 
-/** Decisions tried on the December trial stay in this browser until the facts are rebuilt. */
-interface Saved {
-  progress: Record<string, GoalProgress>;
-  awards: Record<string, Award>;
-  comments: Record<string, NoteLike[]>;
-  goals: Goal[];
-  /** Set once the saved goals have the one-hour grace. */
-  hourGrace?: true;
-}
-const SAVE_KEY = `goals-trial-${LIVE?.builtAt}`;
-const saved: Saved | null = LIVE ? JSON.parse(localStorage.getItem(SAVE_KEY) ?? "null") : null;
-
-/** A budget saved while it was still set by the week: four weeks make the month's. */
-const monthBudget = ({ weeklyBudget, ...p }: Part & { weeklyBudget?: number }): Part =>
-  weeklyBudget === undefined ? p : { ...p, label: p.label === "Weekly orders within budget" ? "Orders within the month's budget" : p.label, measure: { kind: "atMost", target: weeklyBudget * 4, unit: "$" } };
-
-/** Goals as saved in this browser, brought up to the rules agreed since. */
-function savedGoals(): Goal[] | undefined {
-  const rule = (kind: GoalKind) => GOALS.find((g) => g.kind === kind)?.rule;
-  if (!saved?.goals) return undefined;
-  const added = GOALS.filter((g) => !saved.goals.some((s) => s.kind === g.kind));
-  return [...saved.goals, ...added].map((g) => ({
-    ...g,
-    rule: g.rule?.startsWith("Stuck waiting on someone?") || g.rule?.startsWith("Any shift called out 12+ hours") || g.rule?.startsWith("Samples or a popup away") || g.rule?.includes("keep the week's orders within budget") || g.rule?.endsWith("on the last day of the quarter.") ? rule(g.kind) : g.rule?.replace(" Buying more in one week for a better price is fine.", ""),
-    parts: g.parts.map(monthBudget).map((p) => (!saved.hourGrace && p.graceMinutes === 30 ? { ...p, graceMinutes: 60 } : p)),
-  }));
-}
-
-/** Saved decisions and comments on top of the latest facts. */
-function refreshed(old: Record<string, GoalProgress>): Record<string, GoalProgress> {
-  const facts = new Map(Object.values(mockProgress()).flatMap((p) => Object.values(p).flatMap((x) => x.items)).map((i) => [i.id, i]));
-  // Event tasks are edited here, so what was typed stays; only what we found out about them is refreshed.
-  const item = (i: Item): Item => i.source === "Event tasks" ? { ...i, detail: facts.get(i.id)?.detail ?? i.detail } : ({ ...i, ...facts.get(i.id), state: i.state, decision: i.decision, comments: i.comments });
-  const latest = mockProgress();
-  // Tasks come and go as their due dates move, so the latest list wins and only what was decided or said is carried over.
-  const tasks = (fresh: PartProgress, was: Item[]): PartProgress => ({
-    ...fresh,
-    items: fresh.items.map((i) => {
-      const before = was.find((w) => w.links?.[0] === i.links?.[0]);
-      return before ? { ...i, state: before.state, decision: before.decision, comments: before.comments } : i;
-    }),
-  });
-  return Object.fromEntries(Object.entries({ ...latest, ...old }).map(([k, p]) => [k, Object.fromEntries(Object.entries(p).map(([id, x]) => {
-    const fresh = latest[k]?.[id];
-    // Spending was once saved as one item per week; what was said about products and in comments moves to the month's.
-    if (fresh?.items[0]?.lines) return [id, { ...fresh, items: fresh.items.map((i) => ({ ...i, sorted: Object.assign({}, ...x.items.map((w) => w.sorted)), comments: x.items.flatMap((w) => w.comments ?? []) })) }];
-    return [id, fresh && k.includes("-tasks@") ? tasks(fresh, x.items) : { ...x, ...(fresh && { value: fresh.value, valueNote: fresh.valueNote }), byStore: fresh?.byStore ?? x.byStore, items: x.items.map(item) }];
-  }))]));
-}
-
 /** Goals & bonus: each manager's goals for the month (and its quarter), what they are worth, and every
- * item behind each number. Runs on made-up data until the real sources are wired in. */
-export function GoalsScreen() {
+ * item behind each number. The API decides what is in `data`; every tap goes to it and comes back as new data. */
+function GoalsScreen({ data, onData }: { data: GoalsView; onData: (v: GoalsView) => void }) {
   const wide = useWide();
   const [view, setView] = useState("now");
   const month = view === "now" ? TODAY.slice(0, 7) : periodRange(view)[1].slice(0, 7);
-  const [as, setAs] = useState(OWNER.id);
+  const [as, setAs] = useState(data.me.id);
   const [store, setStore] = useState("all");
   const [person, setPerson] = useState("all");
-  const [goals, setGoals] = useState(() => savedGoals() ?? GOALS);
-  const [progress, setProgress] = useState(() => (saved ? refreshed(saved.progress) : mockProgress()));
-  const [awards, setAwards] = useState<Record<string, Award>>(saved?.awards ?? {});
-  const [comments, setComments] = useState(() => saved?.comments ?? mockComments());
+  const { goals, progress, awards, comments, payroll: submissions, access = {}, access_history: accessHistory = [] } = data;
+  const places = usePlaces();
   const [editing, setEditing] = useState<{ goal?: Goal } | null>(null);
-  const [submissions, setSubmissions] = useState<Record<string, Submission>>({});
-  const [access, setAccess] = useState(ACCESS);
-  const [accessHistory, setAccessHistory] = useState<Change[]>([]);
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [accessOpen, setAccessOpen] = useState(false);
   const [toast, setToast] = useState("");
 
   useEffect(() => {
-    if (!LIVE) return;
-    try {
-      localStorage.setItem(SAVE_KEY, JSON.stringify({ progress, awards, comments, goals, hourGrace: true } satisfies Saved));
-    } catch {
-      setToast("This phone's trial storage is full. Remove a photo to keep your changes.");
-    }
-  }, [progress, awards, comments, goals]);
-
-  useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(""), 3500);
+    const timer = window.setTimeout(() => setToast(""), 5000);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  const viewer: Viewer = { id: as, owner: as === OWNER.id };
+  const viewer: Viewer = { id: as, owner: data.me.owner && as === data.me.id };
+  /** Sends one change and shows what came back; a refusal says why and leaves everything as it was. */
+  const send = async <T extends { view: GoalsView }>(call: () => Promise<T>): Promise<T> => {
+    try {
+      if (as !== data.me.id) throw new ApiError(`You're looking at this as ${firstOf(as)}. Switch back to make changes.`, 400);
+      const r = await call();
+      onData(r.view);
+      return r;
+    } catch (e) {
+      setToast(problem(e));
+      throw e;
+    }
+  };
   const storeOf = (id: string) => MANAGERS.find((m) => m.id === id)?.store ?? "";
-  const stores = STORES.filter((s) => canSee(viewer, s.id, access));
+  const stores = STORES.filter((s) => viewer.owner || (data.me.owner ? canSee(viewer, s.id, access) : true));
   const shownStores = stores.filter((s) => (store === "all" || s.id === store) && (person === "all" || storeOf(person) === s.id));
 
   const rowsAt = useMemo(() => {
@@ -1354,21 +1295,29 @@ export function GoalsScreen() {
   /** Goals shared between stores, listed once above them. */
   const acrossRows = rowsFor(rowsAt(month)).filter((r) => theirs(r) && r.goal.stores.length > 1 && r.goal.stores.some((s) => shownStores.some((x) => x.id === s)));
 
-  const changeItems = (partId: string, change: (items: Item[]) => Item[]) => {
-    if (!openKey) return;
-    setProgress((all) => {
-      const goalP = all[openKey];
-      return { ...all, [openKey]: { ...goalP, [partId]: { ...goalP?.[partId], items: change(goalP?.[partId]?.items ?? []) } } };
-    });
+  const at = open && { goal: open.id, period: periodOf(open.cadence, month) };
+  /** A tap on the open goal. */
+  const here = () => {
+    if (!at) throw new Error("no goal is open");
+    return at;
+  };
+  const act = async (what: Act, items: string[], reason: string) => (await send(() => goalsApi.act({ ...here(), act: what, items, reason }))).batch;
+  const actions: ItemActions = {
+    act,
+    undo: async (batch, id) => void (await send(() => goalsApi.undo(batch, id))),
+    sort: async (id, product, inventory) => void (await send(() => goalsApi.act({ ...here(), act: "sort", items: [id], product, inventory }))),
+    event: {
+      save: async (e) => (await send(() => goalsApi.saveEvent({ ...here(), ...e }))).event.id,
+      remove: async (id) => void (await send(() => goalsApi.removeEvent(here().goal, id))),
+      addPhoto: async (id, file) => void (await send(() => goalsApi.addPhoto(here().goal, id, file))),
+      removePhoto: async (id, path) => void (await send(() => goalsApi.removePhoto(here().goal, id, path))),
+      drop: async (id, reason) => void (await act("count", [id], reason)),
+      undrop: async (i) => void (i.decision?.batch && (await send(() => goalsApi.undo(i.decision!.batch!, i.id)))),
+      comment: async (id, text) => void (await act("comment", [id], text)),
+    },
   };
 
-  const saveAward = (pct: number, reason: string) => {
-    if (!open || !openKey) return;
-    const at = nowIso();
-    const period = periodLabel(periodOf(open.cadence, month));
-    setAwards((a) => ({ ...a, [openKey]: { pct, by: OWNER.name, at, reason } }));
-    setGoals((all) => all.map((g) => (g.id === open.id ? { ...g, history: [...g.history, { by: OWNER.name, at, what: `Awarded ${pct}% for ${period}${reason ? ` — ${reason}` : ""}` }] } : g)));
-  };
+  const saveAward = async (pct: number, reason: string) => void (await send(() => goalsApi.act({ ...here(), act: "award", pct, reason })));
 
   const payrollFor = (person: string, m = month): PayrollBlock[] => {
     const rows = mineAt(person, m);
@@ -1391,11 +1340,9 @@ export function GoalsScreen() {
   };
 
   const sendToPayroll = (b: PayrollBlock) => sendAll([b]);
-  const sendAll = (blocks: PayrollBlock[]) => {
-    const paycheck = paycheckFor(TODAY, PAY);
-    setSubmissions((all) => ({ ...all, ...Object.fromEntries(blocks.map((b) => [b.key, { amount: b.amount, description: b.description, paycheck, by: OWNER.name, at: nowIso() }])) }));
-    setToast(`${money(blocks.reduce((a, b) => a + b.amount, 0))} sent to payroll for the ${fmtDay(paycheck.check)} paycheck`);
-  };
+  const sendAll = (blocks: PayrollBlock[]) =>
+    quietly(send(() => goalsApi.send(blocks.map(({ person, period, description }) => ({ person, period, description })))).then(() =>
+      setToast(`${money(blocks.reduce((a, b) => a + b.amount, 0))} approved for the ${fmtDay(paycheckFor(TODAY, PAY).check)} paycheck`)));
 
   const peopleIn = (s: string) => MANAGERS.filter((m) => m.store === s);
   /** Whose bonus is shown: the owner sees everyone's, a manager their own. */
@@ -1428,57 +1375,39 @@ export function GoalsScreen() {
     const year = people.map((m) => ytd(m.id));
     return { id: s.id, name: s.name, month: sum("monthly"), quarter: sum("quarterly"), earned: year.reduce((a, y) => a + y.earned, 0), paid: year.reduce((a, y) => a + y.paid, 0) };
   });
-  const withdraw = (b: PayrollBlock) =>
-    setSubmissions((all) => Object.fromEntries(Object.entries(all).filter(([k]) => k !== b.key)));
+  const withdraw = (b: PayrollBlock) => quietly(send(() => goalsApi.withdraw(b.person, b.period)));
 
   /** Edits start with the month being looked at when it is still to come, and otherwise with the current one. */
   const editMonth = month > TODAY.slice(0, 7) ? month : TODAY.slice(0, 7);
   const saveGoal = (draft: GoalDraft, people: string[], shared: boolean, scope: EditScope) => {
-    const at = nowIso();
+    const at = new Date().toISOString();
     const base = editing?.goal;
     const from = openFrom(base?.cadence ?? draft.cadence, `${editMonth}-01`);
     const now = editMonth;
     const storesOf = (who: string[]) => STORES.filter((s) => who.some((p) => storeOf(p) === s.id)).map((s) => s.id);
     const groups = teams(people, shared);
     const fresh = (who: string[], i: number, what: string): Goal => ({ ...draft, id: `g${Date.now()}-${i}`, people: who, stores: storesOf(who), starts: from, history: [{ by: OWNER.name, at, what }] });
-    setEditing(null);
+    const put = (next: Goal[]) => quietly(send(() => goalsApi.saveGoals(data.version, next)).then(() => setEditing(null)));
     if (!base) {
-      setGoals((all) => [...all, ...groups.map((who, i) => fresh(who, i, `Added from ${periodLabel(periodOf(draft.cadence, now))}`))]);
+      put([...goals, ...groups.map((who, i) => fresh(who, i, `Added from ${periodLabel(periodOf(draft.cadence, now))}`))]);
       return;
     }
     const others = goals.filter((g) => activeIn(g, now) && sameGoal(base, g));
     const keep = groups.find((who) => who.some((p) => base.people.includes(p))) ?? groups[0];
     // Splitting: everyone else gets their own copy of the facts and comments, unless they already have this goal.
-    const added = groups.filter((who) => who !== keep && !others.some((g) => g.people.join() === who.join())).map((who, i) => fresh(who, i, `Split from the goal shared by ${team(base.people)}`));
+    const added = groups.filter((who) => who !== keep && !others.some((g) => g.people.join() === who.join())).map((who, i) => ({ ...fresh(who, i, `Split from the goal shared by ${team(base.people)}`), from: [{ series: base.series ?? base.id, until: at }, ...(base.from ?? [])] }));
     // Joining: a separate copy held by someone now on this goal folds into it.
     const folded = shared ? others.filter((g) => g.people.every((p) => people.includes(p))) : [];
-    const next = { ...base, ...draft, people: keep, stores: storesOf(keep) };
+    const next = { ...base, ...draft, people: keep, stores: storesOf(keep), ...(folded.length > 0 && { from: [...(base.from ?? []), ...folded.map((g) => ({ series: g.series ?? g.id, until: at }))] }) };
     const who = keep.join() === base.people.join() ? "" : `; now for ${team(keep)}`;
     const history = [...base.history, { by: OWNER.name, at, what: `${describeChanges(base, next)}${who} (${periodLabel(periodOf(base.cadence, now))}${scope === "once" ? " only" : " onward"})` }];
-    const shownMonths = [now, ...monthsAhead(TODAY, 3).filter((m) => m > now)];
-    setGoals((all) => [
-      ...reviseAll(all, base, { ...next, history }, from, scope, `${base.id}-${Date.now()}`).flatMap((g) => {
+    put([
+      ...reviseAll(goals, base, { ...next, history }, from, scope, `${base.id}-${Date.now()}`).flatMap((g) => {
         if (!folded.some((f) => f.id === g.id)) return [g];
         return g.starts && g.starts >= from ? [] : [{ ...g, retiredFrom: from }];
       }),
       ...added,
     ]);
-    setProgress((all) => shownMonths.reduce((out, m) => {
-      const at0 = key(base, m);
-      return {
-        ...out,
-        [at0]: fromStores(folded.reduce((p, g) => mergeProgress(p, all[key(g, m)]), all[at0] ?? {}), next.stores),
-        ...Object.fromEntries(added.map((g) => [key(g, m), fromStores(all[at0], g.stores)])),
-      };
-    }, all));
-    setComments((all) => shownMonths.reduce((out, m) => {
-      const at0 = key(base, m);
-      return {
-        ...out,
-        [at0]: [...new Set([at0, ...folded.map((g) => key(g, m))])].flatMap((k) => all[k] ?? []).sort((a, b) => a.at.localeCompare(b.at)),
-        ...Object.fromEntries(added.map((g) => [key(g, m), all[at0] ?? []])),
-      };
-    }, all));
   };
 
   const retireGoal = () => {
@@ -1487,40 +1416,37 @@ export function GoalsScreen() {
     const what = `Stopped after ${periodLabel(periodOf(base.cadence, editMonth))}`;
     const until = stopFrom(base.cadence, `${editMonth}-01`);
     const later = (g: Goal) => (g.series ?? g.id) === (base.series ?? base.id) && (g.starts ?? "") >= until;
-    setGoals((all) => all.filter((g) => !later(g)).map((g) => (g.id === base.id ? { ...g, retiredFrom: until, history: [...g.history, { by: OWNER.name, at: nowIso(), what }] } : g)));
-    setEditing(null);
-    setOpenKey(null);
+    quietly(send(() => goalsApi.saveGoals(data.version, goals.filter((g) => !later(g)).map((g) => (g.id === base.id ? { ...g, retiredFrom: until, history: [...g.history, { by: OWNER.name, at: new Date().toISOString(), what }] } : g)))).then(() => {
+      setEditing(null);
+      setOpenKey(null);
+    }));
   };
 
-  const addComment = async (text: string) => {
-    if (!openKey) return;
-    const note = { id: `c${Date.now()}`, by: as, at: nowIso(), text };
-    setComments((c) => ({ ...c, [openKey]: [...(c[openKey] ?? []), note] }));
-  };
-
-  const toggleAccess = (s: string, person: string) => {
-    const on = (access[s] ?? []).includes(person);
-    setAccess((a) => ({ ...a, [s]: on ? a[s].filter((x) => x !== person) : [...(a[s] ?? []), person] }));
-    setAccessHistory((h) => [...h, { by: OWNER.name, at: nowIso(), what: `${on ? "Removed" : "Gave"} ${nameOf(person)} ${on ? "from" : "access to"} ${STORES.find((x) => x.id === s)?.name}` }]);
-  };
+  const addComment = async (text: string) => void (await act("comment", [], text));
+  const toggleAccess = (s: string, person: string) => quietly(send(() => goalsApi.setAccess(s, person, !(access[s] ?? []).includes(person))));
 
 
   return (
     <div className="flex h-full flex-col">
       <header className="sticky top-0 z-30 border-b border-border bg-background/90 px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] backdrop-blur sm:px-6">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-3 gap-y-2">
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-card">
-            <Trophy className="size-5" />
-          </span>
-          <h1 className="text-[17px] font-extrabold tracking-tight sm:text-xl">Goals & bonus</h1>
-          <span className="hidden rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-primary sm:inline">{LIVE ? "Real December" : "Mock data"}</span>
+          {places.length > 1 ? (
+            <ProjectSwitch places={places} current={GOALS} label="Goals & bonus" />
+          ) : (
+            <>
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-card">
+                <Trophy className="size-5" />
+              </span>
+              <h1 className="text-[17px] font-extrabold tracking-tight sm:text-xl">Goals & bonus</h1>
+            </>
+          )}
           {viewer.owner && (
             <div className="ml-auto flex gap-2 sm:order-last sm:ml-0">
               <Button variant="outline" aria-label="New goal" className="h-10 min-h-10 shrink-0 px-3 text-sm" onClick={() => setEditing({})}>
                 <Plus className="size-4" />
                 <span className="hidden sm:inline">New goal</span>
               </Button>
-              <Button variant="outline" aria-label="Who sees which store" className="h-10 min-h-10 shrink-0 px-3 text-sm" onClick={() => setAccessOpen(true)}>
+              <Button variant="outline" aria-label="Who can open this" className="h-10 min-h-10 shrink-0 px-3 text-sm" onClick={() => setAccessOpen(true)}>
                 <Users className="size-4" />
                 <span className="hidden sm:inline">Access</span>
               </Button>
@@ -1528,20 +1454,19 @@ export function GoalsScreen() {
           )}
           <div className="flex w-full gap-2 sm:ml-auto sm:w-auto">
             <FilterSelect label="Period" value={view} options={[{ id: "now", label: "Now" }, ...monthsAhead(TODAY, 3).map((p) => ({ id: p, label: periodLabel(p) })), ...pastPeriods.map((p) => ({ id: p, label: periodLabel(p) }))]} onChange={(v) => { setView(v); setOpenKey(null); }} />
-            <FilterSelect
+            {data.me.owner && <FilterSelect
               label="Preview as"
               value={as}
               plain={OWNER.id}
               options={[{ id: OWNER.id, label: `Viewing as ${OWNER.name}` }, ...MANAGERS.map((m) => ({ id: m.id, label: `Viewing as ${m.name.split(" ")[0]}` }))]}
               onChange={(v) => { setAs(v); setStore("all"); setPerson("all"); setOpenKey(null); }}
-            />
+            />}
           </div>
         </div>
       </header>
       <div className="flex min-h-0 flex-1">
         <main className="min-w-0 flex-1 overflow-y-auto">
           <div className="mx-auto max-w-3xl space-y-6 p-4 pb-[max(2rem,env(safe-area-inset-bottom))] sm:p-6">
-            {LIVE ? <Notice>{view === "now" ? "Real December facts" : "What we know so far"} for shift coverage, events, stock and budget, tasks on time, and Google reviews (starts January 1). Nothing here goes to payroll or to the team yet.</Notice> : <Notice>Made-up names and numbers, as if today were {fmtDay(TODAY)}, {TODAY.slice(0, 4)}, for agreeing how this looks before real data is wired in.</Notice>}
             {stores.length > 1 && (
               <FilterBar
                 options={[{ id: "all", label: "Both stores", n: stores.reduce((n, s) => n + peopleIn(s.id).length, 0) }, ...stores.map((s) => ({ id: s.id, label: s.name, n: peopleIn(s.id).length }))]}
@@ -1572,7 +1497,7 @@ export function GoalsScreen() {
                     setOpenKey(key(req.goal, req.month));
                   }}
                 />}
-                {!LIVE && <BonusCost rows={costs} month={month} monthClosed={elapsedFraction(month, TODAY) >= 1} quarterClosed={elapsedFraction(periodOf("quarterly", month), TODAY) >= 1} />}
+                <BonusCost rows={costs} month={month} monthClosed={elapsedFraction(month, TODAY) >= 1} quarterClosed={elapsedFraction(periodOf("quarterly", month), TODAY) >= 1} />
               </>
             )}
             {stores.length === 0 && <Notice>{nameOf(as)} has not been given access to any store's goals yet.</Notice>}
@@ -1607,7 +1532,7 @@ export function GoalsScreen() {
               progress={openRow.progress}
               period={periodOf(open.cadence, month)}
               viewer={viewer}
-              onItems={changeItems}
+              on={actions}
               onAward={saveAward}
               onComment={addComment}
               onEdit={() => setEditing({ goal: open })}
@@ -1630,4 +1555,29 @@ export function GoalsScreen() {
       {accessOpen && <AccessSheet access={access} history={accessHistory} onToggle={toggleAccess} onClose={() => setAccessOpen(false)} />}
     </div>
   );
+}
+
+/** Loads what this person may see. Someone without access is told nothing is here for them. */
+export function GoalsPage({ signInError }: { signInError: string }) {
+  const [data, setData] = useState<GoalsView | null>(null);
+  const [door, setDoor] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const show = useCallback((v: GoalsView) => {
+    if (v.device) device.set(v.device);
+    applyView(v);
+    setData(v);
+    setDoor(null);
+    setError("");
+  }, []);
+  useEffect(() => {
+    goalsApi.view().then(show, (e: unknown) => {
+      if (!(e instanceof ApiError)) setError("No connection. Goals & bonus needs Wi-Fi.");
+      else if (e.status === 404) setDoor("There is nothing here for this Google account.");
+      else if (e.status === 401 || e.status === 403) setDoor(signInError);
+      else setError(e.message);
+    });
+  }, [show, signInError]);
+  if (door !== null) return <Door next="/goals" what="this page" notice={door} />;
+  if (!data) return <div className="p-6">{error ? <Notice tone="error">{error}</Notice> : <p role="status" className="text-muted-foreground">Loading…</p>}</div>;
+  return <GoalsScreen data={data} onData={show} />;
 }

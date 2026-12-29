@@ -139,7 +139,7 @@ class Goals:
         awards: dict[str, dict] = {}
         for g in mine:
             for period in dict.fromkeys(period_of(g["cadence"], m) for m in self.months(p) if active_in(g, m)):
-                key = f"{g['id']}@{period}"
+                key = f"{series(g)}@{period}"  # versions of one goal never share a period
                 heard = self._heard(g, period, says)
                 progress[key] = self._progress(g, period, facts, heard, events)
                 for i in (i for part in progress[key].values() for i in part["items"] if i.get("lines")):
@@ -245,10 +245,10 @@ class Goals:
         self.docs.set_many(st.GOAL_SAYS, said)
         return said
 
-    def undo(self, email: str, batch: str) -> int:
-        """Take back one action, on every item it covered. The record stays, marked undone."""
+    def undo(self, email: str, batch: str, item: str | None = None) -> int:
+        """Take back one action, on every item it covered or only one of them. The record stays, marked undone."""
         _, me = self.who(email)
-        rows = [s for s in self.docs.query(st.GOAL_SAYS, batch=str(batch or "")) if s["by"] == me["id"] and not s.get("undone_at")]
+        rows = [s for s in self.docs.query(st.GOAL_SAYS, batch=str(batch or "")) if s["by"] == me["id"] and not s.get("undone_at") and item in (None, s.get("item"))]
         if not rows:
             raise svc.NotFound("action")
         for s in rows:
@@ -300,6 +300,17 @@ class Goals:
         new["log"] = [*cur["log"], {"at": self.stamp(), "by": me["id"], "was": was}]
         self.docs.set(st.GOAL_EVENTS, new["id"], new)
         return _event_item(new)
+
+    def remove_event(self, email: str, goal_id: str, event_id: str) -> None:
+        """Take a planned event off the list. One that is done, or that the owner ruled on, stays."""
+        p, me = self.who(email)
+        e = self.docs.get(st.GOAL_EVENTS, event_id)
+        if e is None:
+            raise svc.NotFound("event")
+        self._event(self._goal(p, me, goal_id, e["period"]), event_id)
+        if e["done"] or any(s["act"] in ("excuse", "count") for s in self.docs.query(st.GOAL_SAYS, item=event_id) if not s.get("undone_at")):
+            raise svc.Invalid("only a planned event can be removed")
+        self.docs.delete(st.GOAL_EVENTS, event_id)
 
     def add_event_photo(self, email: str, goal_id: str, event_id: str, data: bytes, content_type: str) -> dict:
         p, me = self.who(email)
@@ -478,7 +489,7 @@ def _told(item: dict, says: list[dict]) -> dict:
     """An item with what was said about it: the last decision wins."""
     out = {**item}
     for s in says:
-        note = {"by": s["by_name"], "at": s["at"], "reason": s["reason"]}
+        note = {"by": s["by_name"], "at": s["at"], "reason": s["reason"], "batch": s["batch"]}
         if s["act"] == "comment":
             out["comments"] = [*out.get("comments", []), note]
         elif s["act"] in ("excuse", "count") and item["state"] != "covered":

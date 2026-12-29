@@ -1,8 +1,8 @@
 import { Camera, Check, ChevronRight, MapPin, Plus, Trash2, X } from "lucide-react";
-import { useState } from "react";
-import { doneEvent, dropEvent, eventGap, sameEvent, type Item, type Viewer } from "./goalRules";
+import { useRef, useState } from "react";
+import { eventGap, sameEvent, type Item, type Viewer } from "./goalRules";
 import { Notes, OutLink } from "./parts";
-import { AddPhotos } from "./Photos";
+import { AddPhotos, PhotoGrid } from "./Photos";
 import { Button, cx, dayLabel, Field, Input, inputClass, Notice, Sheet } from "./ui";
 
 interface Props {
@@ -11,15 +11,25 @@ interface Props {
   target: number;
   viewer: Viewer;
   /** Who is looking, as named on comments. */
-  me: string;
   owner: string;
   today: string;
-  now: () => string;
   /** The period's first and last day: an event belongs to the period it happens in. */
   range: [string, string];
   store?: string;
   when: (iso: string) => string;
-  onChange: (change: (items: Item[]) => Item[]) => void;
+  on: EventActions;
+}
+
+/** What can be done with an event. Each resolves once it is saved, or rejects after the reason was shown. */
+export interface EventActions {
+  /** Saves the details and returns the event's id. */
+  save: (e: { id?: string; title: string; date: string; address: string; about: string; done?: boolean }) => Promise<string>;
+  remove: (id: string) => Promise<void>;
+  addPhoto: (id: string, file: Blob) => Promise<void>;
+  removePhoto: (id: string, path: string) => Promise<void>;
+  drop: (id: string, reason: string) => Promise<void>;
+  undrop: (item: Item) => Promise<void>;
+  comment: (id: string, text: string) => Promise<void>;
 }
 
 const pill = "shrink-0 rounded-full px-2 py-0.5 text-xs font-medium";
@@ -32,7 +42,7 @@ function EventPill({ item, today }: { item: Item; today: string }) {
 }
 
 /** The month's events as tasks: one per event, filled in when it is planned and done once it has photos. */
-export function EventTasks({ items, target, viewer, onChange, ...rest }: Props) {
+export function EventTasks({ items, target, viewer, on, ...rest }: Props) {
   const [open, setOpen] = useState<string | null>(null);
   const live = items.filter((i) => i.state !== "dropped").length;
   const empty = Math.max(0, target - live);
@@ -75,43 +85,43 @@ export function EventTasks({ items, target, viewer, onChange, ...rest }: Props) 
           Add another event
         </Button>
       )}
-      {open && <EventSheet key={open} item={items.find((i) => i.id === open)} items={items} viewer={viewer} onChange={onChange} onClose={() => setOpen(null)} {...rest} />}
+      {open && <EventSheet key={open === "new" ? open : undefined} item={items.find((i) => i.id === open)} items={items} viewer={viewer} on={on} onSaved={setOpen} onClose={() => setOpen(null)} {...rest} />}
     </>
   );
 }
 
-const asDataUrl = (file: Blob) =>
-  new Promise<string>((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(String(r.result));
-    r.onerror = () => reject(r.error);
-    r.readAsDataURL(file);
-  });
-
-function EventSheet({ item, items, viewer, me, owner, today, now, range, store, when, onChange, onClose }: Omit<Props, "target"> & { item?: Item; onClose: () => void }) {
-  const [draft, setDraft] = useState<Item>(() => item ?? { id: `e${Date.now()}`, date: "", title: "", source: "Event tasks", state: "planned", store });
+function EventSheet({ item, items, viewer, owner, today, range, store, when, on, onSaved, onClose }: Omit<Props, "target"> & { item?: Item; onSaved: (id: string) => void; onClose: () => void }) {
+  const [typed, setTyped] = useState<Partial<Item>>({});
+  /** Several photos picked for a new event all go to the one event saved for the first. */
+  const savedId = useRef(item?.id);
+  const [reopened, setReopened] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const base: Item = item ?? { id: "", date: "", title: "", source: "Event tasks", state: "planned", store };
+  // Photos and comments are saved as they are added, so only the typed fields wait for Save.
+  const draft: Item = { ...base, ...typed, event: { ...base.event, ...typed.event, photos: base.event?.photos }, state: reopened ? "planned" : base.state };
   const [reason, setReason] = useState("");
   const [dropping, setDropping] = useState(false);
   const event = draft.event ?? {};
   const photos = event.photos ?? [];
-  const set = (patch: Partial<Item>) => setDraft((d) => ({ ...d, ...patch }));
-  const setEvent = (patch: NonNullable<Item["event"]>) => setDraft((d) => ({ ...d, event: { ...d.event, ...patch } }));
+  const set = (patch: Partial<Item>) => setTyped((d) => ({ ...d, ...patch }));
+  const setEvent = (patch: NonNullable<Item["event"]>) => setTyped((d) => ({ ...d, event: { ...d.event, ...patch } }));
   const twin = sameEvent(items, draft);
   const gap = eventGap(draft, today);
   const inRange = draft.date >= range[0] && draft.date <= range[1];
   const ready = Boolean(draft.title.trim() && inRange && !twin);
-  /** Writes the task as `next`; comments are saved as they are sent, so the latest ones are kept. */
-  const put = (next: Item) =>
-    onChange((all) => {
-      const old = all.find((i) => i.id === next.id);
-      const list = old ? all.map((i) => (i.id === next.id ? { ...next, comments: i.comments } : i)) : [...all, next];
-      return list.sort((a, b) => a.date.localeCompare(b.date));
-    });
-  const save = (next: Item) => {
-    put({ ...next, title: next.title.trim() });
-    onClose();
+  const fields = (done?: boolean) => ({ id: item?.id, title: draft.title.trim(), date: draft.date, address: event.address ?? "", about: event.about ?? "", done });
+  /** Runs one change; the sheet stays open when it did not go through, so nothing typed is lost. */
+  const run = async (work: () => Promise<unknown>, close = true) => {
+    setBusy(true);
+    try {
+      await work();
+      if (close) onClose();
+    } catch {
+      // The reason is already on screen.
+    } finally {
+      setBusy(false);
+    }
   };
-  const note = () => ({ by: me, at: now(), reason: reason.trim() });
   const comments = item?.comments ?? [];
   const locked = draft.state !== "planned";
   return (
@@ -142,29 +152,18 @@ function EventSheet({ item, items, viewer, me, owner, today, now, range, store, 
         </fieldset>
         <div className="space-y-2">
           <p className="text-sm font-medium">Photos</p>
-          {photos.length > 0 && (
-            <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-              {photos.map((src, n) => (
-                <li key={n} className="relative aspect-square overflow-hidden rounded-lg bg-muted">
-                  <img src={src} alt={`Photo ${n + 1} of ${draft.title || "the event"}`} className="size-full object-cover" />
-                  {!locked && (
-                    <button aria-label={`Remove photo ${n + 1}`} onClick={() => setEvent({ photos: photos.filter((_, j) => j !== n) })} className="absolute right-0 top-0 flex size-9 items-center justify-center text-white drop-shadow">
-                      <X className="size-5" />
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-          {!locked && (
+          <PhotoGrid token="" photos={photos.map((path) => ({ path, by: null, at: null }))} names={new Map()} canRemove={() => !locked} onRemove={async (p) => { if (item) await on.removePhoto(item.id, p.path); }} />
+          {!locked && (ready || item ? (
             <AddPhotos
               label="Add photos"
               onFile={async (f) => {
-                const src = await asDataUrl(f);
-                setDraft((d) => ({ ...d, event: { ...d.event, photos: [...(d.event?.photos ?? []), src] } }));
+                // A new event is saved first, so the photo has somewhere to go.
+                savedId.current ??= await on.save(fields());
+                await on.addPhoto(savedId.current, f);
+                if (!item) onSaved(savedId.current);
               }}
             />
-          )}
+          ) : <p className="text-[13px] text-muted-foreground">Add the name and date first, then photos.</p>)}
         </div>
         {twin && <Notice tone="error">{twin.title} is already on this day at the same place. One place on one day is one event.</Notice>}
         {draft.date && !inRange && <Notice tone="error">Pick a day in this month. An event counts in the month it happens.</Notice>}
@@ -172,13 +171,13 @@ function EventSheet({ item, items, viewer, me, owner, today, now, range, store, 
         {dropping ? (
           <div className="flex gap-2">
             <Input autoFocus aria-label="Why it doesn't count" placeholder="Why it doesn't count (optional)" value={reason} onChange={(e) => setReason(e.target.value)} />
-            <Button className="shrink-0 whitespace-nowrap" onClick={() => save(dropEvent(viewer, draft, note()))}>Doesn't count</Button>
+            <Button className="shrink-0 whitespace-nowrap" disabled={busy} onClick={() => item && run(() => on.drop(item.id, reason.trim()))}>Doesn't count</Button>
             <Button variant="ghost" aria-label="Cancel" className="px-2" onClick={() => setDropping(false)}><X className="size-4" /></Button>
           </div>
         ) : (
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {item && draft.state === "planned" && (
-              <Button variant="ghost" className="order-last mr-auto" onClick={() => { onChange((all) => all.filter((i) => i.id !== item.id)); onClose(); }}>
+            {item && item.state === "planned" && (
+              <Button variant="ghost" className="order-last mr-auto" disabled={busy} onClick={() => run(() => on.remove(item.id))}>
                 <Trash2 className="size-4" />
                 Remove
               </Button>
@@ -186,12 +185,12 @@ function EventSheet({ item, items, viewer, me, owner, today, now, range, store, 
             {item && viewer.owner && draft.state !== "dropped" && <Button variant="ghost" className="order-last" onClick={() => setDropping(true)}>Doesn't count</Button>}
             {draft.state === "planned" && (
               <div className="flex w-full gap-2">
-                <Button variant="outline" className="flex-1" disabled={!ready} onClick={() => save(draft)}>Save</Button>
-                <Button className="flex-1" disabled={!ready || gap !== null} onClick={() => save(doneEvent(draft, today))}><Check className="size-4" />Mark done</Button>
+                <Button variant="outline" className="flex-1" disabled={!ready || busy} onClick={() => run(() => on.save(fields(reopened ? false : undefined)))}>Save</Button>
+                <Button className="flex-1" disabled={!ready || gap !== null || busy} onClick={() => run(() => on.save(fields(true)))}><Check className="size-4" />Mark done</Button>
               </div>
             )}
-            {draft.state === "counts" && <Button variant="outline" onClick={() => set({ state: "planned" })}>Change it</Button>}
-            {draft.state === "dropped" && viewer.owner && <Button variant="outline" onClick={() => save({ ...draft, state: "planned", decision: undefined })}>Put it back</Button>}
+            {draft.state === "counts" && <Button variant="outline" onClick={() => setReopened(true)}>Change it</Button>}
+            {draft.state === "dropped" && viewer.owner && <Button variant="outline" disabled={busy} onClick={() => item && run(() => on.undrop(item))}>Put it back</Button>}
           </div>
         )}
         {event.address && locked && (
@@ -208,7 +207,7 @@ function EventSheet({ item, items, viewer, me, owner, today, now, range, store, 
             names={new Map(comments.map((c) => [c.by, c.by]))}
             readOnly={false}
             when={when}
-            onSend={async (text) => onChange((all) => all.map((i) => (i.id === item.id ? { ...i, comments: [...(i.comments ?? []), { by: me, at: now(), reason: text }] } : i)))}
+            onSend={(text) => on.comment(item.id, text)}
           />
         )}
       </div>

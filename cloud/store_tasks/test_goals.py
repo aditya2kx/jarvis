@@ -394,3 +394,11 @@ def test_slack_being_down_leaves_the_links_known(monkeypatch):
     monkeypatch.setattr(job.goal_slack, "read", lambda *a: (_ for _ in ()).throw(OSError("down")))
     job.link_slack("palmetto", {"staff": [], "leads": []}, {"2027-01": {"shifts": [], "hours": []}}, False)
     assert calls == []
+
+
+def test_a_problem_matching_slack_never_fails_the_run(monkeypatch):
+    calls = []
+    monkeypatch.setattr(job, "api", lambda *a: calls.append(a) or {})
+    monkeypatch.setattr(job.goal_slack, "read", lambda *a: [])
+    job.link_slack("palmetto", {}, {"2027-01": {"shifts": [], "hours": []}}, False)  # no staff list
+    assert calls == []

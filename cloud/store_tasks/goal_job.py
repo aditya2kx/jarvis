@@ -150,24 +150,24 @@ def with_removed(planned: list[dict], before: dict[str, list[dict]]) -> list[dic
 
 
 def link_slack(store: str, c: dict, months: dict[str, dict[str, list[dict]]], dry: bool) -> None:
-    """The Slack message behind each flagged shift and hours change. When Slack can't be read, the links known stay."""
+    """The Slack message behind each flagged shift and hours change. It only adds context, so a problem here leaves
+    the links known and never fails the run."""
     if not months:
         return
     try:
         channels, owner = goal_slack.places(store)
         since = datetime.date.fromisoformat(f"{min(months)}-01") - datetime.timedelta(days=goal_slack.LOOK_BACK)
         messages = goal_slack.read(channels, since)
+        shifts, hours = ([i for parts in months.values() for i in parts[p]] for p in ("shifts", "hours"))
+        found = goal_slack.find(shifts, hours, messages, c["staff"], {owner, *c["leads"]})
+        if dry:
+            print(json.dumps({"slack": store, "found": found}))
+            return
+        saved = api("GET", f"state/{store}.slack").get("value") or {}
+        api("PUT", f"state/{store}.slack", {"value": goal_slack.merge(saved, found, list(months))})
+        log.info("store-tasks goal_job slack store=%s messages=%s linked=%s of=%s", store, len(messages), len(found), len(shifts) + len(hours))
     except Exception as e:
         log.error("store-tasks fail reason=goal_slack store=%s err=%r", store, e)
-        return
-    shifts, hours = ([i for parts in months.values() for i in parts[p]] for p in ("shifts", "hours"))
-    found = goal_slack.find(shifts, hours, messages, c["staff"], {owner, *c["leads"]})
-    if dry:
-        print(json.dumps({"slack": store, "found": found}))
-        return
-    saved = api("GET", f"state/{store}.slack").get("value") or {}
-    api("PUT", f"state/{store}.slack", {"value": goal_slack.merge(saved, found, list(months))})
-    log.info("store-tasks goal_job slack store=%s messages=%s linked=%s of=%s", store, len(messages), len(found), len(shifts) + len(hours))
 
 
 def facts(now: datetime.datetime, only: str | None, dry: bool) -> None:

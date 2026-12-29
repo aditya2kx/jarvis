@@ -1,3 +1,7 @@
+## 2026-12-29 — Store Tasks: reviews from Google's API, Slack links on flagged shifts (Issue #668)
+
+Google approved API access, so both stores' reviews now come from it instead of from emails: full comments, exact times, and the total and rating in Goals & bonus stay current. Reviews already saved are completed, not added twice, and old ones are never posted. The twice-daily facts job also links each flagged shift or hours change to the Slack message behind it, as context only. A QA pass fixed the reviews list, long comments, link labels, tap areas and an undecided month reading "Ready for payroll". No alert exists yet if the review job fails.
+
 ## 2026-12-29 — Apply to ADP says when someone is unavailable
 
 A Houston shift failed twice with "check ADP before re-adding" because time off had been added in ADP after the nightly read. The run now names the person and the hours they are unavailable.

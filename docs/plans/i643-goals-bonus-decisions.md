@@ -322,7 +322,16 @@ The owner's content tracker (a Google Sheet his Muse agent updates twice a day) 
     - Still open: 5 of the 15 extras are Palmetto's own posts, which the tracker's rules may skip on purpose; one (`Da8ceKfPb1k`) looks filmed in California.
     - Use Instagram-only views (`igPlayCount`): some readers add Facebook plays (9,116 against 27,879 on one reel).
     - A post with no tag, no mention, no place and no recognisable store can't be found by any of these.
-  - Apify has no story reader of its own. The one tried is by another maker (`data-slayer/instagram-stories-scraper`).
+  - Apify's page lists a story reader of its own, but its link was dead on 2026-12-30. The one tried is by another maker (`data-slayer/instagram-stories-scraper`).
+  - **Choices checked against Apify's own page** (2026-12-30; $2.00 used in all):
+    - `apify/instagram-scraper` stays the main reader: tagged posts, own posts, and likes and views by link. Stories, Google and keyword search need other readers.
+    - Its "newer than" filter works on tagged posts: 3 results for the last 3 days, one posted that day. About 60 posts tag Palmetto in 5 weeks,
+      so a daily read stays far under the free plan's 21.
+    - Its brand-name search returned only Palmetto's own posts (8 of 8), so it is not used.
+    - Plain API, not Apify's MCP: that is for AI assistants calling readers in a chat; a scheduled job runs the same readers without one.
+    - **Expected cost, about $3 a month, inside the free $5:** tagged and own posts daily $0.50, stories daily $0.70, Google and keyword search
+      weekly $0.95, likes and views of 83 posts weekly $0.97. Re-reading all 83 daily would add about $5.75. The $19 plan is only needed for
+      tagged posts before November 26. The photo check is billed by Google, not Apify, and is not measured yet.
   - The two sources count some reels differently, so gains must start from a fresh first reading, never from the tracker's last number.
 - 59 of the 62 tracked creator posts tag `@palmettosuperfoods`, so its tagged page, own posts and stories are the main sources.
 - A failed read never becomes a zero; an alert goes to the owner on Slack.

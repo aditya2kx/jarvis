@@ -297,7 +297,7 @@ The owner's content tracker (a Google Sheet his Muse agent updates twice a day) 
 | Nov 2026 | 10 | 6,071 |
 | Dec 2026, to the 30th | 3 | 1,148 |
 
-Houston, October to December: 2 posted, 3,980 gained. September to November are the tab's figures, which match the history.
+Houston, October to December: 2 posted, 3,980 gained. September to November are the tab's figures; the history gives the same within 1%.
 
 **December after January 1:** stays as it is, like any finished month (owner, 2026-12-30). The app opens on the current month by itself.
 

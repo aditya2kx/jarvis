@@ -286,7 +286,14 @@ The owner's content tracker (a Google Sheet his Muse agent updates twice a day) 
   franchise to connect its account. He accepted that it needs upkeep; it is also against Instagram's terms, and the account can be locked.
   - Read-only and low volume. It stops at the first check, code or limit, never works around one, and asks the owner on Slack.
   - Every run records what it read and why it stopped. A failed read never becomes a zero.
-  - The account is still to be picked: one kept for this, not one that matters or is linked to one that does.
+  - The account will be a new one made only for this (owner, 2026-12-30), not linked to one that matters. He helps with the codes.
+  - **Research comes first, then the build** (owner, 2026-12-30). Nothing is created or built until these are answered, each with a source or a test:
+    1. Is there an official or paid way to get tagged posts, reel views and the franchise's reshared stories that we missed?
+    2. What does Instagram do with a new account that only reads, and how long should it be used by hand first?
+    3. Does a login hold from Cloud Run, or does it need another host? What does Instagram show when it objects?
+    4. Which pages give likes, comments, views, tagged posts and stories to a signed-in reader, and how exact are the numbers?
+    5. What does Instagram say about automated reading, and can a lock spread to other accounts of the owner?
+    6. How many of the 68 known posts does the tagged page plus the franchise's own page return?
   - 59 of the 62 tracked creator posts tag `@palmettosuperfoods`, so its tagged page, own posts and stories are the main sources.
 - Why not the official API alone (Meta's docs, read 2026-12-30):
   - Numbers for a known post: likes, comments and reel views, through any professional account of ours, if the creator's account is professional too.

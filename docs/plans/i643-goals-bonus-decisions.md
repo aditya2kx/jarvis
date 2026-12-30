@@ -305,6 +305,11 @@ The owner's content tracker (a Google Sheet his Muse agent updates twice a day) 
     finding older posts is untested.
   - 3 of the 62 tracked creator posts don't tag the account, so the tagged page misses them. The Mueller place page returned 18
     posts, none newer than September 12, so it doesn't fill that gap.
+  - **Finding posts the way Muse does** (second trial, 2026-12-30, about $0.33 more):
+    - Tagged page, five weeks (November 26 on, 60 posts): both tracked creator posts in that window were found, plus Texas posts the
+      tracker lacks. 11 of the 60 give no place clue in text, so they need the photo check.
+    - Keyword search with Muse-style phrases, four hashtags and eleven place pages: 14 of the 68. A backup, not a replacement.
+    - Not tested: tagged posts before November 26. Every reader tried caps the free plan; a paid month removes that.
   - Apify has no story reader of its own. The one tried is by another maker (`data-slayer/instagram-stories-scraper`).
   - The two sources count some reels differently, so gains must start from a fresh first reading, never from the tracker's last number.
 - 59 of the 62 tracked creator posts tag `@palmettosuperfoods`, so its tagged page, own posts and stories are the main sources.

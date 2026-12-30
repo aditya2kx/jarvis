@@ -1,3 +1,7 @@
+## 2026-12-30 — Copy a task in the Slack form (Issue #676)
+
+The same work for both stores no longer has to be typed twice. **Copy** on a task in the Slack form opens a second one with everything filled in, set to the other location and with nobody assigned; any field can be changed before Create.
+
 ## 2026-12-30 — Tasks from Slack, filled in by AI (Issue #674)
 
 "Make this a task" on a Slack message, and `/task`, now open a form that AI fills in from the thread: list, location, people, date and the rest. One message can become up to 10 tasks, each with its own list and people; nothing is saved until Create. Leadership tasks take several people, store tasks one. Same permissions as the app. The confirmation has Open and Edit. The Slack bridge now keeps one instance up, because Slack gives three seconds to open a form.

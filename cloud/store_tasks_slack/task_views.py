@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import re
 
 from cloud.store_tasks_slack import task_ai
 
@@ -235,6 +236,37 @@ def move(d: dict, where: str, options: dict) -> dict:
     return out
 
 
+def _reworded(text: str, old: str, new: str) -> str:
+    """The text about the other location. Left alone when it names both; links are never touched."""
+    if re.search(rf"\b{re.escape(new)}\b", text):
+        return text
+    return re.sub(rf"https?://\S+|\b{re.escape(old)}\b", lambda m: new if m[0] == old else m[0], text)
+
+
+def copy(d: dict, key: str, options: dict) -> tuple[dict, dict]:
+    """The draft and its copy: all the same, but for the other location and with nobody on it yet.
+
+    A draft for several locations is split: it keeps the first and the copy takes the rest."""
+    lists = task_ai.places(options)
+    twin, names = {**d, "key": key}, None
+    if d["list"].startswith("project:"):
+        first, *rest = d["tags"] or [None]
+        if rest:
+            d = {**d, "tags": [first]}
+        elif first:
+            rest = [t for t in lists[d["list"]]["tags"] if t != first][:1] or [first]
+        if len(rest) == 1:
+            names = first, rest[0]
+        twin["tags"] = rest
+    else:
+        other = next((k for k, p in lists.items() if p["kind"] == "store" and k != d["list"]), None)
+        if other:
+            twin, names = move(twin, other, options), (lists[d["list"]]["name"], lists[other]["name"])
+    if names:
+        twin.update({k: _reworded(twin[k], *names) for k in ("title", "detail")})
+    return d, {**twin, "owners": [], "assignee_id": None}
+
+
 # ── the views ───────────────────────────────────────────────────────────────
 
 
@@ -256,7 +288,8 @@ def editor(form: dict, d: dict, mode: str, app_url: str) -> dict:
     if single:
         if form.get("notice"):
             blocks.append(context(escape(form["notice"])))
-        blocks.append({"type": "actions", "block_id": "more", "elements": [button("Add another task", "add_draft", d["key"])]})
+        blocks.append({"type": "actions", "block_id": "more", "elements": [
+            button("Make a copy", "copy_draft", d["key"]), button("Add another task", "add_draft", d["key"])]})
     title, submit = {SINGLE: ("New task", "Create task"), PUSHED: ("Edit task", "Done"), EDIT: ("Edit task", "Save")}[mode]
     return view(title, blocks, submit, {"form": form["id"], "key": d["key"], "mode": mode}, close="Back" if mode == PUSHED else "Cancel")
 
@@ -285,6 +318,7 @@ def task_list(form: dict, app_url: str) -> dict:
         blocks += [section(f"*{n}. {escape(d['title'] or 'Untitled task')}*\n{summary(d, form['options'])}{wrong}"),
                    {"type": "actions", "block_id": f"draft|{d['key']}", "elements": [
                        button("Edit", "edit_draft", d["key"]),
+                       *([button("Copy", "copy_draft", d["key"])] if len(drafts) < task_ai.MAX_DRAFTS else []),
                        *([button("Remove", "remove_draft", d["key"])] if len(drafts) > 1 else [])]},
                    {"type": "divider"}]
     if form.get("notice"):

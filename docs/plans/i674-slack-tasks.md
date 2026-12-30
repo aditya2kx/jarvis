@@ -10,7 +10,7 @@ assignee; Leadership tasks take several. Consulted: `CONTRIBUTING.md`, `cloud/st
    `POST /internal/slack/options | tasks | task` in `cloud/store_tasks/app.py` (internal token).
    `Tracker.new_fields(p, data)` and `Tracker.add(..., ids=None)` in `cloud/store_tasks/tracker.py:226`.
 2. **Form in the bridge**: `cloud/store_tasks_slack/task_flow.py:47` `Flow`, `task_views.py`, `task_ai.py`
-   `suggest(chat, me, options, home=None, ask=ask_model)`; wired in `app.py` (`/slack/commands`, `/slack/interactions`, `/internal/slack/work`).
+   `suggest(chat, me, options, home=None, made=(), ask=ask_model)`; wired in `app.py` (`/slack/commands`, `/slack/interactions`, `/internal/slack/work`).
 3. **Storage** (Firestore `storetasks`): `slack_tasks` (task ref → message), `slack_forms` (open forms, deleted when sent or closed). No SQL migration.
 4. **Deploy**: `.github/workflows/store-tasks-deploy.yml` bridge `--min-instances 1 --memory 512Mi --timeout 60`,
    env `STORE_TASKS_SLACK_URL`, secret `STORE_TASKS_GEMINI_TOKEN=operator-console-gemini-token`; grant in `cloud/store_tasks/provision.sh`.

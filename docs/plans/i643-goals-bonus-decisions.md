@@ -298,7 +298,7 @@ The owner's content tracker (a Google Sheet his Muse agent updates twice a day) 
   | Likes | 55 of 68; the tracker has 62. The creator hides the rest |
   | Photo and carousel views | Not public (15 of the 68) |
   | Live stories, reshares included | 9 found, the same count from two readers. No views. None shows a Texas store |
-  | Store, from caption, tags and place alone | 59 of 68 match. The other 9 need the photo looked at; that step is not tried yet |
+  | Store, from caption, tags and place alone | 59 of 68 match. The other 9 need the photo looked at (tried in the shadow test below) |
   | Posts the tracker doesn't have | 3 since December 1: two Austin, one Houston |
 
   - Tagged posts: the free plan returns only the newest 21 or so, about 11 days' worth. Enough for a daily read, not for history, so
@@ -310,6 +310,18 @@ The owner's content tracker (a Google Sheet his Muse agent updates twice a day) 
       tracker lacks. 11 of the 60 give no place clue in text, so they need the photo check.
     - Keyword search with Muse-style phrases, four hashtags and eleven place pages: 14 of the 68. A backup, not a replacement.
     - Not tested: tagged posts before November 26. Every reader tried caps the free plan; a paid month removes that.
+  - **Shadow test** (third trial, 2026-12-30; $1.97 of the $5 used in all). Finding posts comes first, pricing later (owner). Results are in a
+    [copy of the tracker](https://docs.google.com/spreadsheets/d/1TBIgifC4baCEOxbR7bJmHJGkEyFLyQ43YLNkeKL3iR0) with the same tabs, plus "Compare with Muse" and "Not Texas or unsure".
+    - Sources: tagged page, own page, keyword and reel search, Google, and the profiles of known creators. The tracker's list was not an input,
+      but the photo check was tuned on its 68 posts.
+    - Store check with photos: 67 of 68 (59 from text alone). No California post was claimed for Texas in 104 checked.
+    - Since May 1: 195 Palmetto posts checked, 48 Texas (43 Austin, 3 Houston, 2 Both). 33 of the tracker's 68 found, all with the same store;
+      15 it doesn't have; 35 of its posts not found.
+    - Of those 35, 33 tag Palmetto but are older than the free plan lists. 2 don't tag it and were missed by every search.
+    - Since November 26, the only span the tagged page covered: both tracker posts found, plus 4 it doesn't have.
+    - Still open: 5 of the 15 extras are Palmetto's own posts, which the tracker's rules may skip on purpose; one (`Da8ceKfPb1k`) looks filmed in California.
+    - Use Instagram-only views (`igPlayCount`): some readers add Facebook plays (9,116 against 27,879 on one reel).
+    - A post with no tag, no mention, no place and no recognisable store can't be found by any of these.
   - Apify has no story reader of its own. The one tried is by another maker (`data-slayer/instagram-stories-scraper`).
   - The two sources count some reels differently, so gains must start from a fresh first reading, never from the tracker's last number.
 - 59 of the 62 tracked creator posts tag `@palmettosuperfoods`, so its tagged page, own posts and stories are the main sources.

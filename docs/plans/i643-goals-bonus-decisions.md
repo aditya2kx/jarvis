@@ -365,6 +365,13 @@ Houston, October to December: 2 posted, 3,980 gained. September to November are 
 
 **December after January 1:** stays as it is, like any finished month (owner, 2026-12-30). The app opens on the current month by itself.
 
+**Where it shows (owner, 2026-12-30):** a new Operator Console page holds Google reviews, Instagram content and what stands out in both.
+Goals & bonus keeps the tracker and links to that page. New Instagram posts go to the store's Slack channel the way Google reviews do.
+The owner sees the design before anything is built; the mockup is on `preview/664-social`.
+
+**Captions:** the reader can search captions by keyword, but can't list every caption that mentions the shop. Keyword searches found 3
+posts with only a caption mention. Tagged posts are read directly; the weekly searches are for the rest.
+
 ## Changed decisions
 
 | Date | Was | Now |

@@ -27,6 +27,8 @@ export type HoursBreakdown = {
   training: number;
   /** Need-shift hours training covered instead (≤ 0; only when training counts toward need). */
   trainingCover: number;
+  /** Training is extra to the cap, so it's left out of the total compared with it. */
+  trainingExtra?: boolean;
 };
 
 const STEP_H = 0.25;

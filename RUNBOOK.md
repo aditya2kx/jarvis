@@ -2187,7 +2187,8 @@ says what they train — openers & closers (default), openers only or closers on
 (plus a new hire's first mids), and still trains on the other kind if they're a new hire. Agents set that without the
 console via `/prod-ops training-trainer <FirstName> openers-only|closers-only|both` (unmarks them,
 adds them to experienced, sets or clears `trainsOnly`).
-It's one-time, counted over every ADP shift (past actuals + upcoming schedule), not per week.
+It's one-time, counted over every ADP shift (past actuals + upcoming schedule), not per week. Training the draft suggests in a future
+week counts toward the weeks after it; suggestions for the week already under way don't count until they're in ADP.
 **Training shifts sit on top of need (2026-11-02):** an opener / closer of a kind the new hire hasn't cleared
 never counts toward headcount — the need passes skip them (the draft row lists them
 with the reason) and their training shifts already in ADP are left out of draft coverage; the
@@ -2197,7 +2198,11 @@ day and gives each new hire with openers / closers left one experienced opener o
 new hires clear as soon as trainers are on. Those rows read **training · on top of need** and the
 hours breakdown shows them as **New-hire training**. From the day after a new hire's last training
 shift of a kind, a shift the need passes left open only for training goes to whoever can take it now,
-that new hire included. Training hours never spend the weekly hours goal. Pickers tag people
+that new hire included. Training hours never spend the weekly hours goal.
+**Under a hard cap (2026-12-29)** training is extra to the cap at either store, whatever the *counts toward need* switch says: openers,
+closers and first mids are added on top until the new hire is done, nobody's regular shift shortens for them, and the week reads
+"130h of 130h cap + 6.0h training on top". Training shifts already in ADP stay outside the cap (and out of suggested cuts) once
+the regular shifts are covered; a new hire filling one of the fixed set's own shifts counts toward the cap. Pickers tag people
 **Experienced** / **New hire · 1/2 openers · 0/2 closers** and list blocked people (disabled) with the
 reason, so a manual ADP edit is informed.
 **Training counts toward need (switch, default on — 2026-11-02):** Scheduling rules → New-hire

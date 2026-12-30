@@ -75,7 +75,7 @@ function HoursBreakdownList({
           {
             key: "training",
             label: "New-hire training",
-            hint: b.trainingCover < 0 ? "beside experienced staff, counts toward need" : "on top of need, beside experienced staff",
+            hint: b.trainingExtra ? `on top of the ${word}, beside experienced staff` : b.trainingCover < 0 ? "beside experienced staff, counts toward need" : "on top of need, beside experienced staff",
             hours: b.training,
           },
         ]
@@ -84,7 +84,7 @@ function HoursBreakdownList({
       ? [{ key: "trainingCover", label: "Covered by new hires", hint: "need shifts shortened beside training", hours: b.trainingCover }]
       : []),
   ];
-  const total = lines.reduce((a, l) => a + l.hours, 0);
+  const total = lines.reduce((a, l) => a + l.hours, 0) - (b.trainingExtra ? b.training : 0);
   const max = Math.max(...lines.map((l) => Math.abs(l.hours)), 1);
   const over = cap ? total - cap.hours : 0;
   return (
@@ -99,6 +99,7 @@ function HoursBreakdownList({
             {total.toFixed(0)}h
           </span>
           {cap ? <span className="text-muted-foreground"> of {capLabel(cap)}</span> : null}
+          {b.trainingExtra && b.training >= 0.25 ? <span className="text-muted-foreground"> + {fmtH(b.training)} training</span> : null}
         </span>
       </div>
       <ul className="flex flex-col gap-2">
@@ -154,7 +155,6 @@ const MISS_TEXT: Record<SoftMiss["rule"], (m: SoftMiss) => string> = {
   target: (m) => `${m.got.toFixed(1)}h of ${m.want}h target`,
   min_week_hours: (m) => `${m.got.toFixed(1)}h of at least ${m.want}h`,
   min_shifts: (m) => `${m.got} of at least ${m.want} shifts`,
-  training: () => "training waits for a later week",
 };
 
 const dayName = (iso: string) => DAY_NAMES[isoWeekdayMon0(iso)];
@@ -285,6 +285,7 @@ export function ShiftDraftSummary({
   roster,
   weekStart,
   existingHours,
+  trainingExtraHours = 0,
   draftHours,
   draftCount,
   peakLeftHours,
@@ -320,6 +321,8 @@ export function ShiftDraftSummary({
   roster: Availability[];
   weekStart: string;
   existingHours: number;
+  /** New hires' training hours that sit on top of the cap (part of the scheduled and draft hours). */
+  trainingExtraHours?: number;
   draftHours: number;
   draftCount: number;
   /** Order-driven person-hours left uncovered once the goal is spent. */
@@ -329,7 +332,7 @@ export function ShiftDraftSummary({
   /** Ceiling on drafted hours: labor % of forecast sales, else the weekly hours goal. */
   cap?: WeekCap | null;
 }) {
-  const total = existingHours + draftHours;
+  const total = existingHours + draftHours - trainingExtraHours;
   const over = cap != null && total > cap.hours;
   const word = capWord(cap);
   const byName = new Map(roster.map((a) => [a.employee, a]));
@@ -345,6 +348,7 @@ export function ShiftDraftSummary({
         {total.toFixed(0)}h
       </span>
       {cap ? ` of ${capLabel(cap)}` : ""}
+      {trainingExtraHours >= 0.25 ? ` + ${fmtH(trainingExtraHours)} training on top` : ""}
     </>
   );
   if (!rows.length && !breakdown && !over && !(peakLeftHours > 0) && !pickCount && !droppedPicks && !capped?.cuts.length) {

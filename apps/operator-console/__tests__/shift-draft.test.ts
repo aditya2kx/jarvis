@@ -629,6 +629,21 @@ describe("new-hire training (Issue #450)", () => {
     const run = (roster: Availability[], t: DraftTraining, weekHours = new Map<string, number>(), busy = new Set<string>()) =>
       draftTrainingDay({ iso, roster, weekHours, busy, training: t, minShiftMin: 240, maxShiftMin: 450, meal: { afterMin: 360, unpaidMin: 30 } });
 
+    it("adds a mid beside experienced staff when training is extra to a cap and no opener or closer fits", () => {
+      const midday: Availability = { ...kai, windows: all([600, 900]) };
+      const go = (midsOnTop: boolean, mid = { startMin: 630, endMin: 870 }) => {
+        const t = { ...training({ Kai: [2, 2] }, [[390, 840]], [[390, 840]]), midsOnTop };
+        const out = draftTrainingDay({ iso, roster: [midday], weekHours: new Map(), busy: new Set(), training: t, minShiftMin: 240, mids: [mid] });
+        return { out, left: t.left.get("Kai") };
+      };
+      const { out, left } = go(true);
+      expect(out).toEqual([expect.objectContaining({ employee: "Kai", kind: "mid", startMin: 630, endMin: 870, training: true, hours: 4 })]);
+      expect(left).toEqual({ open: 2, close: 2, mid: 0 });
+      expect(go(false).out).toEqual([]);
+      expect(go(true, { startMin: 660, endMin: 900 }).out).toHaveLength(1);
+      expect(go(true, { startMin: 690, endMin: 900 }).out).toEqual([]);
+    });
+
     it("shadows an experienced opener on top of need and counts it", () => {
       const t = training({ Kai: [2, 1] }, [[390, 840], [810, 1230]]);
       const weekHours = new Map<string, number>();

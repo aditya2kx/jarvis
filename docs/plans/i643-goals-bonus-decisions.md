@@ -374,6 +374,13 @@ awaiting his OK: several links at once with duplicates caught; a screenshot for 
 undo; a note and a history on each post; managers add and set stores for their own store, only the owner leaves a post out of the goal;
 a store set by hand is never overwritten by a later read; a payout already decided doesn't change.
 
+**Same look as the other console pages (owner asked, 2026-12-30):** the page uses the shared header filters (View, Metric, Type or Stars,
+Aggregation, Period), collapsible sections and the shared table. No picker or list of its own.
+
+**How managers get there (owner expects, 2026-12-30):** from the task app, through its switcher and each Instagram and Google reviews goal,
+to the console page. They need console sign-in with only this page, for their own store. A private preview of the task app side runs as
+`store-tasks-pv-664`, open to the owner only; delete it, and its image, when the real change ships.
+
 **Captions:** the reader can search captions by keyword, but can't list every caption that mentions the shop. Keyword searches found 3
 posts with only a caption mention. Tagged posts are read directly; the weekly searches are for the rest.
 

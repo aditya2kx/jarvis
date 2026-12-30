@@ -1,3 +1,7 @@
+## 2026-12-30 — No more "you made a task" message (Issue #674)
+
+Making a Leadership task from Slack no longer sends the maker a direct message; the form already shows what was made. Store tasks are still announced in the message's thread for the crew.
+
 ## 2026-12-30 — Copy a task in the Slack form (Issue #676)
 
 The same work for both stores no longer has to be typed twice. **Copy** on a task in the Slack form opens a second one with everything filled in, set to the other location and with nobody assigned; any field can be changed before Create.

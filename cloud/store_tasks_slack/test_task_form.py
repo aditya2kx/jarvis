@@ -218,8 +218,7 @@ def test_one_message_becomes_two_tasks_with_their_own_people_and_stores(env):
         "Order new menus", ["rob", "ana"], ["Austin"], "2026-11-24", "high", "boss")
     assert (b["title"], b["owners"], b["tags"], b["due"]) == ("Call the plumber", ["lee"], ["Houston"], "2026-11-26")  # no date said: a week
     assert a["detail"] == "https://shop.slack.com/archives/C1/p1715"
-    [post] = env.slack.posts
-    assert post["channel"] == "UBOSS" and "made 2 tasks" in post["text"]  # a private project is never announced in the channel
+    assert env.slack.posts == []  # a private project is never announced, and the maker already sees it on the form
     assert "2 tasks created" in text(env.slack.stack[0]) and env.flow.docs.query(st.SLACK_FORMS) == []
 
 
@@ -445,12 +444,19 @@ def test_an_unreachable_api_keeps_the_form_and_a_second_try_works(env):
     assert len(env.items()) == 2
 
 
-def test_where_the_bot_cannot_post_the_person_is_told_directly(env):
+def test_where_the_bot_cannot_post_nobody_is_messaged(env):
     env.slack.refuse = {"chat.postMessage": {"C1"}}
     env.state["model"] = [{"list": "store:palmetto", "title": "Mop", "shift": "closing"}]
     env.start("UROB")
     env.submit("UROB")
-    assert [p["channel"] for p in env.slack.posts] == ["UROB"]
+    assert env.slack.posts == [] and len(env.days()) == 1 and "Task created" in text(env.slack.stack[0])
+
+
+def test_a_store_task_made_from_a_direct_message_posts_nothing(env):
+    env.state["model"] = [{"list": "store:palmetto", "title": "Mop", "shift": "closing"}]
+    env.start("UROB", channel="D1")
+    env.submit("UROB")
+    assert env.slack.posts == [] and len(env.days()) == 1
 
 
 def edit(env, user, n=0):
@@ -461,9 +467,14 @@ def edit(env, user, n=0):
 
 
 def test_edit_from_the_confirmation_changes_the_task_and_the_message(env):
+    """Leadership confirmations are no longer sent; the ones already in Slack keep their Edit button."""
     env.state["model"] = TWO
+    api, made = env.flow.api, []
+    env.flow.api = lambda path, payload: made.append(api(path, payload)) or made[-1]
     env.start()
     env.submit()
+    text_, blocks = tv.receipt(made[-1]["tasks"], "UBOSS", "https://app/")
+    env.slack.posts.append({"channel": "UBOSS", "text": text_, "blocks": blocks})
     edit(env, "UBOSS")
     form = env.slack.stack[0]
     assert form["submit"]["text"] == "Save" and "list" not in fields(form)

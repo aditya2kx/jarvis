@@ -73,7 +73,8 @@ def ask_model(prompt: str) -> list:
         data=json.dumps({"contents": [{"parts": [{"text": prompt}]}],
                          "generationConfig": {"temperature": 0, "responseMimeType": "application/json",
                                               "thinkingConfig": {"thinkingLevel": "low"}}}).encode(),
-        headers={"Content-Type": "application/json", "x-goog-api-key": token})
+        headers={"Content-Type": "application/json"})
+    req.add_header("x-goog-api-key", token)
     try:
         data = fetch(req)
     except urllib.error.HTTPError as e:

@@ -25,10 +25,8 @@ def client(monkeypatch):
     monkeypatch.setenv("STORE_TASKS_PUSH_TOKEN", PUSH)
     monkeypatch.setenv("STORE_TASKS_SLACK_CHANNELS", json.dumps({"palmetto": "C1"}))
     monkeypatch.setenv("STORE_TASKS_APP_URL", "https://app/")
-    calls = {"posts": [], "tasks": []}
+    calls = {"posts": []}
     monkeypatch.setattr(bridge, "slack_post", lambda ch, text, thread_ts=None: calls["posts"].append((ch, text, thread_ts)))
-    monkeypatch.setattr(bridge, "create_task", lambda store, title, shift, source, key: (
-        calls["tasks"].append((store, title, shift, key)) or {"title": title, "shift": shift or "opening"}))
     monkeypatch.setattr(bridge, "slack_members", lambda: [
         {"id": "U1", "names": ["Robin Vale", "robin"]}, {"id": "U2", "names": ["Jordan Hart"]}])
     c = bridge.create_app().test_client()
@@ -102,22 +100,10 @@ def test_old_events_and_permanent_slack_errors_are_not_retried(client, monkeypat
     assert push(client, SUMMARY).status_code == 502  # temporary: Pub/Sub tries again
 
 
-def test_slash_command_creates_a_task_only_when_signed(client):
-    form = {"channel_id": "C1", "user_id": "U1", "text": "Closing: wipe the door", "trigger_id": "t1"}
-    assert signed(client, "/slack/commands", form, secret="forged").status_code == 401
-    out = signed(client, "/slack/commands", form).get_json()
-    assert client.calls["tasks"] == [("palmetto", "wipe the door", "closing", "t1")]
-    assert out["response_type"] == "in_channel" and "wipe the door" in out["text"]
-    other = signed(client, "/slack/commands", {**form, "channel_id": "C9"}).get_json()
-    assert other["response_type"] == "ephemeral" and len(client.calls["tasks"]) == 1
-
-
-def test_message_shortcut_makes_a_task_and_replies_in_thread(client):
-    payload = {"type": "message_action", "callback_id": "make_task", "channel": {"id": "C1"},
-               "message": {"text": "freezer door\nis sticking", "ts": "171.5"}}
-    assert signed(client, "/slack/interactions", {"payload": json.dumps(payload)}).status_code == 200
-    assert client.calls["tasks"] == [("palmetto", "freezer door is sticking", None, "C1-171.5")]
-    assert client.calls["posts"][0][2] == "171.5"
+def test_each_crew_channel_belongs_to_its_store(client):
+    ids = bridge.internal_access("history")
+    assert [bridge.store_of(ids[k]) for k in ("palmetto_running", "houston_coverage", "recognition")] == ["palmetto", "houston", None]
+    assert bridge.store_of("C1") == "palmetto"
 
 
 def test_console_previews_and_tests_a_summary(client, monkeypatch):

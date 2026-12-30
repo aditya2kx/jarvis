@@ -149,6 +149,7 @@ jobs:
             --set-env-vars "API_HOST=${API_URL#https://},HOME_HOST=${HOME_URL#https://},SIGNIN_URL=$APP_URL"
 
       # The Slack bridge needs a Slack app in the staff workspace; it deploys once its secrets exist.
+      # One instance stays up: Slack gives three seconds to open the task form, and a cold start takes 2-5.
       - name: Deploy Slack bridge
         run: |
           if ! gcloud secrets describe store-tasks-slack-bot-token --project $PROJECT_ID >/dev/null 2>&1; then
@@ -159,9 +160,9 @@ jobs:
             --image $REGISTRY/store-tasks-api:${{ github.sha }} \
             --region $REGION --project $PROJECT_ID \
             --service-account $RUNTIME_SA --allow-unauthenticated \
-            --min-instances 0 --max-instances 1 --memory 256Mi --cpu 1 --timeout 30 \
-            --set-env-vars "APP_MODULE=cloud.store_tasks_slack.wsgi:app,STORE_TASKS_API_URL=$API_URL,STORE_TASKS_APP_URL=$HOME_URL" \
-            --update-secrets "SLACK_BOT_TOKEN=store-tasks-slack-bot-token:latest,SLACK_SIGNING_SECRET=store-tasks-slack-signing-secret:latest,STORE_TASKS_INTERNAL_TOKEN=store-tasks-internal-token:latest,STORE_TASKS_PUSH_TOKEN=store-tasks-push-token:latest,STORE_TASKS_SLACK_CHANNELS=store-tasks-slack-channels:latest"
+            --min-instances 1 --max-instances 1 --memory 512Mi --cpu 1 --timeout 60 \
+            --set-env-vars "APP_MODULE=cloud.store_tasks_slack.wsgi:app,GOOGLE_CLOUD_PROJECT=$PROJECT_ID,STORE_TASKS_API_URL=$API_URL,STORE_TASKS_APP_URL=$HOME_URL,STORE_TASKS_SLACK_URL=$SLACK_URL" \
+            --update-secrets "SLACK_BOT_TOKEN=store-tasks-slack-bot-token:latest,SLACK_SIGNING_SECRET=store-tasks-slack-signing-secret:latest,STORE_TASKS_INTERNAL_TOKEN=store-tasks-internal-token:latest,STORE_TASKS_PUSH_TOKEN=store-tasks-push-token:latest,STORE_TASKS_SLACK_CHANNELS=store-tasks-slack-channels:latest,STORE_TASKS_GEMINI_TOKEN=operator-console-gemini-token:latest"
 
       - name: Scheduler tick
         run: |

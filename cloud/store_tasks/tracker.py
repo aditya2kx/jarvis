@@ -223,7 +223,21 @@ class Tracker:
         p, me = self.member(pid, email)
         return parse(text or "", p["members"], p.get("tags") or [], me)
 
-    def add(self, pid: str, email: str, items: list[dict], at: str | None = None) -> list[dict]:
+    def new_fields(self, p: dict, data: dict) -> dict:
+        """A new item's fields, checked and with the defaults filled in. Raises when it can't be added."""
+        fields = {"detail": "", "owners": [], "tags": [], "due": None, **self._clean(p, data)}
+        if "title" not in fields:
+            raise svc.Invalid("say what needs doing")
+        if fields.get("repeat") and not fields["due"]:
+            fields["due"] = next_due(fields["repeat"], self.today() - datetime.timedelta(days=1))
+        if not fields["due"]:
+            raise svc.Invalid(NO_DUE)
+        fields["priority"] = fields.get("priority") or DEFAULT_PRIORITY
+        return fields
+
+    def add(self, pid: str, email: str, items: list[dict], at: str | None = None,
+            ids: list[str] | None = None) -> list[dict]:
+        """``ids`` names the items, so a retried call leaves the ones already added as they are."""
         p, me = self.member(pid, email)
         if not items or len(items) > MAX_ADDED:
             raise svc.Invalid(f"add between 1 and {MAX_ADDED} items at a time")
@@ -231,17 +245,12 @@ class Tracker:
         order = max((i["order"] for i in self.docs.query_fields(st.TRACKER_ITEMS, ["order"], project=pid)), default=0)
         made = []
         for n, data in enumerate(items, 1):
-            fields = {"detail": "", "owners": [], "tags": [], "due": None, **self._clean(p, data)}
-            if "title" not in fields:
-                raise svc.Invalid("say what needs doing")
-            if fields.get("repeat") and not fields["due"]:
-                fields["due"] = next_due(fields["repeat"], self.today() - datetime.timedelta(days=1))
-            if not fields["due"]:
-                raise svc.Invalid(NO_DUE)
-            fields["priority"] = fields.get("priority") or DEFAULT_PRIORITY
-            made.append({"id": f"a{uuid.uuid4().hex[:12]}", "project": pid, **fields, "status": "open",
+            fields = self.new_fields(p, data)
+            made.append({"id": ids[n - 1] if ids else f"a{uuid.uuid4().hex[:12]}", "project": pid, **fields, "status": "open",
                          "order": order + n, "created_by": me, "created_at": stamp, "updated_at": stamp,
                          "done_by": None, "done_at": None, "notes": [], "log": []})
+        if ids:
+            return [i if self.docs.create(st.TRACKER_ITEMS, i["id"], i) else self.docs.get(st.TRACKER_ITEMS, i["id"]) for i in made]
         self.docs.set_many(st.TRACKER_ITEMS, made)
         return made
 

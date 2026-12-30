@@ -1,35 +1,43 @@
 """Slack ↔ Store Tasks bridge. The Tasks API knows nothing about Slack; this service does.
 
     Tasks → Slack   POST /events             Pub/Sub push; a duty summary → a post in the store channel
-    Slack → Tasks   POST /slack/commands     /task [shift:] text         → a one-off task for today
-                    POST /slack/interactions message shortcut "Make this a task"
+    Slack → Tasks   POST /slack/commands     /task text                  → the task form (task_flow.py)
+                    POST /slack/interactions message shortcut "Make this a task", and the form's presses
+                    POST /internal/slack/work  the form's slow steps, sent by this service to itself
     Console → Slack /internal/{channels,members,summary,users,message,messages}  (internal token)
     Tasks → Slack   /internal/{reviews,owner}  customer reviews and alerts; answers once Slack has the post
 
 Config (env): SLACK_BOT_TOKEN, SLACK_SIGNING_SECRET, STORE_TASKS_API_URL,
 STORE_TASKS_INTERNAL_TOKEN, STORE_TASKS_PUSH_TOKEN, STORE_TASKS_SLACK_CHANNELS
-(JSON ``{"<store>": "<channel id>"}``), STORE_TASKS_APP_URL (link shown in posts).
+(JSON ``{"<store>": "<channel id>"}``), STORE_TASKS_APP_URL (link shown in posts),
+STORE_TASKS_SLACK_URL (this service), STORE_TASKS_GEMINI_TOKEN (task suggestions).
 """
 
 from __future__ import annotations
 
 import base64
 import datetime
+import functools
 import hashlib
 import hmac
+import http.client
 import json
 import logging
 import os
 import pathlib
 import re
+import threading
 import time
 import zlib
+import urllib.error
 import urllib.parse
 import urllib.request
 
 from flask import Flask, jsonify, request
 
+from cloud.store_tasks import store as st
 from cloud.store_tasks.slack_names import match
+from cloud.store_tasks_slack import task_flow, task_views
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("store_tasks_slack")
@@ -64,6 +72,8 @@ NUDGE = "🌱 _Keep it a soft nudge, never a push: “We'd love to hear how it w
 CHEERS = ("Awesome work!", "Fantastic teamwork!", "Thank you, team!", "Way to go!")
 MOST = 0.8
 _members: dict = {"at": 0.0, "rows": []}
+_people: dict = {"at": 0.0, "rows": []}
+WORK_SECONDS = 60
 
 
 class SlackError(RuntimeError):
@@ -271,11 +281,66 @@ def _age_seconds(message: dict) -> float:
     return time.time() - at.timestamp()
 
 
-def create_task(store: str, title: str, shift: str | None, source: str, key: str) -> dict:
-    """``key`` makes the call idempotent: Slack retries create the same task, not a second one."""
-    base = os.environ["STORE_TASKS_API_URL"].rstrip("/")
-    return _post_json(f"{base}/internal/stores/{store}/tasks", os.environ["STORE_TASKS_INTERNAL_TOKEN"],
-                      {"title": title, "shift": shift, "source": source, "key": key})
+def slack_call(method: str, payload: dict) -> dict:
+    out = _post_json(f"https://slack.com/api/{method}", os.environ["SLACK_BOT_TOKEN"], payload)
+    if not out.get("ok"):
+        detail = (out.get("response_metadata") or {}).get("messages")  # which field of a form Slack refused
+        if detail:
+            log.error("store-tasks-slack slack refused method=%s detail=%s", method, detail)
+        raise SlackError(method, out.get("error") or "unknown")
+    return out
+
+
+def slack_people() -> list[dict]:
+    """``slack_users``, read at most hourly."""
+    if not _people["rows"] or time.time() - _people["at"] >= MEMBERS_TTL_SECONDS:
+        _people.update(rows=slack_users(), at=time.time())
+    return _people["rows"]
+
+
+def tasks_api(path: str, payload: dict) -> dict:
+    """The Tasks API. A refusal meant for the person comes back as ``ApiRefused`` with its words."""
+    try:
+        return _post_json(os.environ["STORE_TASKS_API_URL"].rstrip("/") + path, os.environ["STORE_TASKS_INTERNAL_TOKEN"], payload)
+    except urllib.error.HTTPError as e:
+        if e.code not in (403, 404):
+            raise
+        said = json.loads(e.read().decode() or "{}").get("error") or "not found"
+        raise task_flow.ApiRefused(task_views.sentence(said.removeprefix("not found: "))) from e
+
+
+def work_later(kind: str, **what) -> None:
+    """Hand slow work to a request of its own: after answering, Cloud Run gives this one no more CPU.
+    The request is on its way before this returns; a thread only waits for its answer."""
+    url = urllib.parse.urlsplit(os.environ["STORE_TASKS_SLACK_URL"])
+    kind_of = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
+    conn = kind_of(url.netloc, timeout=WORK_SECONDS)
+    conn.request("POST", "/internal/slack/work", json.dumps({"kind": kind, **what}), {
+        "Authorization": f"Bearer {os.environ['STORE_TASKS_INTERNAL_TOKEN']}", "Content-Type": "application/json"})
+
+    def wait():
+        try:
+            status = conn.getresponse().status
+            if status != 200:
+                log.error("store-tasks-slack fail reason=task_work kind=%s status=%s", kind, status)
+        except Exception as e:
+            log.error("store-tasks-slack fail reason=task_work kind=%s err=%r", kind, e)
+        finally:
+            conn.close()
+
+    threading.Thread(target=wait, daemon=True).start()
+
+
+def store_of(channel: str) -> str | None:
+    """The store whose crew channel this is."""
+    crew = {c: name.split("_")[0] for name, c in internal_access("history").items() if name != "recognition"}
+    return store_for_channel(channel) or crew.get(channel)
+
+
+def task_forms() -> task_flow.Flow:
+    docs = st.MemoryStore() if os.environ.get("STORE_TASKS_BACKEND") == "memory" else st.FirestoreStore()
+    return task_flow.Flow(docs, slack_call, _slack_get, tasks_api, slack_people, work_later, os.environ.get("STORE_TASKS_APP_URL", ""),
+                          store_of)
 
 
 def format_review(r: dict, store_name: str) -> str:
@@ -348,17 +413,9 @@ def format_event(event: dict) -> str | None:
     return format_summary(event, members, os.environ.get("STORE_TASKS_APP_URL", ""))
 
 
-def split_shift(text: str, shift_ids: tuple[str, ...] = ("opening", "shift_change", "closing")) -> tuple[str | None, str]:
-    """'closing: wipe the door' → ('closing', 'wipe the door'); no prefix → (None, text)."""
-    head, sep, rest = text.partition(":")
-    key = head.strip().lower().replace(" ", "_")
-    if sep and key in shift_ids and rest.strip():
-        return key, rest.strip()
-    return None, text.strip()
-
-
-def create_app() -> Flask:
+def create_app(flow: task_flow.Flow | None = None) -> Flask:
     app = Flask(__name__)
+    forms = functools.cache(lambda: flow or task_forms())  # opened on first use
 
     @app.get("/health")
     def health():
@@ -506,40 +563,42 @@ def create_app() -> Flask:
     def commands():
         if not verified():
             return jsonify(error="bad signature"), 401
-        store = store_for_channel(request.form.get("channel_id", ""))
-        shift, title = split_shift(request.form.get("text", ""))
-        if not store:
-            return jsonify(response_type="ephemeral", text="Use this in your store's channel.")
-        if not title:
-            return jsonify(response_type="ephemeral", text="Say what needs doing, e.g. `/task closing: wipe the front door`")
+        f = request.form
         try:
-            task = create_task(store, title, shift, "slack", request.form.get("trigger_id", ""))
+            forms().from_command(f.get("trigger_id", ""), f.get("user_id", ""), f.get("channel_id", ""), f.get("text", "").strip())
         except Exception as e:
-            log.error("store-tasks-slack fail reason=create_task store=%s err=%r", store, e)
-            return jsonify(response_type="ephemeral", text="Could not add the task. Try again in a minute.")
-        who = request.form.get("user_id", "")
-        return jsonify(response_type="in_channel",
-                       text=f":heavy_plus_sign: <@{who}> added to today's {task['shift'].replace('_', ' ')} list: *{task['title']}*")
+            log.error("store-tasks-slack fail reason=task_open user=%s err=%r", f.get("user_id"), e)
+            return jsonify(response_type="ephemeral", text="The task form did not open. Try again.")
+        return "", 200
 
     @app.post("/slack/interactions")
     def interactions():
         if not verified():
             return jsonify(error="bad signature"), 401
         payload = json.loads(request.form.get("payload") or "{}")
-        if payload.get("type") != "message_action" or payload.get("callback_id") != SHORTCUT:
-            return "", 200
-        channel = (payload.get("channel") or {}).get("id", "")
-        message = payload.get("message") or {}
-        store = store_for_channel(channel)
-        shift, title = split_shift(" ".join((message.get("text") or "").split())[:200])
-        if not store or not title:
-            return "", 200
+        kind = payload.get("type")
         try:
-            task = create_task(store, title, shift, "slack", f"{channel}-{message.get('ts')}")
-            slack_post(channel, f":heavy_plus_sign: Added to today's {task['shift'].replace('_', ' ')} list.",
-                       thread_ts=message.get("ts"))
+            if kind == "message_action" and payload.get("callback_id") == SHORTCUT:
+                forms().from_message(payload)
+            elif kind == "block_actions":
+                forms().pressed(payload)
+            elif kind == "view_submission":
+                answer = forms().sent(payload)
+                return jsonify(answer) if answer else ("", 200)
+            elif kind == "view_closed":
+                forms().closed(payload)
         except Exception as e:
-            log.error("store-tasks-slack fail reason=shortcut store=%s err=%r", store, e)
+            log.error("store-tasks-slack fail reason=task_%s user=%s err=%r", kind, (payload.get("user") or {}).get("id"), e)
+            if kind == "view_submission":
+                return jsonify(error="try again"), 500  # Slack keeps the form open and says it had trouble
         return "", 200
+
+    @app.post("/internal/slack/work")
+    def work():
+        if not internal():
+            return jsonify(error="unauthorized"), 401
+        b = request.get_json(silent=True) or {}
+        forms().work(b["kind"], b["form"])
+        return jsonify(ok=True)
 
     return app

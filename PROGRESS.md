@@ -1,3 +1,7 @@
+## 2026-12-30 — Tasks from Slack, filled in by AI (Issue #674)
+
+"Make this a task" on a Slack message, and `/task`, now open a form that AI fills in from the thread: list, location, people, date and the rest. One message can become up to 10 tasks, each with its own list and people; nothing is saved until Create. Leadership tasks take several people, store tasks one. Same permissions as the app. The confirmation has Open and Edit. The Slack bridge now keeps one instance up, because Slack gives three seconds to open a form.
+
 ## 2026-12-29 — Review bonus in payroll, posts that can't get lost, and alerts (Issue #670)
 
 From January 1 each 5-star review shares $20 among everyone clocked in when it was posted, at both stores, straight from the reviews Store Tasks holds. The split follows the timecards until payday, so a missed punch filled in later counts. A review now counts as posted only once Slack confirms it. Store Tasks messages the owner when reviews, goals or posting stops and when it is back; payroll's hourly run does the same for Store Tasks itself.

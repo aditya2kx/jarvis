@@ -20,7 +20,7 @@ this file.
 | 3 | Menu in stock & under budget | Agreed 2026-12-27 on real December data ("looks good") |
 | 4 | Tasks done on time | Agreed 2026-12-28 on real December data ("this looks good") |
 | 5 | Google reviews | Rules decided 2026-12-28, real numbers in the preview; the owner said to build after seeing them |
-| 6 | Instagram influencers | A follow-up PR, not this build (owner, 2026-12-28) |
+| 6 | Instagram influencers | Rules settled 2026-12-30 from the owner's content tracker (below); not built yet, [#664](https://github.com/aditya2kx/jarvis/issues/664) |
 
 One category at a time; the next one starts only when the current one is agreed.
 
@@ -276,6 +276,30 @@ $150 a quarter for each Austin AM, $200 for the Houston manager.
 |---|---|---|
 | Instagram influencers | 20+ posts, 20,000+ likes and views; $100 a month | 100+ posts, 150,000+; $400 a quarter; media day and grand opening count |
 | Google reviews | 4.8+ rating, 250 reviews; $150 a quarter | 4.8+ rating, 150 reviews; $200 a quarter |
+
+## 6. Instagram: rules settled 2026-12-30
+
+The owner's content tracker (a Google Sheet his Muse agent updates twice a day) already defines the numbers, so the goal uses its definitions.
+
+- **Muse keeps collecting; Store Tasks only reads the sheet.** Nothing here opens Instagram.
+- **How much was posted:** everything the tracker logs for the store in the period: posts, reels, carousels and stories, by posted date, as on its
+  Charts tab. An item marked "Both" counts for each store.
+- **Likes and views:** what was gained in the period on all of the store's posts, old and new, as on its Engagement tab. Comments are not in the goal.
+- **Worked out from Metrics History, not read off the Engagement tab.** The tab books readings that never reached the history (from late October,
+  about 900 views) to the current month, so its past months can move. A post's first reading counts in the period it was posted.
+- **Targets stay** as in the owner's sheet, as a stretch: Austin 20+ and 20,000+ a month, Houston 100+ and 150,000+ a quarter.
+- Each item shows with its link and numbers and can be left out by the owner, like events. An alert goes out if the sheet stops updating.
+
+| Austin | Posted | Likes and views gained |
+|---|---|---|
+| Sep 2026 | 20 | 27,597 |
+| Oct 2026 | 20 | 7,129 |
+| Nov 2026 | 10 | 6,071 |
+| Dec 2026, to the 30th | 3 | 1,148 |
+
+Houston, October to December: 2 posted, 3,980 gained. September to November are the tab's figures, which match the history.
+
+**December after January 1:** stays as it is, like any finished month (owner, 2026-12-30). The app opens on the current month by itself.
 
 ## Changed decisions
 

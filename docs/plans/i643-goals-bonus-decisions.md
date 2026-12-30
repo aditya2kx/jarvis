@@ -282,19 +282,33 @@ $150 a quarter for each Austin AM, $200 for the Houston manager.
 The owner's content tracker (a Google Sheet his Muse agent updates twice a day) already defines the numbers, so the goal uses its definitions.
 
 - **No dependency on Muse or its sheet** (owner, 2026-12-30): our own job reads Instagram directly, as it does Google reviews.
-- **Posts are read in house, through an Instagram login of ours** (owner, 2026-12-30), chosen over a paid data service and over asking the
-  franchise to connect its account. He accepted that it needs upkeep; it is also against Instagram's terms, and the account can be locked.
-  - Read-only and low volume. It stops at the first check, code or limit, never works around one, and asks the owner on Slack.
-  - Every run records what it read and why it stopped. A failed read never becomes a zero.
-  - The account will be a new one made only for this (owner, 2026-12-30), not linked to one that matters. He helps with the codes.
-  - **Research comes first, then the build** (owner, 2026-12-30). Nothing is created or built until these are answered, each with a source or a test:
-    1. Is there an official or paid way to get tagged posts, reel views and the franchise's reshared stories that we missed?
-    2. What does Instagram do with a new account that only reads, and how long should it be used by hand first?
-    3. Does a login hold from Cloud Run, or does it need another host? What does Instagram show when it objects?
-    4. Which pages give likes, comments, views, tagged posts and stories to a signed-in reader, and how exact are the numbers?
-    5. What does Instagram say about automated reading, and can a lock spread to other accounts of the owner?
-    6. How many of the 68 known posts does the tagged page plus the franchise's own page return?
-  - 59 of the 62 tracked creator posts tag `@palmettosuperfoods`, so its tagged page, own posts and stories are the main sources.
+- **What it must do** (owner, 2026-12-30): count content and impressions, and give the type of content, as accurately as possible per
+  store, without getting us flagged. `@palmettosuperfoods` is a public profile.
+- **No Instagram login of ours.** Instagram's terms ban automated reading, and a lock can spread to accounts with the same owner, so this
+  replaces the owner's earlier choice of an own login.
+- **Being tried: Apify, a paid reader service** (owner opened a free account, 2026-12-30). No account of ours is involved. Nothing is built
+  in the console until the owner has seen the trial and agreed the approach.
+- **Trial results, 2026-12-30** (about $0.52 of the free $5), against the tracker:
+
+  | Check | Result |
+  |---|---|
+  | Tracked posts read by link | 68 of 68 |
+  | Type of content | 68 of 68 match |
+  | Reel views | All 53 reels (tracker: 52). Total 360,230 against 364,773; single posts can differ more (37,469 against 47,200) |
+  | Likes | 55 of 68; the tracker has 62. The creator hides the rest |
+  | Photo and carousel views | Not public (15 of the 68) |
+  | Live stories, reshares included | 9 found, the same count from two readers. No views. None shows a Texas store |
+  | Store, from caption, tags and place alone | 59 of 68 match. The other 9 need the photo looked at; that step is not tried yet |
+  | Posts the tracker doesn't have | 3 since December 1: two Austin, one Houston |
+
+  - Tagged posts: the free plan returns only the newest 21 or so, about 11 days' worth. Enough for a daily read, not for history, so
+    finding older posts is untested.
+  - 3 of the 62 tracked creator posts don't tag the account, so the tagged page misses them. The Mueller place page returned 18
+    posts, none newer than September 12, so it doesn't fill that gap.
+  - Apify has no story reader of its own. The one tried is by another maker (`data-slayer/instagram-stories-scraper`).
+  - The two sources count some reels differently, so gains must start from a fresh first reading, never from the tracker's last number.
+- 59 of the 62 tracked creator posts tag `@palmettosuperfoods`, so its tagged page, own posts and stories are the main sources.
+- A failed read never becomes a zero; an alert goes to the owner on Slack.
 - Why not the official API alone (Meta's docs, read 2026-12-30):
   - Numbers for a known post: likes, comments and reel views, through any professional account of ours, if the creator's account is professional too.
   - Finding posts: only those that tag or @mention an account we are connected to (here `@palmettosuperfoods`, run by the franchise), or by
@@ -333,6 +347,7 @@ Houston, October to December: 2 posted, 3,980 gained. September to November are 
 | 2026-12-28 | A task that serves another goal counts in both ("double benefit") | It counts only in that other goal |
 | 2026-12-28 | Managers at a store see each other's full dollar amounts | Each sees only their own bonus and goals |
 | 2026-12-27 | Paid catering doesn't count as an event | Free or paid both count; the goal is visibility |
+| 2026-12-30 | Instagram is read through a login of ours | No login of ours; a paid reader service is being tried |
 
 ## December trial
 

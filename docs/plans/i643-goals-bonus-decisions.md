@@ -281,8 +281,14 @@ $150 a quarter for each Austin AM, $200 for the Houston manager.
 
 The owner's content tracker (a Google Sheet his Muse agent updates twice a day) already defines the numbers, so the goal uses its definitions.
 
-- **No dependency on Muse or its sheet** (owner, 2026-12-30): our own job reads Instagram directly, as it does Google reviews. How posts are found is
-  still open, because Meta's official API has gaps (its docs, read 2026-12-30):
+- **No dependency on Muse or its sheet** (owner, 2026-12-30): our own job reads Instagram directly, as it does Google reviews.
+- **Posts are read in house, through an Instagram login of ours** (owner, 2026-12-30), chosen over a paid data service and over asking the
+  franchise to connect its account. He accepted that it needs upkeep; it is also against Instagram's terms, and the account can be locked.
+  - Read-only and low volume. It stops at the first check, code or limit, never works around one, and asks the owner on Slack.
+  - Every run records what it read and why it stopped. A failed read never becomes a zero.
+  - The account is still to be picked: one kept for this, not one that matters or is linked to one that does.
+  - 59 of the 62 tracked creator posts tag `@palmettosuperfoods`, so its tagged page, own posts and stories are the main sources.
+- Why not the official API alone (Meta's docs, read 2026-12-30):
   - Numbers for a known post: likes, comments and reel views, through any professional account of ours, if the creator's account is professional too.
   - Finding posts: only those that tag or @mention an account we are connected to (here `@palmettosuperfoods`, run by the franchise), or by
     hashtag after Meta's app review. There is no search by place, and other accounts' stories can't be read.

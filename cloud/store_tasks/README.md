@@ -355,6 +355,9 @@ nothing is saved until **Create**. The rules are the app's own and live in the A
   list is offered only to its members. Repeating store tasks are for managers. A one-day store task is edited by its author or a manager.
 - **Fields:** a project task has several people, locations, due, priority, repeat; a store task has one person, shift, day, due time,
   photo needed, repeat. A repeating store task has no person: it is assigned each day in the app.
+- **Copy:** repeats a task with every field filled in, opened to change. The copy is for the other location (a store task goes to the
+  other store's list, if the person has it) with nobody assigned, and its title and details name that location unless they name both.
+  Copying a task for several locations splits it: it keeps the first, and its people; the copy takes the rest.
 - **Suggestions:** Gemini reads the thread and is told which store's channel it is. Ids it returns that are not on offer are dropped,
   unclear fields stay blank, and if it fails the form opens with the message text. A project task with no date is due in a week.
 - **All or none:** every task is checked before any is written, and each one's id comes from the form, so a retry adds nothing twice.

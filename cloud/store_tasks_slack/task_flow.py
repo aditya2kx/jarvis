@@ -260,12 +260,18 @@ class Flow:
             form["errors"] = {k: v for k, v in (form.get("errors") or {}).items() if k != value}
             self._keep(form)
             self._show(form)
-        elif name == "add_draft" and len(form["drafts"]) < task_ai.MAX_DRAFTS:
+        elif name in ("add_draft", "copy_draft") and len(form["drafts"]) < task_ai.MAX_DRAFTS:
             if meta["mode"] == tv.SINGLE:
                 self._take(form, meta["key"], shown)
-            last = form["drafts"][-1]
-            key = f"d{max(int(d['key'][1:]) for d in form['drafts']) + 1}"
-            form["drafts"].append(task_ai.blank(key, form["options"], last["list"], detail=form["link"]))
+            drafts = form["drafts"]
+            key = f"d{max(int(d['key'][1:]) for d in drafts) + 1}"
+            if name == "copy_draft":
+                n = next((n for n, d in enumerate(drafts) if d["key"] == value), None)
+                if n is None:  # removed meanwhile
+                    return
+                drafts[n:n + 1] = tv.copy(drafts[n], key, form["options"])
+            else:
+                drafts.append(task_ai.blank(key, form["options"], drafts[-1]["list"], detail=form["link"]))
             form["listed"] = True
             self._keep(form)
             self._push(payload, form, key)  # first: the trigger is only good for three seconds

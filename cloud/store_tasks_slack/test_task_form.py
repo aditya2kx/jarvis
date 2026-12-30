@@ -270,6 +270,70 @@ def test_adding_a_second_task_keeps_what_was_typed_in_the_first(env):
     assert sorted(i["title"] for i in env.items()) == ["Second", "Typed first"]
 
 
+def test_a_copy_keeps_everything_but_the_location_and_the_people(env):
+    env.state["model"] = [{**TWO[0], "detail": "Matte paper", "repeat": {"every": "week", "weekdays": [1]}}, TWO[1]]
+    env.start()
+    env.press("copy_draft", "d1")
+    f = fields(env.slack.stack[1])
+    assert [o["value"] for o in f["tags"]["initial_options"]] == ["Houston"] and "initial_options" not in f["owners"]
+    env.submit(owners=["lee"], priority="low")
+    assert [d["key"] for d in env.flow.docs.query(st.SLACK_FORMS)[0]["drafts"]] == ["d1", "d3", "d2"]  # next to the one it copies
+    env.submit()
+    a, b = sorted((i for i in env.items() if i["title"] == "Order new menus"), key=lambda i: i["tags"])
+    assert (a["tags"], a["owners"], a["priority"]) == (["Austin"], ["rob", "ana"], "high")
+    assert (b["tags"], b["owners"], b["priority"]) == (["Houston"], ["lee"], "low")
+    assert "Matte paper" in b["detail"] and all(a[k] == b[k] for k in ("detail", "due", "repeat"))
+
+
+def test_copying_the_only_task_keeps_what_was_typed_and_splits_two_locations(env):
+    env.state["model"] = TWO[:1]
+    env.start()
+    env.press("copy_draft", "d1", title="Typed first", tags=["Austin", "Houston"])
+    env.submit(owners=["lee"])
+    env.submit()
+    assert sorted((i["title"], i["tags"], i["owners"]) for i in env.items()) == [
+        ("Typed first", ["Austin"], ["rob", "ana"]), ("Typed first", ["Houston"], ["lee"])]
+
+
+def test_a_copy_without_a_location_does_not_make_one_up(env):
+    env.state["model"] = [{**TWO[0], "locations": []}]
+    env.start()
+    env.press("copy_draft", "d1")
+    assert "initial_options" not in fields(env.slack.stack[1])["tags"]
+
+
+@pytest.mark.parametrize("said, copied", [
+    ("Message Houston team", "Message Austin team"),
+    ("Fix Houston's sink, see https://x.example/Houston/1", "Fix Austin's sink, see https://x.example/Houston/1"),
+    ("Drive from Houston to Austin", "Drive from Houston to Austin"),
+    ("Mop", "Mop")])
+def test_a_copy_names_its_own_location(said, copied):
+    options = {"projects": [{"id": "p", "name": "P", "today": "2026-11-19", "people": [], "tags": ["Austin", "Houston"]}], "stores": []}
+    d = {**task_ai.blank("d1", options, "project:p", said, said), "tags": ["Houston"]}
+    same, twin = tv.copy(d, "d2", options)
+    assert same == d and (twin["title"], twin["detail"], twin["tags"]) == (copied, copied, ["Austin"])
+    same, twin = tv.copy({**d, "tags": ["Houston", "Austin"]}, "d2", options)  # split: worded the same way
+    assert same == d and (twin["title"], twin["tags"]) == (copied, ["Austin"])
+
+
+def test_a_store_task_is_copied_to_the_other_store_when_the_person_has_one(env):
+    options = {"projects": [], "stores": [{"id": s, "name": s, "today": "2026-11-19", "manager": True, "people": [{"id": f"{s}1", "name": "Sam"}],
+                                           "shifts": [{"id": "closing", "label": "Closing"}]} for s in ("a", "b")]}
+    d = {**task_ai.blank("d1", options, "store:a", "Mop", "Hot water"), "shift": "closing", "date": "2026-11-20", "due_time": "20:15",
+         "needs_photo": True, "assignee_id": "a1"}
+    same, twin = tv.copy(d, "d2", options)
+    assert same == d and twin == {**d, "key": "d2", "list": "store:b", "assignee_id": None}
+    assert tv.copy(d, "d2", {**options, "stores": options["stores"][:1]})[1] == {**d, "key": "d2", "assignee_id": None}
+
+
+def test_a_full_form_cannot_be_copied_into(env):
+    env.state["model"] = TWO[:1] * task_ai.MAX_DRAFTS
+    env.start()
+    assert "copy_draft" not in text(env.slack.stack[0])
+    env.press("copy_draft", "d1")  # pressed on a view from before it was full
+    assert len(env.flow.docs.query(st.SLACK_FORMS)[0]["drafts"]) == task_ai.MAX_DRAFTS
+
+
 def test_one_bad_task_saves_none_and_says_which(env):
     env.state["model"] = [{"list": "store:palmetto", "title": "Fine", "shift": "closing"}, {"list": "store:palmetto", "title": "No shift"}]
     env.start("UROB")

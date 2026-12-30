@@ -3578,6 +3578,8 @@ gcloud logging read 'resource.labels.service_name="store-tasks-api" AND textPayl
   Tasks API did not answer; pressing Create again adds nothing twice. "doesn't know this Slack account" means the person has no
   Slack account saved in Manage → People and their Slack email is on no project. Someone who can't see a list isn't on it.
   **Copy** stays on the same store list for someone who has only one store, and is hidden once the form holds 10 tasks.
+  The maker gets no message by design. A store task with no reply in its thread: the bot isn't in that channel
+  (`store-tasks-slack not announced`).
 - **Someone named but not tagged in a duty summary:** they have no Slack account saved. Manage → People
   lists everyone ADP employs without one, and anyone in the store's channel linked to nobody; open the
   person and pick their Slack account. The tick links clear name matches hourly (`slack_people` in its

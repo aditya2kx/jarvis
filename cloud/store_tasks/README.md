@@ -361,8 +361,8 @@ nothing is saved until **Create**. The rules are the app's own and live in the A
 - **Suggestions:** Gemini reads the thread and is told which store's channel it is. Ids it returns that are not on offer are dropped,
   unclear fields stay blank, and if it fails the form opens with the message text. A project task with no date is due in a week.
 - **All or none:** every task is checked before any is written, and each one's id comes from the form, so a retry adds nothing twice.
-- **Told where:** store tasks in the message's thread (or a direct message where the bot can't post); project tasks only by direct
-  message to whoever made them. `slack_tasks` records which message a task came from, so using it again shows what exists.
+- **Told where:** store tasks in the message's thread, so the crew sees them; nothing is posted where the bot can't, or in a direct
+  message. Project tasks post nothing: the form lists what was made, and whoever made them gets no message. `slack_tasks` records which message a task came from, so using it again shows what exists.
 - **Three seconds:** Slack allows that long to open a form, so one bridge instance stays up and slow steps run in a second request the
   bridge sends itself (`POST /internal/slack/work`). Open forms are kept in `slack_forms` until sent or closed.
 - **Limits:** outside channels the bot is in, only the picked message is read. Slack photos are not copied; the task links to the message.

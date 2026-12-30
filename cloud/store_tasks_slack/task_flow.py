@@ -24,7 +24,7 @@ TRY_AGAIN = "Store Tasks could not be reached. Try again; nothing is added twice
 AI_FAILED = "Suggestions weren't available, so this is just the message text."
 ONLY_MESSAGE = "I'm not in this conversation, so only the message you picked was read."
 MAX_CHAT = 12000
-# Slack answers that mean the bot cannot post there; the person is told directly instead.
+# Slack answers that mean the bot cannot post there.
 CANNOT_POST = {"not_in_channel", "channel_not_found", "is_archived", "restricted_action"}
 _MENTION = re.compile(r"<@([UW][A-Z0-9]+)(?:\|[^>]*)?>")
 _LINK = re.compile(r"<((?:https?|mailto):[^|>]+)(?:\|([^>]*))?>")
@@ -194,7 +194,7 @@ class Flow:
             return
         self.docs.delete(st.SLACK_FORMS, form["id"])
         log.info("store-tasks-slack tasks made=%d user=%s source=%s", len(got["tasks"]), form["user"], form["source"])
-        self._confirm(form, got["tasks"])
+        self._announce(form, got["tasks"])
         self._show(form, tv.done(got["tasks"], self.app_url))
 
     def _save(self, form: dict) -> None:
@@ -219,24 +219,21 @@ class Flow:
         self._show(form)
         return True
 
-    def _confirm(self, form: dict, tasks: list[dict]) -> None:
-        """Store tasks are announced where they came from; a private project's only to the person who made them."""
-        for private in (False, True):
-            some = [t for t in tasks if t["private"] is private]
-            if not some:
-                continue
-            text, blocks = tv.receipt(some, form["user"], self.app_url)
-            places = [form["user"]] if private else [form["channel"], form["user"]]
-            for n, channel in enumerate(places):
-                try:
-                    self.call("chat.postMessage", {"channel": channel, "text": text, "blocks": blocks, "unfurl_links": False,
-                                                   **({"thread_ts": form["thread"]} if channel == form["channel"] and form["thread"] else {})})
-                    break
-                except Exception as e:
-                    if getattr(e, "code", "") not in CANNOT_POST or n == len(places) - 1:
-                        # The tasks exist and the form says so; only the message is missing. Never sent twice.
-                        log.error("store-tasks-slack fail reason=task_receipt user=%s err=%r", form["user"], e)
-                        break
+    def _announce(self, form: dict, tasks: list[dict]) -> None:
+        """Tell the crew about store tasks where they came from. The maker is never messaged: the form says what was made."""
+        some = [t for t in tasks if not t["private"]]
+        if not some or form["channel"].startswith("D"):  # a direct message: there is no crew to tell
+            return
+        text, blocks = tv.receipt(some, form["user"], self.app_url)
+        try:
+            self.call("chat.postMessage", {"channel": form["channel"], "text": text, "blocks": blocks, "unfurl_links": False,
+                                           **({"thread_ts": form["thread"]} if form["thread"] else {})})
+        except Exception as e:
+            # The tasks exist and the form says so; only the announcement is missing. Never sent twice.
+            if getattr(e, "code", "") in CANNOT_POST:
+                log.info("store-tasks-slack not announced channel=%s err=%r", form["channel"], e)
+            else:
+                log.error("store-tasks-slack fail reason=task_receipt user=%s err=%r", form["user"], e)
 
     # ── presses and sends ───────────────────────────────────────────────────
 

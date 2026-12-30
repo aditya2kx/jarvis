@@ -56,6 +56,10 @@ for SECRET in store-tasks-signing-key store-tasks-internal-token store-tasks-pus
     --member "serviceAccount:$SA_EMAIL" --role roles/secretmanager.secretAccessor >/dev/null
 done
 
+# Task suggestions in Slack use the console's model key.
+gcloud secrets add-iam-policy-binding operator-console-gemini-token --project "$PROJECT" \
+  --member "serviceAccount:$SA_EMAIL" --role roles/secretmanager.secretAccessor >/dev/null
+
 # The review job is the only thing here that can use the Google Business Profile grant (which could also edit the
 # listings), so it has its own identity with just that and the token to hand reviews to the API.
 REVIEW_SA=store-tasks-reviews

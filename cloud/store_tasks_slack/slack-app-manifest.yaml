@@ -13,14 +13,14 @@ features:
   slash_commands:
     - command: /task
       url: https://store-tasks-slack-4yl5izovxq-uc.a.run.app/slack/commands
-      description: Add a one-off task to today's list
-      usage_hint: "[opening:|mid:|closing:] wipe the front door"
+      description: Make a task, with the details filled in for you
+      usage_hint: "wipe the front door at closing"
       should_escape: false
   shortcuts:
     - name: Make this a task
       type: message
       callback_id: make_task
-      description: Turn this message into a task for today
+      description: Turn this message into one or more tasks
 oauth_config:
   scopes:
     bot:

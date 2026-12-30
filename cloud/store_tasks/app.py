@@ -44,7 +44,7 @@ from flask import Flask, Response, g, jsonify, redirect, request
 from skills.google_signin import access, identity
 
 
-from cloud.store_tasks import auth, goal_own, goals as gl, notify, reviews, shared_sync, slack_people, summaries, watch
+from cloud.store_tasks import auth, goal_own, goals as gl, notify, reviews, shared_sync, slack_people, slack_tasks, summaries, watch
 from cloud.store_tasks import service as svc
 from cloud.store_tasks import tracker as tr
 from cloud.store_tasks import store as st
@@ -67,6 +67,7 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
     aud = identity.audience(signin_service)
     tracker = tr.Tracker(tasks)
     goals = gl.Goals(tasks)
+    slack = slack_tasks.SlackTasks(tasks, tracker)
     signed_in = signed_in or (lambda headers: identity.email_from_headers(headers, aud))
     signin_access = signin_access or access.Access(signin_service)
 
@@ -746,6 +747,30 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
             # The caller's key names the task, so a retried request cannot add it twice.
             data["id"] = f"{store_id}_{day}_o{auth.sha256(str(b['key']))[:12]}"
         return jsonify(tasks.add_one_off(store_id, data, data["source"]))
+
+    # The Slack form. The bridge says which Slack account is asking (Slack signed it); the rules are in slack_tasks.
+
+    @app.post("/internal/slack/options")
+    @internal_required
+    def slack_options():
+        b = body()
+        who = str(b.get("user") or ""), str(b.get("email") or "")
+        return jsonify(**slack.options(*who), made=slack.made(*who, str(b.get("source") or "")))
+
+    @app.post("/internal/slack/tasks")
+    @internal_required
+    def slack_create():
+        b = body()
+        return jsonify(slack.create(str(b.get("user") or ""), str(b.get("email") or ""), str(b.get("form") or ""),
+                                    str(b.get("source") or ""), list(b.get("drafts") or [])))
+
+    @app.post("/internal/slack/task")
+    @internal_required
+    def slack_task():
+        """Open a task for editing, or save it when ``draft`` is given."""
+        b = body()
+        who = str(b.get("user") or ""), str(b.get("email") or ""), str(b.get("ref") or "")
+        return jsonify(slack.save(*who, b["draft"]) if b.get("draft") else {"draft": slack.open(*who)})
 
     @app.get("/internal/stores/<store_id>/closing-counts")
     @internal_required

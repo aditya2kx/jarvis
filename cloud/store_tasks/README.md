@@ -337,16 +337,37 @@ Houston's BHAGA automations (`skills/slack_chat`).
 | In Slack | Result |
 |---|---|
 | 30 minutes after a shift's last task is due | The duty summary (above) |
-| `/task closing: wipe the front door` | A one-off task on today's closing list |
-| Message → ⋯ → "Make this a task" | The message becomes a task; a reply in the thread confirms |
+| Message → ⋯ → "Make this a task" | The task form, filled in from the message and its thread |
+| `/task wipe the front door at closing` | The same form, filled in from what was typed |
+| Edit on a confirmation | The task's form again |
 
 Nothing else posts on its own: closing counts and new tasks are still published as events, but the
 bridge ignores them (`format_event`). An event older than an hour is dropped rather than posted late. An error a retry cannot fix (the bot
 is not in the channel) is logged once as `store-tasks-slack fail reason=post` and not retried.
 
+### Tasks from Slack
+
+One message can become up to 10 tasks, each with its own list, location and people. The form (`cloud/store_tasks_slack/`:
+`task_flow.py` steps, `task_views.py` layout, `task_ai.py` suggestions) shows one task's fields, or a list when there are several;
+nothing is saved until **Create**. The rules are the app's own and live in the API (`slack_tasks.py`).
+
+- **Who:** Slack signs each request; the person is matched by the Slack account on their staff record or by email. A project's
+  list is offered only to its members. Repeating store tasks are for managers. A one-day store task is edited by its author or a manager.
+- **Fields:** a project task has several people, locations, due, priority, repeat; a store task has one person, shift, day, due time,
+  photo needed, repeat. A repeating store task has no person: it is assigned each day in the app.
+- **Suggestions:** Gemini reads the thread and is told which store's channel it is. Ids it returns that are not on offer are dropped,
+  unclear fields stay blank, and if it fails the form opens with the message text. A project task with no date is due in a week.
+- **All or none:** every task is checked before any is written, and each one's id comes from the form, so a retry adds nothing twice.
+- **Told where:** store tasks in the message's thread (or a direct message where the bot can't post); project tasks only by direct
+  message to whoever made them. `slack_tasks` records which message a task came from, so using it again shows what exists.
+- **Three seconds:** Slack allows that long to open a form, so one bridge instance stays up and slow steps run in a second request the
+  bridge sends itself (`POST /internal/slack/work`). Open forms are kept in `slack_forms` until sent or closed.
+- **Limits:** outside channels the bot is in, only the picked message is read. Slack photos are not copied; the task links to the message.
+- **Failures:** `store-tasks-slack fail reason=task_open | task_fill | task_ai | task_create | task_save | task_receipt | task_work`.
+
 ## Cost
 
-Cloud Run scales to zero and bills per request; Firestore bills per document read and
+Cloud Run scales to zero and bills per request, except one Slack bridge instance that stays up (about $10 a month at list price); Firestore bills per document read and
 write (a named database has no free quota). At one store's volume — about 100 tasks a day,
 one or two iPads refreshing once a minute — that is roughly 3 million reads a month, about
 $1, plus cents for storage, photos and the scheduler job. This is an estimate from list

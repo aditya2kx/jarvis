@@ -3571,6 +3571,12 @@ gcloud logging read 'resource.labels.service_name="store-tasks-api" AND textPayl
   someone opened that day's list. To move a post, change a task's "Due by". To stop a store's posts,
   take it out of the secret and redeploy the bridge. Clear stuck events with
   `gcloud pubsub subscriptions seek store-tasks-slack-push --time=$(date -u +%Y-%m-%dT%H:%M:%SZ)`.
+- **Tasks from Slack ("Make this a task", `/task`):** the form opens within three seconds or not at all, so
+  `store-tasks-slack` keeps one instance up; "The task form did not open" with `reason=task_open … expired_trigger_id`
+  means it was slow or down. `reason=task_ai` means the suggestions failed (secret `operator-console-gemini-token`, or the
+  model in `task_ai.py` was retired): the form still opens with the message text. `reason=task_create` or `task_save`: the
+  Tasks API did not answer; pressing Create again adds nothing twice. "doesn't know this Slack account" means the person has no
+  Slack account saved in Manage → People and their Slack email is on no project. Someone who can't see a list isn't on it.
 - **Someone named but not tagged in a duty summary:** they have no Slack account saved. Manage → People
   lists everyone ADP employs without one, and anyone in the store's channel linked to nobody; open the
   person and pick their Slack account. The tick links clear name matches hourly (`slack_people` in its

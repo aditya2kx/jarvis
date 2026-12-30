@@ -281,14 +281,18 @@ $150 a quarter for each Austin AM, $200 for the Houston manager.
 
 The owner's content tracker (a Google Sheet his Muse agent updates twice a day) already defines the numbers, so the goal uses its definitions.
 
-- **Muse keeps collecting; Store Tasks only reads the sheet.** Nothing here opens Instagram.
+- **No dependency on Muse or its sheet** (owner, 2026-12-30): our own job reads Instagram directly, as it does Google reviews. How posts are found is
+  still open, because Meta's official API has gaps (its docs, read 2026-12-30):
+  - Numbers for a known post: likes, comments and reel views, through any professional account of ours, if the creator's account is professional too.
+  - Finding posts: only those that tag or @mention an account we are connected to (here `@palmettosuperfoods`, run by the franchise), or by
+    hashtag after Meta's app review. There is no search by place, and other accounts' stories can't be read.
 - **How much was posted:** everything the tracker logs for the store in the period: posts, reels, carousels and stories, by posted date, as on its
   Charts tab. An item marked "Both" counts for each store.
 - **Likes and views:** what was gained in the period on all of the store's posts, old and new, as on its Engagement tab. Comments are not in the goal.
 - **Worked out from Metrics History, not read off the Engagement tab.** The tab books readings that never reached the history (from late October,
   about 900 views) to the current month, so its past months can move. A post's first reading counts in the period it was posted.
 - **Targets stay** as in the owner's sheet, as a stretch: Austin 20+ and 20,000+ a month, Houston 100+ and 150,000+ a quarter.
-- Each item shows with its link and numbers and can be left out by the owner, like events. An alert goes out if the sheet stops updating.
+- Each item shows with its link and numbers and can be left out by the owner, like events. An alert goes out if the reading stops.
 
 | Austin | Posted | Likes and views gained |
 |---|---|---|

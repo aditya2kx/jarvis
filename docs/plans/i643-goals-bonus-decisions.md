@@ -369,6 +369,11 @@ Houston, October to December: 2 posted, 3,980 gained. September to November are 
 Goals & bonus keeps the tracker and links to that page. New Instagram posts go to the store's Slack channel the way Google reviews do.
 The owner sees the design before anything is built; the mockup is on `preview/664-social`.
 
+**Fixing the list by hand (owner asked, 2026-12-30):** people can add missed posts by link and change a post's store. Proposed with it,
+awaiting his OK: several links at once with duplicates caught; a screenshot for a story that is gone; changing many posts together;
+undo; a note and a history on each post; managers add and set stores for their own store, only the owner leaves a post out of the goal;
+a store set by hand is never overwritten by a later read; a payout already decided doesn't change.
+
 **Captions:** the reader can search captions by keyword, but can't list every caption that mentions the shop. Keyword searches found 3
 posts with only a caption mention. Tagged posts are read directly; the weekly searches are for the rest.
 

@@ -317,7 +317,14 @@ The owner's content tracker (a Google Sheet his Muse agent updates twice a day) 
     - Store check with photos: 67 of 68 (59 from text alone). No California post was claimed for Texas in 104 checked.
     - Since May 1: 195 Palmetto posts checked, 48 Texas (43 Austin, 3 Houston, 2 Both). 33 of the tracker's 68 found, all with the same store;
       15 it doesn't have; 35 of its posts not found.
-    - Of those 35, 33 tag Palmetto but are older than the free plan lists. 2 don't tag it and were missed by every search.
+    - Of those 35, 33 tag Palmetto but are older than the free plan lists. The other 2 (`DdbuFpXxVGE`, `DaYvcFiB-AZ`) mention
+      `@palmettosuperfoods` in the caption without tagging it. **That is the gap for new posts too:** the tagged page doesn't list caption mentions,
+      and three more searches (Google, the brand hashtag, keyword reels) missed both again. Muse found them with Meta's own place search.
+      Of the tracker's 62 creator posts, 59 tag, 2 only mention, 1 only names the store in the caption (we found that one).
+    - **A post with no tag and no mention or name anywhere is ignored** (owner, 2026-12-30): it doesn't help people discover the stores.
+    - **Read at least daily** (owner, 2026-12-30). Muse reads every 12 hours, about 7 AM and 7 PM Central.
+    - Content chart, 48 against 100: 32 stories that expired before we started, plus the 35 missed, less our 15 extra. Engagement is built from
+      likes, comments and views, with gains before the first reading estimated by Muse's method (36-hour half-life); our rebuild of it matches Muse's views and comments.
     - Since November 26, the only span the tagged page covered: both tracker posts found, plus 4 it doesn't have.
     - Still open: 5 of the 15 extras are Palmetto's own posts, which the tracker's rules may skip on purpose; one (`Da8ceKfPb1k`) looks filmed in California.
     - Use Instagram-only views (`igPlayCount`): some readers add Facebook plays (9,116 against 27,879 on one reel).

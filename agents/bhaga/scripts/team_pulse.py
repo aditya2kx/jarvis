@@ -357,8 +357,8 @@ def fetch_open_leaderboard(store: str = DEFAULT_STORE) -> list[dict]:
           SELECT period_start, period_end
           FROM {fq('model_review_bonus_period')}
           WHERE is_open = TRUE
-            -- the flag is only refreshed when reviews are processed
-            AND period_end >= CURRENT_DATE('America/Chicago')
+            -- An open period ends at its last day with data, usually yesterday; older ones are leftovers.
+            AND period_end >= DATE_SUB(CURRENT_DATE('America/Chicago'), INTERVAL 3 DAY)
           ORDER BY period_start DESC
           LIMIT 1
         )
@@ -518,10 +518,7 @@ def run_team_pulse(
 
     rows = fetch_open_leaderboard(store)
     if not dry_run and not any(float(r.get("total_bonus") or 0) > 0 for r in rows):
-        from agents.bhaga.scripts.review_source import CONNECTED
-
-        why = "" if CONNECTED else " (no review source connected: docs/google-reviews-source.md)"
-        msg = f"skip: no review bonuses this pay period{why}; an empty leaderboard is not posted"
+        msg = "skip: no review bonuses this pay period; an empty leaderboard is not posted"
         logger.info("team_pulse: %s", msg)
         return {"status": "skipped", "reason": msg, "post_date_ct": post_date.isoformat()}
     leaderboard = format_leaderboard(rows, _slack_labeller(store))

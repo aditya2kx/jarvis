@@ -39,10 +39,9 @@ DATA ARCHITECTURE — BigQuery is the SINGLE SOURCE OF TRUTH (read this first):
        config, daily, labor_daily, labor_weekly, labor_period,
        tip_alloc_period, tip_alloc_daily, period_summary.
        (Reads from raw sheets, NOT local files.)
-    8. Run process_reviews: take new Google reviews from review_source (none
-       until Google Business Profile is connected), allocate
-       bonuses, write google_reviews to BQ (primary), and rebuild
-       review_bonus_period on the Model sheet.
+    8. Run review_bonus: take the Google reviews from Store Tasks, split each
+       one's bonus among everyone clocked in when it was posted, and write
+       google_reviews and model_review_bonus_period to BQ.
        (Skippable via --skip-reviews; idempotent on rerun.)
     8b. Render reviews Sheet tab from google_reviews BQ (non-fatal; BQ is canonical).
     9. Send success heartbeat to BHAGA Slack DM.
@@ -102,7 +101,7 @@ from agents.bhaga.notify import (
     scrape_concurrency_alert,
     success_heartbeat,
 )
-from agents.bhaga.scripts import model_semantics, otp_gate
+from agents.bhaga.scripts import model_semantics, otp_gate, store_tasks_check
 from agents.bhaga.scripts.gcs_cache import (
     evidence_prefix,
 )
@@ -644,6 +643,12 @@ def _draft_prior_fails(d: dict, hours: float, pay: float) -> int | None:
     return 0
 
 
+def _refresh_review_bonus(store: str) -> None:
+    from agents.bhaga.scripts.review_bonus import refresh_quietly  # noqa: PLC0415 — circular: the model code imports this file
+
+    refresh_quietly(store)
+
+
 def _refresh_stale_payroll_drafts(store: str, *, materialize_first: bool = True) -> list[dict]:
     """Re-run an In Progress ADP draft until it matches the console totals.
 
@@ -660,6 +665,7 @@ def _refresh_stale_payroll_drafts(store: str, *, materialize_first: bool = True)
     }:
         return []
     os.environ.setdefault("BHAGA_DATASTORE", "bigquery")
+    _refresh_review_bonus(store)  # a punch fixed since changes who shares each review's bonus
     try:
         drafts = _open_payroll_drafts(store)
     except Exception as exc:  # noqa: BLE001
@@ -803,6 +809,7 @@ def _maybe_run_period_end_payroll_draft(
     )
 
     _rebuild_stale_solo_hours(store, ps.isoformat(), pe.isoformat())
+    _refresh_review_bonus(store)
     return run_draft_until_preview(
         store=store,
         period_start=ps.isoformat(),
@@ -3247,6 +3254,8 @@ def _run_refresh(run_id: str) -> int:
     if _env_skip("BHAGA_PAYROLL_RECONCILE"):
         args.store = os.environ.get("BHAGA_STORE") or args.store
         os.environ.setdefault("BHAGA_DATASTORE", "bigquery")
+        if args.store == "palmetto" and not args.dry_run:  # one of the two hourly runs is enough
+            store_tasks_check.check()
         busy = _other_execution_running(args.store)
         if busy:
             print(
@@ -3438,11 +3447,6 @@ def _run_refresh(run_id: str) -> int:
         resolve_sheet_id("bhaga_model", profile)
         if "bhaga_model" in profile.get("google_sheets", {}) else ""
     )
-    # Review bonuses are Austin's; a store with no review sheet in its profile has none.
-    if "bhaga_review_raw" not in profile.get("google_sheets", {}) and not args.skip_reviews:
-        print(f"[process_reviews] SKIPPED — store={args.store} has no review bonuses")
-        args.skip_reviews = True
-
     # Pre-run review_bonus_period row count, for the post-rebuild semantic guard
     # (require credited bonuses to survive the rebuild). Read once up front; soft.
     prev_review_bonus_rows = (
@@ -3982,24 +3986,17 @@ def _run_refresh(run_id: str) -> int:
         if not ok:
             failures.append(("materialize_model_bq", val))
 
-    # Step: Google review bonuses. With no new reviews this writes nothing.
+    # Step: the staff review bonus, worked out again from the current timecards.
     process_reviews_ran = False
-    if not args.skip_reviews and raw_sheets_ok:
-        review_cmd = [
-            sys.executable, "-m", "agents.bhaga.scripts.process_reviews",
-            "--store", args.store,
-        ]
-        if args.no_slack:
-            review_cmd.append("--no-slack")
-        _rev_since = args.reviews_since or args.window_from
-        _rev_until = args.reviews_until or args.window_to
-        if _rev_since:
-            review_cmd.extend(["--since", _rev_since])
-        if _rev_until:
-            review_cmd.extend(["--until", _rev_until])
+    # The sandbox job has no Store Tasks token: it must not read production's reviews.
+    no_reviews_here = os.environ.get("BHAGA_RUN_ENV") == "sandbox" and not os.environ.get("STORE_TASKS_INTERNAL_TOKEN")
+    if no_reviews_here:
+        print("[process_reviews] SKIPPED — sandbox without a Store Tasks token.")
+    elif not args.skip_reviews and raw_sheets_ok:
+        review_cmd = [sys.executable, "-m", "agents.bhaga.scripts.review_bonus", "--store", args.store]
 
-        # process_reviews writes google_reviews to BQ (the system of record)
-        # via load_rows. It MUST run with BHAGA_DATASTORE=bigquery or the BQ
+        # It writes google_reviews to BQ (the system of record) via
+        # load_rows. It MUST run with BHAGA_DATASTORE=bigquery or the BQ
         # client is None and the upsert silently no-ops (0 rows). Set it
         # explicitly per-step like every other BQ-writing step — do NOT rely
         # on the parent env (the sandbox job env doesn't set it globally).
@@ -4192,9 +4189,7 @@ def _run_refresh(run_id: str) -> int:
             profile=profile, store=args.store, refresh_date=refresh_date,
         )
         # The survive-the-rebuild guard only applies when a rebuild can have happened.
-        from agents.bhaga.scripts.review_source import CONNECTED as _reviews_connected  # noqa: PLC0415
-
-        reviews_credited = process_reviews_ran and _reviews_connected and prev_review_bonus_rows > 0
+        reviews_credited = process_reviews_ran and prev_review_bonus_rows > 0
         try:
             from core.datastore import read_query, fq as _fq  # noqa: PLC0415
 

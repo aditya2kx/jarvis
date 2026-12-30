@@ -1,29 +1,18 @@
-"""Where new Google reviews come from — the one seam for Google Business Profile.
-
-Nothing is connected today. Until it is, ``process_reviews`` finds no new reviews and
-writes nothing, so stored reviews and past bonuses stay exactly as they are.
-
-To connect Google Business Profile, implement ``fetch_new_reviews`` and set
-``CONNECTED = True``. Access, record shape and the backfill since 2026-10-30 are
-described in ``docs/google-reviews-source.md``.
-
-Each record returned:
-
-    {"posted_at":  "2026-11-03T19:27:00-06:00",  # ISO 8601 with offset (review createTime)
-     "rating":     5,                            # 1-5
-     "reviewer":   "Jane D",                     # public display name
-     "comment":    "Great bowls, thanks Sam!",   # "" for a rating with no text
-     "review_url": "https://..."}                # optional
-
-``process_reviews`` derives ``review_id`` from posted_at, reviewer and comment, drops
-reviews it already stored, and applies the bonus rules.
-"""
+"""Google reviews for the staff bonus, read from Store Tasks: the same saved reviews, dollars and start date its
+Slack posts announce, so what was promised and what is paid can't differ."""
 
 from __future__ import annotations
 
-CONNECTED = False
+import json
+import os
+import urllib.request
 
 
-def fetch_new_reviews(store: str, since_ts_ms: int) -> list[dict]:
-    """Reviews for ``store`` posted after ``since_ts_ms`` (UTC epoch ms)."""
-    return []
+def fetch(store: str) -> list[dict]:
+    """Every review that counts from the bonus start on: ``{"id", "posted_at", "rating", "reviewer", "comment", "url",
+    "bonus"}``; ``bonus`` is the dollars shared for it, 0 when it earns none."""
+    req = urllib.request.Request(
+        f"{os.environ['STORE_TASKS_API_URL'].rstrip('/')}/internal/stores/{store}/review-bonuses",
+        headers={"Authorization": f"Bearer {os.environ['STORE_TASKS_INTERNAL_TOKEN']}"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.loads(r.read())["reviews"]

@@ -491,6 +491,10 @@ sandbox e2e (real-data rebuilds verify at max residual 0¢).
 
 ## 6. Review bonuses — `review_bonus_period`
 
+**From January 1, 2027, both stores** ([`docs/google-reviews-source.md`](../../../docs/google-reviews-source.md)): every 5-star
+review's $20, with or without a comment, is split equally among **everyone clocked in** when it was posted, with no exclusions, and worked out again from
+the current timecards until payday (`review_bonus.py`). The rest of this section is how reviews **before** that date were paid.
+
 Google reviews (5★ + non-empty comment) earn baristas a bonus. The allocation logic is
 **date-bracketed** on the review's `post_date_ct`:
 
@@ -530,8 +534,6 @@ Reviews with `post_date_ct` after `data_window_end` are held back until the next
 Square data through that date. If reviews are unexpectedly held back, check `bhaga.store_config`
 for a stale `data_window_end` row (see RUNBOOK.md §16 troubleshooting).
 **`HELD-BACK: N` in the Slack summary** counts fetched reviews that land after `data_window_end`.
-**No new reviews** (the source is not connected, or returned none): `process_reviews.py` says so and
-writes nothing — stored reviews, `review_bonus_period` and past bonuses stay exactly as they are.
 - `review_pool_dollars` (default `20`) — total pool per qualifying review.
 
 The rebuild is idempotent and runs every night.
@@ -548,7 +550,7 @@ or `process_reviews.py`). Every raw scrape also has a 1:1 raw BQ table (mirrored
 
 | BQ table / view | Grain | Key columns | Purpose |
 |---|---|---|---|
-| `model_review_bonus_period` | (period_start, employee) | `reviews_credited`, `named_count`, `base_dollars`, `named_dollars`, `total_bonus` | BQ mirror of the `review_bonus_period` Sheet tab; written by `process_reviews.py` when `BHAGA_DATASTORE=bigquery`. Merge keys: (period_start, employee). **Write semantics (2026-06 hardening):** uses `replace_scope=True` in `load_model_rows` — partition values present in the batch are deleted before the MERGE so a dropped employee leaves no ghost row. Schema unchanged. |
+| `model_review_bonus_period` | (period_start, employee) | `reviews_credited`, `named_count`, `base_dollars`, `named_dollars`, `total_bonus` | BQ mirror of the `review_bonus_period` Sheet tab; written by `review_bonus.py` when `BHAGA_DATASTORE=bigquery`. Merge keys: (period_start, employee). **Write semantics (2026-06 hardening):** uses `replace_scope=True` in `load_model_rows` — partition values present in the batch are deleted before the MERGE so a dropped employee leaves no ghost row. Schema unchanged. |
 | `vw_model_labor_daily` (extended) | day | All `model_labor_daily` cols + `labor_pct` aliases | Grafana hours / hours-per-item. Frozen labor $. |
 | `vw_labor_daily_live` / `vw_labor_weekly_live` | day / Mon-week | Live `adp_shifts × adp_wage_rates` $ + model sales | Console Labor/Home labor % and Grafana Daily/Weekly Labor Wages / Net Sales (Issue #267). |
 | `vw_model_labor_daily` (ext 005) | day | All prior cols + `total_hours`, `hourly/fulltime_hours_per_item`, `*_hours_per_1k_net_sales` | Adds per-$1k and per-item hours ratios for the Labor section charts. |
@@ -570,7 +572,7 @@ or `process_reviews.py`). Every raw scrape also has a 1:1 raw BQ table (mirrored
 
 `square_kds_tickets` and `adp_earnings` are written to BQ by the nightly pipeline: Square data via `skills/square_api/ingest.py` (REST API); ADP data via `backfill_from_downloads.py --skip square`. Their raw Sheet tabs are rendered from BQ by `render_raw_sheet_from_bq.py`.
 
-**Raw layer is BQ-primary (PR #33, 2026-06):** scrapes land in BQ via `load_rows` (MERGE upsert); Google Sheets raw tabs are non-fatal projections rendered by `render_raw_sheet_from_bq.py`. `backfill_bigquery.py` is a one-shot historical repair tool, not the nightly path. Google Reviews follow the same path: `process_reviews.py` writes `google_reviews` to BQ; the `reviews` Sheet tab is rendered from BQ.
+**Raw layer is BQ-primary (PR #33, 2026-06):** scrapes land in BQ via `load_rows` (MERGE upsert); Google Sheets raw tabs are non-fatal projections rendered by `render_raw_sheet_from_bq.py`. `backfill_bigquery.py` is a one-shot historical repair tool, not the nightly path. Google Reviews follow the same path: `review_bonus.py` writes `google_reviews` to BQ; the `reviews` Sheet tab is rendered from BQ.
 
 ### Order Quality views (migration 005)
 

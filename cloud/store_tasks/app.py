@@ -44,7 +44,7 @@ from flask import Flask, Response, g, jsonify, redirect, request
 from skills.google_signin import access, identity
 
 
-from cloud.store_tasks import auth, goal_own, goals as gl, notify, reviews, shared_sync, slack_people, summaries
+from cloud.store_tasks import auth, goal_own, goals as gl, notify, reviews, shared_sync, slack_people, summaries, watch
 from cloud.store_tasks import service as svc
 from cloud.store_tasks import tracker as tr
 from cloud.store_tasks import store as st
@@ -709,6 +709,20 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
         return jsonify(added=added, held=tasks.docs.count(st.REVIEWS, store=store_id, source="google"),
                        posted=reviews.publish_due(tasks, store_id))
 
+    @app.get("/internal/stores/<store_id>/review-bonuses")
+    @internal_required
+    def review_bonuses(store_id: str):
+        """For payroll, which splits each review's dollars among everyone clocked in when it was posted."""
+        tasks.store(store_id)
+        tasks.job_done(store_id, "payroll_reviews")
+        return jsonify(reviews=reviews.bonuses(tasks, store_id))
+
+    @app.get("/internal/ticked")
+    @internal_required
+    def ticked():
+        """When the tick last finished, for the check made from outside this service."""
+        return jsonify(at=(tasks.docs.get(st.JOBS, watch.ID) or {}).get("tick"))
+
     @app.get("/internal/stores/<store_id>/review-settings")
     @internal_required
     def review_settings(store_id: str):
@@ -802,6 +816,12 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
         except Exception as e:
             log.error("store-tasks fail reason=goals_refresh err=%r", e)
             out["goals"] = "failed"
+        try:
+            out["alerts"] = watch.check(tasks)
+            tasks.job_done(watch.ID, "tick")  # only when alerts can go out: payroll's hourly check looks at this
+        except Exception as e:
+            log.error("store-tasks fail reason=watch err=%r", e)
+            out["alerts"] = "failed"
         return jsonify(out)
 
     return app

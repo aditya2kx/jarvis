@@ -1,3 +1,7 @@
+## 2026-12-29 — Review bonus in payroll, posts that can't get lost, and alerts (Issue #670)
+
+From January 1 each 5-star review shares $20 among everyone clocked in when it was posted, at both stores, straight from the reviews Store Tasks holds. The split follows the timecards until payday, so a missed punch filled in later counts. A review now counts as posted only once Slack confirms it. Store Tasks messages the owner when reviews, goals or posting stops and when it is back; payroll's hourly run does the same for Store Tasks itself.
+
 ## 2026-12-29 — New-hire training is extra to the labor cap
 
 Austin's fixed shifts use the whole weekly cap, so training never fit and a new hire got 0h every week. Under a hard cap, training openers, closers and mids now sit on top of it at both stores until the new hire is done. Suggestions for the week under way no longer count as training done, so nobody is put on an opener alone before training for it.

@@ -86,6 +86,18 @@ describe("Instagram", () => {
     expect(list.getByText(/Showing 1 of 4 posts/)).toBeTruthy();
   });
 
+  it("keeps a picked creator when the Period leaves their posts out, and clears back", () => {
+    const d = data({ posts: [post("A"), post("B", { by: "bo", day: "2026-06-05" }), post("C", { day: "2026-06-06" })] });
+    const { rerender } = render(<InstagramSection data={d} {...props} win={{ ...win, start: "2026-06-01" }} />);
+    const list = () => within(screen.getAllByTestId("data-table")[1]);
+    fireEvent.click(screen.getByRole("button", { name: "@bo" }));
+    expect(list().getByText(/Showing 1 of 3 posts/)).toBeTruthy();
+    rerender(<InstagramSection data={d} {...props} />);
+    expect(list().getByText(/Showing 0 of 1 posts/)).toBeTruthy();
+    fireEvent.click(list().getByText("Clear filters"));
+    expect(list().getByText(/Showing 1 of 1 posts/)).toBeTruthy();
+  });
+
   it("asks where an unclear post belongs", () => {
     render(<InstagramSection data={data({ posts: [post("Q", { check: "Two cities in the caption", stores: [] })] })} {...props} />);
     fireEvent.click(screen.getByRole("button", { name: "Houston" }));

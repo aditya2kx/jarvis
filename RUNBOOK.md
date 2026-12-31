@@ -3250,7 +3250,7 @@ people signed in before access was managed here and follow `CONSOLE_ACCESS_DEFAU
   `console_access_iap`). The runtime SA holds `roles/iap.admin` on this one IAP resource (granted
   by the deploy workflow). If that update fails the console grant still saves and the toast says
   so (log `console_access_iap_sync_failed`); fix with the `gcloud` commands below.
-- **People with nothing saved** follow `CONSOLE_ACCESS_DEFAULT` (`full`, the default, keeps the
+- **People with nothing saved** follow `CONSOLE_ACCESS_DEFAULT` (prod is `none` since 2026-12-31; `full`, the code's default, keeps the
   pre-#access behavior: everyone who can sign in sees everything; `none` = nothing until granted).
   They show as **Not set** on `/access`. Both env vars are runtime config:
   `gcloud run services update operator-console --region us-central1 --project jarvis-bhaga-prod --update-env-vars CONSOLE_ACCESS_DEFAULT=none`.

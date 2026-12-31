@@ -339,6 +339,10 @@ The owner's content tracker (a Google Sheet his Muse agent updates twice a day) 
     - **Expected cost, about $3 a month, inside the free $5:** tagged and own posts daily $0.50, stories daily $0.70, Google and keyword search
       weekly $0.95, likes and views of 83 posts weekly $0.97. Re-reading all 83 daily would add about $5.75. The $19 plan is only needed for
       tagged posts before November 26. The photo check is billed by Google, not Apify, and is not measured yet.
+  - **Houston's December posts don't count toward its first quarter** (owner, 2026-12-31). It starts January 1: only posts from then on count,
+    and only likes and views gained from then on.
+  - **Console access** (owner, 2026-12-31): each store's managers see Reviews & Instagram for their own store and no other console page.
+    An account with nothing saved now sees nothing (`CONSOLE_ACCESS_DEFAULT=none`).
   - The two sources count some reels differently, so gains must start from a fresh first reading, never from the tracker's last number.
   - **The tracker's history is loaded too** (owner, 2026-12-30: "you should have used data which we already have"):
     - Its 32 expired stories: 21 from creators, 11 from Palmetto. They count as posts, with no views, likes or picture, because none can be read again.

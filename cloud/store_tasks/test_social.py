@@ -145,7 +145,7 @@ def test_the_link_to_the_console_page_is_the_owners_until_a_stores_is_turned_on(
     people = [{"id": "m", "name": "M", "store": "palmetto", "role": "AM", "emails": ["m@x.co"]}]
     env.tasks.docs.set(st.GOALS, "main", {"id": "main", "version": 1, "owners": [{"id": "o", "name": "O", "emails": ["o@x.co"]}], "people": people,
                                           "access": {"palmetto": ["m"]}, "access_history": [], "goals": [], "starts": "2027-01", "pay": {}})
-    link = lambda who: env.client.get("/v1/projects", headers={"X-Test-Google": who}).get_json().get("insights")  # noqa: E731
+    link = lambda who: env.client.get("/v1/goals", headers={"X-Test-Google": who}).get_json().get("insights")  # noqa: E731
     assert link("o@x.co") == "https://console.example/reputation" and link("m@x.co") is None
     env.client.put("/internal/stores/palmetto/social-settings", json={"managers": True}, headers=H)
     assert link("m@x.co") == "https://console.example/reputation" and link("stranger@x.co") is None

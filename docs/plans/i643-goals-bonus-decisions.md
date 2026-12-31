@@ -378,7 +378,8 @@ only filters are the shared Aggregation and Period.
 - Left for later: story screenshots, changing many posts at once, search, notes, more filters.
 - A store set by hand is never overwritten by a later read. A payout already decided doesn't change.
 
-**How managers get there (owner expects, 2026-12-30):** from the task app, through its switcher and each Instagram and Google reviews goal.
+**How managers get there (owner expects, 2026-12-30):** from the task app, by the link on each Instagram and Google reviews goal.
+It is not a project, so it is not in the project switcher (owner, 2026-12-30).
 They need console sign-in with only this page. The console can't limit someone to one store today, and a person without saved access
 sees everything, so the store limit comes first and each grant is saved before sign-in is turned on. A private preview of the task app
 side runs as `store-tasks-pv-664`, open to the owner only; delete it, and its images, when the real change ships.

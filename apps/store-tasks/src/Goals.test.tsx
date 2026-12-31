@@ -42,3 +42,9 @@ it("lists each review once, newest first, and starts a long comment short", asyn
   fireEvent.click(sheet.getByText("Show all 8"));
   expect(titles()).toHaveLength(8);
 });
+
+it("names the current month in the period filter", async () => {
+  render(<GoalsPage signInError="" />);
+  const period = within(await screen.findByRole("combobox", { name: "Period" }));
+  expect(period.getAllByRole("option").map((o) => o.textContent)).toEqual(["January 2027 (Current)", "February 2027", "March 2027", "April 2027"]);
+});

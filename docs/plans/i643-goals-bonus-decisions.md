@@ -383,6 +383,16 @@ They need console sign-in with only this page. The console can't limit someone t
 sees everything, so the store limit comes first and each grant is saved before sign-in is turned on. A private preview of the task app
 side runs as `store-tasks-pv-664`, open to the owner only; delete it, and its images, when the real change ships.
 
+**Approved to build (owner, 2026-12-30, evening).** No further design review. What he added:
+
+- The page serves two jobs: find poor reviews and work out what to improve, and see which posts and creators get the most views so
+  they can be invited back. Both are done in place, with as few extra panels as possible.
+- Palmetto's own posts don't count toward the managers' goals, which are about finding creators with the marketing team. They show
+  only in the Operator Console, behind a filter: Creators (the default), Palmetto, or All.
+- Stacked charts show the total.
+- Likes and views gained in a period are the last reading in it minus the last reading before it. A post's first reading counts in the
+  month it was posted.
+
 **December so far, corrected:** at least 10,646 likes and views for Austin and 9,089 for Houston's quarter, from posts made in those
 months. The tracker's 2,013 for Austin missed a reel with 9,123 views and a carousel with 1,523 likes.
 
@@ -405,6 +415,7 @@ posts with only a caption mention. Tagged posts are read directly; the weekly se
 | 2026-12-28 | Managers at a store see each other's full dollar amounts | Each sees only their own bonus and goals |
 | 2026-12-27 | Paid catering doesn't count as an event | Free or paid both count; the goal is visibility |
 | 2026-12-30 | Instagram is read through a login of ours | No login of ours; a paid reader service is being tried |
+| 2026-12-30 | Palmetto's own posts could count toward the Instagram goal | Only creators' and customers' posts count |
 
 ## December trial
 

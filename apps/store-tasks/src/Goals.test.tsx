@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { GoalsPage } from "./Goals";
 import { goalsApi, type GoalsView } from "./goalsData";
 import type { Item } from "./goalRules";
@@ -22,6 +22,8 @@ const view = {
   progress: { "g@2027-Q1": { rating: { items: reviews, value: 4.8, valueNote: "On Google Jan 20" }, count: { items: reviews, value: 158, valueNote: "On Google Jan 20" } } },
   comments: {}, awards: {}, payroll: {}, access: {}, access_history: [],
 } as unknown as GoalsView;
+
+afterEach(cleanup);
 
 beforeEach(() => {
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }));

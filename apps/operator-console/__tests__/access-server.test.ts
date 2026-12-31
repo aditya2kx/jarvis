@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth/identity", () => ({ operatorEmail: async () => state.email }));
 vi.mock("next/headers", () => ({
+  headers: async () => new Headers(),
   cookies: async () => ({
     get: () => (state.viewAs ? { value: state.viewAs } : undefined),
     set: state.cookieSet,

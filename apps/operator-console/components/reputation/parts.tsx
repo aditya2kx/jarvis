@@ -23,7 +23,9 @@ export function Pills<T extends string>({ label, value, options, onChange }: { l
 /** The post's picture, or its type in a box when there is none. */
 export function Thumb({ post, label, className }: { post: Post; label: string; className?: string }) {
   const [missing, setMissing] = useState(false);
+  // It can fail before React listens for errors, so look once when it is attached too.
+  const check = (img: HTMLImageElement | null) => { if (img?.complete && !img.naturalWidth) setMissing(true); };
   // eslint-disable-next-line @next/next/no-img-element -- small, already sized, behind sign-in
-  if (!missing) return <img src={`/api/reputation/picture/${post.id}`} alt="" loading="lazy" onError={() => setMissing(true)} className={cn("shrink-0 rounded-lg bg-muted object-cover", className)} />;
+  if (!missing) return <img ref={check} src={`/api/reputation/picture/${post.id}`} alt="" loading="lazy" onError={() => setMissing(true)} className={cn("shrink-0 rounded-lg bg-muted object-cover", className)} />;
   return <span aria-hidden className={cn("flex shrink-0 items-center justify-center rounded-lg bg-muted text-[11px] font-medium text-muted-foreground", className)}>{label}</span>;
 }

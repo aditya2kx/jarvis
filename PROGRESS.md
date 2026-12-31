@@ -1,3 +1,7 @@
+## 2026-12-31 — Cash flow snapshot runs again (Issue #664)
+
+The store limit added in #680 made the nightly snapshot script load the page router, which plain Node can't, so it failed on 2026-12-31. `getAccess` now reads the request headers before its `try` instead of using `unstable_rethrow`, and a test keeps `next/navigation` out of every console script.
+
 ## 2026-12-30 — Reviews & Instagram page, and access for one store only (Issue #664)
 
 Our own job reads Instagram twice a day, places each post at a store and feeds the managers' goal; Muse's sheet is no longer needed (both run for two weeks to compare). New console page `/reputation` with Google reviews and Instagram. A console grant can now be limited to one store. Palmetto's own posts are shown behind a filter and never count.

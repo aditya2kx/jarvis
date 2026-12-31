@@ -1,7 +1,6 @@
 import "server-only";
 import { cache } from "react";
-import { cookies } from "next/headers";
-import { unstable_rethrow } from "next/navigation";
+import { cookies, headers } from "next/headers";
 import { operatorEmail } from "@/lib/auth/identity";
 import { MUTATING_ACTIONS, type MutatingActionName } from "@/lib/actions/registry";
 import {
@@ -37,11 +36,13 @@ export function consoleOwners(): string[] {
 }
 
 export const getAccess = cache(async (): Promise<ConsoleAccess> => {
+  // Outside the try, so Next's own "render this per request" signal isn't caught as a failed sign-in.
+  // Not `unstable_rethrow`: `next/navigation` can't load in the plain-Node scripts that reach this file.
+  await headers();
   let realEmail: string;
   try {
     realEmail = normalizeEmail(await operatorEmail());
   } catch (e) {
-    unstable_rethrow(e);
     console.error(`console_access_identity_failed: ${e instanceof Error ? e.message : String(e)}`);
     return {
       email: "",

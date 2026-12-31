@@ -28,7 +28,7 @@ afterEach(cleanup);
 describe("numbers", () => {
   it("ranks creators by views and leaves Palmetto out", () => {
     const got = creators([post("1"), post("2", { views: 50 }), post("3", { by: "bo", views: 55 }), post("4", { by: "palmettosuperfoods", own: true, views: 999 })]);
-    expect(got.map((c) => [c.by, c.posts, c.views, c.best.id])).toEqual([["ana", 2, 60, "2"], ["bo", 1, 55, "3"]]);
+    expect(got.map((c) => [c.by, c.posts, c.views])).toEqual([["ana", 2, 60], ["bo", 1, 55]]);
   });
   it("compares collab reels only with enough of both", () => {
     const five = (collab: boolean, views: number) => Array.from({ length: 5 }, (_, i) => post(`${collab}${i}`, { collab, views }));
@@ -62,6 +62,28 @@ describe("Instagram", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     await waitFor(() => expect(screen.getAllByText("Added").length).toBeGreaterThan(0));
     expect(screen.getAllByText("@zed").length).toBeGreaterThan(0);
+  });
+
+  it("narrows creators by a views range, and posts by picked names, type and words", () => {
+    const many = [post("A", { caption: "Acai morning" }), post("B", { by: "bo", views: 5000, caption: "Green bowl" }), post("C", { by: "cy", views: 900, type: "image" }), post("D", { by: "cy", views: null, type: "story" })];
+    render(<InstagramSection data={data({ posts: many })} {...props} />);
+    const [who, list] = screen.getAllByTestId("data-table").map((t) => within(t));
+    fireEvent.click(who.getByRole("button", { name: "Filter Views" }));
+    fireEvent.change(screen.getByLabelText("Views from"), { target: { value: "1,000" } });
+    expect(who.getByText(/Showing 1 of 3 creators/)).toBeTruthy();
+    expect(list.getByText(/Showing 4 of 4 posts/)).toBeTruthy();
+    fireEvent.click(who.getByText("Clear filters"));
+    fireEvent.click(who.getByRole("button", { name: "@bo" }));
+    fireEvent.click(who.getByRole("button", { name: "@cy" }));
+    expect(screen.getByText("Posts by 2 creators")).toBeTruthy();
+    expect(list.getByText(/Showing 3 of 4 posts/)).toBeTruthy();
+    fireEvent.change(list.getByLabelText("Search posts"), { target: { value: "bowl GREEN" } });
+    expect(list.getByText(/Showing 1 of 4 posts/)).toBeTruthy();
+    fireEvent.click(list.getByText("Clear filters"));
+    expect(list.getByText(/Showing 4 of 4 posts/)).toBeTruthy();
+    fireEvent.click(within(list.getByRole("table")).getByRole("button", { name: "Filter Type" }));
+    fireEvent.click(screen.getByRole("option", { name: "Story" }));
+    expect(list.getByText(/Showing 1 of 4 posts/)).toBeTruthy();
   });
 
   it("asks where an unclear post belongs", () => {

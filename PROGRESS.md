@@ -4,7 +4,7 @@ Our own job reads Instagram twice a day, places each post at a store and feeds t
 
 Live the same evening: 84 posts since May loaded without telling Slack, and the Instagram goals added (Austin monthly from December, the example; Houston quarterly from January). The page is reached from the link on each Instagram and review goal, not the project switcher, and Goals & bonus names the current month instead of "Now".
 
-Reviews can be searched by text and filtered by any mix of stars. The old tracker's 32 expired stories and its month-end numbers are loaded as well, so the page's "All" view covers everything the tracker had.
+Reviews can be searched by text and filtered by any mix of stars. The creators and posts tables filter by name, type, store and views/likes/posts ranges, and posts have a text search; the shared console table gained the range filter, the search box and, on a phone, a Filters panel over its cards. The old tracker's 32 expired stories and its month-end numbers are loaded as well, so the page's "All" view covers everything the tracker had.
 
 ## 2026-12-30 — No more "you made a task" message (Issue #674)
 

@@ -15,6 +15,14 @@ describe("filterTextOrMulti", () => {
     expect(filterTextOrMulti("DD *DOORDASH", "door")).toBe(true);
     expect(filterTextOrMulti("DD *DOORDASH", "UBER")).toBe(false);
   });
+
+  it("range includes both ends, can be open, and never matches a blank", () => {
+    expect(filterTextOrMulti(1000, { min: 1000, max: 2000 })).toBe(true);
+    expect(filterTextOrMulti(2001, { min: 1000, max: 2000 })).toBe(false);
+    expect(filterTextOrMulti(0, { max: 5 })).toBe(true);
+    expect(filterTextOrMulti(null, { max: 5 })).toBe(false);
+    expect(filterTextOrMulti(null, {})).toBe(true);
+  });
 });
 
 describe("facetedMultiOptions", () => {

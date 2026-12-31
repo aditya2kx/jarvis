@@ -1487,8 +1487,8 @@ function GoalsScreen({ data, onData }: { data: GoalsView; onData: (v: GoalsView)
               </Button>
             </div>
           )}
-          <div className="flex w-full gap-2 sm:ml-auto sm:w-auto">
-            <FilterSelect label="Period" value={view} options={[{ id: "now", label: "Now" }, ...monthsAhead(TODAY, 3).map((p) => ({ id: p, label: periodLabel(p) })), ...pastPeriods.map((p) => ({ id: p, label: periodLabel(p) }))]} onChange={(v) => { setView(v); setOpenKey(null); }} />
+          <div className="flex w-full flex-wrap gap-2 sm:ml-auto sm:w-auto">
+            <FilterSelect label="Period" value={view} options={[{ id: "now", label: `${periodLabel(TODAY.slice(0, 7))} (Current)` }, ...monthsAhead(TODAY, 3).map((p) => ({ id: p, label: periodLabel(p) })), ...pastPeriods.map((p) => ({ id: p, label: periodLabel(p) }))]} onChange={(v) => { setView(v); setOpenKey(null); }} />
             {data.me.owner && <FilterSelect
               label="Preview as"
               value={as}
@@ -1521,7 +1521,7 @@ function GoalsScreen({ data, onData }: { data: GoalsView; onData: (v: GoalsView)
             )}
             {viewer.owner && (
               <>
-                {/* "Now" lists everything waiting; a chosen month lists only its own, and an upcoming one has nothing yet. */}
+                {/* The current month lists everything waiting; a chosen month lists only its own, and an upcoming one has nothing yet. */}
                 {!isAhead(month) && <NeedsYou
                   reviews={reviews.filter((r) => inFilter(r.goal) && (view === "now" || periodOf(r.goal.cadence, r.month) === view))}
                   ready={ready.filter((b) => shownPeople.has(b.person) && (view === "now" || b.period === view))}

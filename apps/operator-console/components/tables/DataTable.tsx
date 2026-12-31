@@ -32,6 +32,7 @@ import {
   CheckIcon,
   ArrowUpDownIcon,
   LayoutListIcon,
+  ListFilterIcon,
   Table2Icon,
 } from "lucide-react";
 import { Popover } from "@base-ui/react/popover";
@@ -62,7 +63,11 @@ import { OK_BADGE_CLASS, runTone, WARN_BADGE_CLASS } from "@/lib/run-status";
 import {
   facetedMultiOptions,
   filterTextOrMulti,
+  hasWords,
+  isFilterSet,
+  isRange,
   type FilterGroup,
+  type RangeFilter,
 } from "@/lib/tables/column-filter";
 import {
   accumulateDomPinOffsets,
@@ -115,8 +120,8 @@ declare module "@tanstack/react-table" {
     format?: ColumnFormat;
     /** When DataTable `enableColumnFilters`, show a filter under the header. */
     filterable?: boolean;
-    /** text (default) or multi-select checkboxes for categorical columns. */
-    filterVariant?: "text" | "multi";
+    /** text (default), multi-select checkboxes for categorical columns, or from/to for numbers. */
+    filterVariant?: "text" | "multi" | "range";
     /** Multi-select choices are groups of the cell value (`month`: an ISO date's YYYY-MM). */
     filterGroup?: FilterGroup;
     /** Allow multi-line cell text (overrides table `whitespace-nowrap`). */
@@ -361,13 +366,7 @@ export function MultiSelectFilter({
         type="button"
         onClick={(e) => e.stopPropagation()}
         aria-label={`Filter ${label}`}
-        className={cn(
-          "flex h-7 w-full min-w-0 items-center justify-between gap-1 rounded-md border px-2 text-left text-xs font-normal outline-none transition-colors max-md:h-9 max-md:min-w-24 max-md:text-sm",
-          "focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40",
-          active
-            ? "border-primary/50 bg-primary/10 text-foreground"
-            : "border-border bg-background text-muted-foreground hover:bg-muted/60 hover:text-foreground",
-        )}
+        className={cn(FILTER_TRIGGER, filterTone(active))}
       >
         <span className="truncate">{displayLabel}</span>
         <ChevronDownIcon className="size-3.5 shrink-0 opacity-60" />
@@ -455,6 +454,132 @@ export function MultiSelectFilter({
         </Popover.Positioner>
       </Popover.Portal>
     </Popover.Root>
+  );
+}
+
+const FILTER_TRIGGER = "flex h-7 w-full min-w-0 items-center justify-between gap-1 rounded-md border px-2 text-left text-xs font-normal outline-none transition-colors max-md:h-9 max-md:min-w-24 max-md:text-sm focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40";
+const filterTone = (active: boolean) =>
+  active
+    ? "border-primary/50 bg-primary/10 text-foreground"
+    : "border-border bg-background text-muted-foreground hover:bg-muted/60 hover:text-foreground";
+
+const short = (v: number) => v.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 1 });
+function rangeLabel({ min, max }: RangeFilter): string {
+  if (min != null && max != null) return `${short(min)}–${short(max)}`;
+  if (min != null) return `${short(min)}+`;
+  if (max != null) return `Up to ${short(max)}`;
+  return "Any";
+}
+
+/** Compact trigger + from/to boxes; same look as the multi-select beside it. */
+export function RangeFilterControl({ label, value, onChange }: { label: string; value: RangeFilter; onChange: (next: RangeFilter | undefined) => void }) {
+  const active = isFilterSet(value);
+  const set = (end: "min" | "max", typed: string) => {
+    const digits = typed.replace(/\D/g, "");
+    const next = { ...value, [end]: digits ? Number(digits) : undefined };
+    onChange(isFilterSet(next) ? next : undefined);
+  };
+  return (
+    <Popover.Root>
+      <Popover.Trigger nativeButton type="button" aria-label={`Filter ${label}`} className={cn(FILTER_TRIGGER, filterTone(active))}>
+        <span className="truncate">{rangeLabel(value)}</span>
+        <ChevronDownIcon className="size-3.5 shrink-0 opacity-60" />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner side="bottom" align="start" sideOffset={4} className="z-50">
+          <Popover.Popup className="flex w-60 flex-col overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-lg outline-none">
+            <div className="flex items-center justify-between gap-2 border-b border-border px-2.5 py-2">
+              <span className="text-xs font-medium text-muted-foreground">{label}</span>
+              <button type="button" disabled={!active} onClick={() => onChange(undefined)} className="text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline disabled:opacity-40">
+                Clear
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2 p-2.5">
+              {(["min", "max"] as const).map((end) => (
+                <label key={end} className="flex flex-col gap-1 text-xs text-muted-foreground">
+                  {end === "min" ? "From" : "To"}
+                  <Input
+                    inputMode="numeric"
+                    aria-label={`${label} ${end === "min" ? "from" : "to"}`}
+                    placeholder="Any"
+                    value={value[end]?.toLocaleString("en-US") ?? ""}
+                    onChange={(e) => set(end, e.target.value)}
+                    className="h-9 px-2 tabular-nums max-md:h-11"
+                  />
+                </label>
+              ))}
+            </div>
+            {value.min != null && value.max != null && value.min > value.max ? (
+              <p role="status" className="px-2.5 pb-2.5 text-xs text-destructive">From is higher than To.</p>
+            ) : null}
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
+/** One column's filter: under its header in the table, in the Filters panel over phone cards. */
+function ColumnFilter<TData>({ column, options = [] }: { column: Column<TData, unknown>; options?: string[] }) {
+  const meta = column.columnDef.meta;
+  const label = String(column.columnDef.header);
+  const value = column.getFilterValue();
+  switch (meta?.filterVariant) {
+    case "multi":
+      return (
+        <MultiSelectFilter
+          columnId={column.id}
+          label={label}
+          options={options}
+          formatOption={meta.filterGroup === "month" ? (v) => formatBucket(`${v}-01`, "month") : undefined}
+          value={Array.isArray(value) ? (value as string[]) : []}
+          onChange={(next) => column.setFilterValue(next.length ? next : undefined)}
+        />
+      );
+    case "range":
+      return <RangeFilterControl label={label} value={isRange(value) ? value : {}} onChange={(next) => column.setFilterValue(next)} />;
+    case "text":
+    case undefined:
+      return (
+        <Input
+          value={String(value ?? "")}
+          onChange={(e) => column.setFilterValue(e.target.value)}
+          onClick={(e) => e.stopPropagation()}
+          placeholder="Filter…"
+          data-compact
+          className="h-7 w-full min-w-0 px-2 text-xs font-normal max-md:h-9"
+          aria-label={`Filter ${label}`}
+        />
+      );
+    default: {
+      const never: never = meta!.filterVariant as never;
+      return never;
+    }
+  }
+}
+
+/** Cards have no headers to hold the filters, so a phone gets them in a panel above. */
+function PhoneFilters<TData>({ columns, options }: { columns: Column<TData, unknown>[]; options: Map<string, string[]> }) {
+  const [open, setOpen] = useState(false);
+  const set = columns.filter((c) => isFilterSet(c.getFilterValue())).length;
+  return (
+    <div className="flex flex-col gap-2 md:hidden">
+      <Button type="button" variant="outline" aria-expanded={open} onClick={() => setOpen(!open)} className="min-h-11 justify-start">
+        <ListFilterIcon aria-hidden className="size-4" />
+        {set ? `Filters (${set})` : "Filters"}
+        <ChevronDownIcon aria-hidden className={cn("ml-auto size-4 transition-transform", open && "rotate-180")} />
+      </Button>
+      {open ? (
+        <div className="grid grid-cols-2 gap-3 rounded-xl border border-border p-3">
+          {columns.map((c) => (
+            <div key={c.id} className="flex min-w-0 flex-col gap-1">
+              <span className="text-xs text-muted-foreground">{columnLabel(c)}</span>
+              <ColumnFilter column={c} options={options.get(c.id)} />
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -580,12 +705,10 @@ function PhoneToolbar<TData>({
 function PhoneCards<TData>({
   table,
   rowClassName,
-  filterHint,
   firstRows,
 }: {
   table: TanTable<TData>;
   rowClassName: (row: TData) => string | undefined;
-  filterHint: boolean;
   firstRows: number;
 }) {
   const [limit, setLimit] = useState(Math.min(firstRows, PHONE_PAGE));
@@ -603,9 +726,6 @@ function PhoneCards<TData>({
 
   return (
     <div className="flex flex-col gap-2 md:hidden" data-testid="data-table-cards">
-      {filterHint ? (
-        <p className="text-xs text-muted-foreground">Column filters stay applied here; switch to Table to change them.</p>
-      ) : null}
       <ul className="flex flex-col gap-2">
         {shown.map((row) => {
           const cells = row.getVisibleCells();
@@ -691,6 +811,10 @@ export function DataTable<TData>({
   initialSorting = [],
   rowHighlight,
   enableColumnFilters = false,
+  filters,
+  onFiltersChange,
+  noun,
+  search,
   onFilteredRowsChange,
   getRowId,
   firstRows = TABLE_PAGE,
@@ -706,6 +830,13 @@ export function DataTable<TData>({
     | { accessorKey: string; equals: string; className: string }[];
   /** Per-column text filters under headers (Accounting transactions, etc.). */
   enableColumnFilters?: boolean;
+  /** Column filters held by the page, for when something outside the table sets one too. */
+  filters?: ColumnFiltersState;
+  onFiltersChange?: (next: ColumnFiltersState) => void;
+  /** What the rows are ("posts"), for the count over a filtered table. Without it the count is Accounting's, money included. */
+  noun?: string;
+  /** Free-text search over the rows, on top of the column filters. */
+  search?: { label: string; text: (row: TData) => string };
   /** Fired when the filtered (visible) row set changes — used by Accounting KPIs. */
   onFilteredRowsChange?: (rows: TData[]) => void;
   /** Stable row id (Accounting: transaction_id). Omit to use TanStack index default. */
@@ -728,7 +859,15 @@ export function DataTable<TData>({
   // Optional `enableColumnFilters` adds per-column text filters for dense
   // ledgers (Accounting) without replacing page-level FilterSelect controls.
   const [sorting, setSorting] = useState<SortingState>(initialSorting);
-  const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
+  const [ownFilters, setOwnFilters] = useState<ColumnFiltersState>([]);
+  const columnFilters = filters ?? ownFilters;
+  const setColumnFilters = onFiltersChange ?? setOwnFilters;
+  const [typed, setTyped] = useState("");
+  const searchText = search?.text;
+  const rowsIn = useMemo(
+    () => (searchText && typed.trim() ? data.filter((r) => hasWords(searchText(r), typed)) : data),
+    [data, searchText, typed],
+  );
   const [rowLimit, setRowLimit] = useState(firstRows);
 
   const filterGroups = useMemo(() => {
@@ -742,7 +881,7 @@ export function DataTable<TData>({
   }, [columns]);
 
   const table = useReactTable({
-    data,
+    data: rowsIn,
     columns,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
@@ -753,7 +892,7 @@ export function DataTable<TData>({
     state: { columnPinning, sorting, columnFilters },
     onColumnPinningChange: () => {},
     onSortingChange: setSorting,
-    onColumnFiltersChange: setColumnFilters,
+    onColumnFiltersChange: (next) => setColumnFilters(typeof next === "function" ? next(columnFilters) : next),
     enableColumnFilters,
     defaultColumn: {
       filterFn: (row, id, value) => filterIncludesString(row, id, value, filterGroups),
@@ -765,21 +904,17 @@ export function DataTable<TData>({
     return table.getFilteredRowModel().rows.map((r) => r.original);
     // Prefer data/filters/sorting over `table` identity (new every render).
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional deps
-  }, [columnFilters, data, enableColumnFilters, sorting]);
+  }, [columnFilters, rowsIn, enableColumnFilters, sorting]);
   const filteredCount = filteredRows.length;
   const filterActive =
-    enableColumnFilters &&
-    columnFilters.some((f) => {
-      if (Array.isArray(f.value)) return f.value.length > 0;
-      return String(f.value ?? "").trim().length > 0;
-    });
+    (enableColumnFilters && columnFilters.some((f) => isFilterSet(f.value))) || Boolean(typed.trim());
 
   useEffect(() => {
     onFilteredRowsChange?.(filteredRows);
   }, [filteredRows, onFilteredRowsChange]);
 
   const filteredSpendEarned = useMemo(() => {
-    if (!enableColumnFilters) return null;
+    if (!enableColumnFilters || noun) return null;
     let spend = 0;
     let earned = 0;
     let estSpend = 0;
@@ -806,7 +941,7 @@ export function DataTable<TData>({
       }
     }
     return { spend, earned, estSpend, estEarned };
-  }, [enableColumnFilters, filteredRows]);
+  }, [enableColumnFilters, filteredRows, noun]);
 
   const multiOptionsByCol = useMemo(() => {
     const map = new Map<string, string[]>();
@@ -848,7 +983,7 @@ export function DataTable<TData>({
       next.push(f);
     }
     if (changed) setColumnFilters(next);
-  }, [columnFilters, enableColumnFilters, multiOptionsByCol]);
+  }, [columnFilters, enableColumnFilters, multiOptionsByCol, setColumnFilters]);
   function rowClassName(row: TData): string | undefined {
     if (!rowHighlight) return undefined;
     const rules = Array.isArray(rowHighlight) ? rowHighlight : [rowHighlight];
@@ -969,6 +1104,7 @@ export function DataTable<TData>({
     return Boolean(meta?.maxWidth != null || meta?.width != null);
   });
   const [phoneView, setPhoneView] = useState(phoneStart);
+  const filterable = enableColumnFilters ? table.getAllLeafColumns().filter((c) => c.getCanFilter() && c.columnDef.meta?.filterable !== false) : [];
 
   return (
     // Frozen cells and the sticky header need an opaque fill that matches what's behind the
@@ -977,9 +1113,12 @@ export function DataTable<TData>({
       className="flex flex-col gap-2 [--table-bg:var(--background)] in-data-[slot=card]:[--table-bg:var(--card)]"
       data-testid="data-table"
     >
+      {search ? (
+        <Input type="search" aria-label={search.label} placeholder={search.label} value={typed} onChange={(e) => setTyped(e.target.value)} className="min-h-11 md:min-h-9 md:max-w-xs" />
+      ) : null}
       {enableColumnFilters ? (
         <p className="text-xs text-muted-foreground">
-          Showing {filteredCount.toLocaleString()} of {data.length.toLocaleString()} transactions
+          Showing {filteredCount.toLocaleString()} of {data.length.toLocaleString()} {noun ?? "transactions"}
           {filterActive ? " (filtered)" : ""}
           {filteredSpendEarned
             ? ` · spend ${formatDollars(filteredSpendEarned.spend)} · earned ${formatDollars(filteredSpendEarned.earned)}`
@@ -990,8 +1129,8 @@ export function DataTable<TData>({
           {filterActive ? (
             <button
               type="button"
-              className="ml-2 underline hover:text-foreground"
-              onClick={() => setColumnFilters([])}
+              className="ml-2 underline hover:text-foreground max-md:min-h-9"
+              onClick={() => { setColumnFilters([]); setTyped(""); }}
             >
               Clear filters
             </button>
@@ -1006,11 +1145,11 @@ export function DataTable<TData>({
         setView={setPhoneView}
         scrollable={!(atStart && atEnd)}
       />
+      {phoneView === "cards" && filterable.length ? <PhoneFilters columns={filterable} options={multiOptionsByCol} /> : null}
       {phoneView === "cards" ? (
         <PhoneCards
           table={table}
           rowClassName={rowClassName}
-          filterHint={enableColumnFilters}
           firstRows={firstRows}
         />
       ) : null}
@@ -1100,36 +1239,7 @@ export function DataTable<TData>({
                           flexRender(header.column.columnDef.header, header.getContext())
                         )}
                         {showFilter ? (
-                          meta?.filterVariant === "multi" ? (
-                            <MultiSelectFilter
-                              columnId={header.column.id}
-                              label={String(header.column.columnDef.header)}
-                              options={multiOptionsByCol.get(header.column.id) || []}
-                              formatOption={
-                                meta?.filterGroup === "month"
-                                  ? (v) => formatBucket(`${v}-01`, "month")
-                                  : undefined
-                              }
-                              value={
-                                Array.isArray(header.column.getFilterValue())
-                                  ? (header.column.getFilterValue() as string[])
-                                  : []
-                              }
-                              onChange={(next) =>
-                                header.column.setFilterValue(next.length ? next : undefined)
-                              }
-                            />
-                          ) : (
-                            <Input
-                              value={String(header.column.getFilterValue() ?? "")}
-                              onChange={(e) => header.column.setFilterValue(e.target.value)}
-                              onClick={(e) => e.stopPropagation()}
-                              placeholder="Filter…"
-                              data-compact
-                              className="h-7 w-full min-w-0 px-2 text-xs font-normal max-md:h-9"
-                              aria-label={`Filter ${String(header.column.columnDef.header)}`}
-                            />
-                          )
+                          <ColumnFilter column={header.column} options={multiOptionsByCol.get(header.column.id)} />
                         ) : null}
                       </div>
                     </TableHead>

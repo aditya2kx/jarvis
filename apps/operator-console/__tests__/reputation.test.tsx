@@ -28,7 +28,7 @@ afterEach(cleanup);
 describe("numbers", () => {
   it("ranks creators by views and leaves Palmetto out", () => {
     const got = creators([post("1"), post("2", { views: 50 }), post("3", { by: "bo", views: 55 }), post("4", { by: "palmettosuperfoods", own: true, views: 999 })]);
-    expect(got.map((c) => [c.by, c.posts, c.views, c.best.id])).toEqual([["ana", 2, 60, "2"], ["bo", 1, 55, "3"]]);
+    expect(got.map((c) => [c.by, c.posts, c.views])).toEqual([["ana", 2, 60], ["bo", 1, 55]]);
   });
   it("compares collab reels only with enough of both", () => {
     const five = (collab: boolean, views: number) => Array.from({ length: 5 }, (_, i) => post(`${collab}${i}`, { collab, views }));
@@ -64,6 +64,40 @@ describe("Instagram", () => {
     expect(screen.getAllByText("@zed").length).toBeGreaterThan(0);
   });
 
+  it("narrows creators by a views range, and posts by picked names, type and words", () => {
+    const many = [post("A", { caption: "Acai morning" }), post("B", { by: "bo", views: 5000, caption: "Green bowl" }), post("C", { by: "cy", views: 900, type: "image" }), post("D", { by: "cy", views: null, type: "story" })];
+    render(<InstagramSection data={data({ posts: many })} {...props} />);
+    const [who, list] = screen.getAllByTestId("data-table").map((t) => within(t));
+    fireEvent.click(who.getByRole("button", { name: "Filter Views" }));
+    fireEvent.change(screen.getByLabelText("Views from"), { target: { value: "1,000" } });
+    expect(who.getByText(/Showing 1 of 3 creators/)).toBeTruthy();
+    expect(list.getByText(/Showing 4 of 4 posts/)).toBeTruthy();
+    fireEvent.click(who.getByText("Clear filters"));
+    fireEvent.click(who.getByRole("button", { name: "@bo" }));
+    fireEvent.click(who.getByRole("button", { name: "@cy" }));
+    expect(screen.getByText("Posts by 2 creators")).toBeTruthy();
+    expect(list.getByText(/Showing 3 of 4 posts/)).toBeTruthy();
+    fireEvent.change(list.getByLabelText("Search posts"), { target: { value: "bowl GREEN" } });
+    expect(list.getByText(/Showing 1 of 4 posts/)).toBeTruthy();
+    fireEvent.click(list.getByText("Clear filters"));
+    expect(list.getByText(/Showing 4 of 4 posts/)).toBeTruthy();
+    fireEvent.click(within(list.getByRole("table")).getByRole("button", { name: "Filter Type" }));
+    fireEvent.click(screen.getByRole("option", { name: "Story" }));
+    expect(list.getByText(/Showing 1 of 4 posts/)).toBeTruthy();
+  });
+
+  it("keeps a picked creator when the Period leaves their posts out, and clears back", () => {
+    const d = data({ posts: [post("A"), post("B", { by: "bo", day: "2026-06-05" }), post("C", { day: "2026-06-06" })] });
+    const { rerender } = render(<InstagramSection data={d} {...props} win={{ ...win, start: "2026-06-01" }} />);
+    const list = () => within(screen.getAllByTestId("data-table")[1]);
+    fireEvent.click(screen.getByRole("button", { name: "@bo" }));
+    expect(list().getByText(/Showing 1 of 3 posts/)).toBeTruthy();
+    rerender(<InstagramSection data={d} {...props} />);
+    expect(list().getByText(/Showing 0 of 1 posts/)).toBeTruthy();
+    fireEvent.click(list().getByText("Clear filters"));
+    expect(list().getByText(/Showing 1 of 1 posts/)).toBeTruthy();
+  });
+
   it("asks where an unclear post belongs", () => {
     render(<InstagramSection data={data({ posts: [post("Q", { check: "Two cities in the caption", stores: [] })] })} {...props} />);
     fireEvent.click(screen.getByRole("button", { name: "Houston" }));
@@ -81,5 +115,19 @@ describe("Reviews", () => {
     fireEvent.change(screen.getByLabelText("What we'll change"), { target: { value: "Greet at the door" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(act.note).toHaveBeenCalledWith("2", "Greet at the door"));
+  });
+
+  it("narrows by stars and words together, and shows all again", () => {
+    render(<ReviewsSection data={data({ reviews: [review("1"), review("2", { rating: 4, comment: "Slow line, great bowl" }), review("3", { rating: 2, comment: "Slow and pricey" })] })} {...props} />);
+    fireEvent.change(screen.getByLabelText("Search reviews"), { target: { value: "SLOW" } });
+    expect(screen.getByText("2 of 3")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Filter Stars" }));
+    fireEvent.click(screen.getByRole("option", { name: "2 stars" }));
+    expect(screen.queryByText("Slow and pricey")).toBeNull();
+    expect(screen.getByText("Slow line, great bowl")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Search reviews"), { target: { value: "pricey" } });
+    fireEvent.click(screen.getByText("Show all"));
+    expect(screen.getByText("Lovely")).toBeTruthy();
+    expect(screen.getByText("Slow and pricey")).toBeTruthy();
   });
 });

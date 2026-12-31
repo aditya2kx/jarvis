@@ -1,8 +1,8 @@
 "use client";
 
 import { useMemo, useState, type FormEvent } from "react";
-import { ExternalLink, X } from "lucide-react";
-import type { ColumnDef } from "@tanstack/react-table";
+import { ExternalLink } from "lucide-react";
+import type { ColumnDef, ColumnFiltersState } from "@tanstack/react-table";
 import { addPostAction, setPostStoreAction, undoPostAction } from "@/app/reputation/actions";
 import { BarChartCard } from "@/components/charts/BarChartCard";
 import { StatGrid } from "@/components/kpi/StatGrid";
@@ -29,6 +29,11 @@ const ANSWERS: { value: string; label: string; stores: StoreId[] }[] = [
 ];
 const answerOf = (stores: StoreId[]) => (stores.length > 1 ? "both" : stores[0] ?? "neither");
 
+/** A post with the words its Type and Store columns show, which is what their filters list. */
+type Row = Post & { kind: string; store: string };
+const toRow = (p: Post): Row => ({ ...p, kind: typeOf(p), store: ANSWERS.find((a) => a.value === answerOf(p.stores))!.label });
+const SEARCH = { label: "Search posts", text: (p: Row) => `${p.by} ${p.caption}` };
+
 function AddPost({ busy, onAdd }: { busy: boolean; onAdd: (url: string) => Promise<boolean> }) {
   const [url, setUrl] = useState("");
   const submit = async (e: FormEvent) => {
@@ -45,7 +50,7 @@ function AddPost({ busy, onAdd }: { busy: boolean; onAdd: (url: string) => Promi
 
 export function InstagramSection({ data, win, grain, today }: { data: Reputation; win: DateWindow; grain: Grain; today: string }) {
   const [from, setFrom] = useState<From>("creators");
-  const [creator, setCreator] = useState<string | null>(null);
+  const [filters, setFilters] = useState<ColumnFiltersState>([]);
   const [added, setAdded] = useState<string | null>(null);
   const { isPending, stage, run } = useConsoleAction();
 
@@ -54,8 +59,15 @@ export function InstagramSection({ data, win, grain, today }: { data: Reputation
   const mine = sure.filter((p) => within(win, p.day) && isFrom(p, from));
   // What was just added shows whatever the filters are, and first, so whoever added it sees it land.
   const list = sure
-    .filter((p) => p.id === added || (within(win, p.day) && (creator ? p.by === creator : isFrom(p, from))))
-    .sort((a, b) => Number(b.id === added) - Number(a.id === added));
+    .filter((p) => p.id === added || (within(win, p.day) && isFrom(p, from)))
+    .sort((a, b) => Number(b.id === added) - Number(a.id === added))
+    .map(toRow);
+  // Tapping names above fills the posts table's own Creator filter, so there is one list of picked creators.
+  const picked = (filters.find((f) => f.id === "by")?.value as string[] | undefined) ?? [];
+  const toggle = (by: string) => {
+    const next = picked.includes(by) ? picked.filter((x) => x !== by) : [...picked, by];
+    setFilters([...filters.filter((f) => f.id !== "by"), ...(next.length ? [{ id: "by", value: next }] : [])]);
+  };
   const totals = postTotals(mine);
   const ranked = creators(mine);
   const lift = collabLift(sure);
@@ -67,33 +79,27 @@ export function InstagramSection({ data, win, grain, today }: { data: Reputation
   };
   const add = async (url: string) => {
     const ack = await run(() => addPostAction(url), { saving: "Reading the post from Instagram. This can take a minute." });
-    if (ack.ok && ack.data) setAdded(ack.data.id);
+    if (ack.ok && ack.data) { setAdded(ack.data.id); setFilters([]); }
     return ack.ok;
   };
 
   const creatorColumns: ColumnDef<Creator>[] = [
     {
-      id: "creator", header: "Creator", accessorFn: (c) => c.by.toLowerCase(), meta: { width: 190 },
+      accessorKey: "by", header: "Creator", meta: { width: 220, filterVariant: "multi" },
       cell: ({ row: { original: c } }) => (
-        <button type="button" aria-pressed={creator === c.by} onClick={() => setCreator(creator === c.by ? null : c.by)} className="min-h-9 max-w-full truncate rounded-md text-left font-medium text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11">
+        <button type="button" aria-pressed={picked.includes(c.by)} onClick={() => toggle(c.by)} className="min-h-9 max-w-full truncate rounded-md text-left font-medium text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring aria-pressed:underline max-md:min-h-11">
           @{c.by}
         </button>
       ),
     },
-    { accessorKey: "views", header: "Views", meta: { format: { kind: "number" }, width: 90 } },
-    { accessorKey: "likes", header: "Likes", meta: { format: { kind: "number" }, width: 90 } },
-    { accessorKey: "posts", header: "Posts", meta: { format: { kind: "number" }, width: 80 } },
-    {
-      id: "best", header: "Best post", enableSorting: false, meta: { width: 130 },
-      cell: ({ row: { original: { best } } }) => best.url ? (
-        <a href={best.url} target="_blank" rel="noreferrer" className="inline-flex min-h-9 items-center gap-1 text-primary hover:underline max-md:min-h-11">{typeOf(best)}, {day(best.day)} <ExternalLink aria-hidden className="size-3.5" /></a>
-      ) : `${typeOf(best)}, ${day(best.day)}`,
-    },
+    { accessorKey: "views", header: "Views", meta: { format: { kind: "number" }, width: 110, filterVariant: "range" } },
+    { accessorKey: "likes", header: "Likes", meta: { format: { kind: "number" }, width: 110, filterVariant: "range" } },
+    { accessorKey: "posts", header: "Posts", meta: { format: { kind: "number" }, width: 100, filterVariant: "range" } },
   ];
 
-  const columns: ColumnDef<Post>[] = [
+  const columns: ColumnDef<Row>[] = [
     {
-      id: "post", header: "Post", accessorFn: (p) => p.by.toLowerCase(), meta: { width: 280, wrap: true },
+      accessorKey: "by", header: "Creator", meta: { width: 280, wrap: true, filterVariant: "multi" },
       cell: ({ row: { original: p } }) => {
         const body = (
           <>
@@ -112,16 +118,16 @@ export function InstagramSection({ data, win, grain, today }: { data: Reputation
         return p.url ? <a href={p.url} target="_blank" rel="noreferrer" title="Open in Instagram" className={look}>{body}</a> : <span className={look}>{body}</span>;
       },
     },
-    { accessorKey: "views", header: "Views", meta: { format: { kind: "number" }, width: 90 } },
-    { accessorKey: "likes", header: "Likes", meta: { format: { kind: "number" }, width: 90 } },
-    { accessorKey: "day", header: "Date", meta: { format: { kind: "date" }, width: 90 } },
-    { id: "type", header: "Type", accessorFn: typeOf, meta: { width: 90 } },
+    { accessorKey: "views", header: "Views", meta: { format: { kind: "number" }, width: 110, filterVariant: "range" } },
+    { accessorKey: "likes", header: "Likes", meta: { format: { kind: "number" }, width: 110, filterVariant: "range" } },
+    { accessorKey: "day", header: "Date", meta: { format: { kind: "date" }, width: 90, filterable: false } },
+    { accessorKey: "kind", header: "Type", meta: { width: 110, filterVariant: "multi" } },
     {
-      id: "store", header: "Store", accessorFn: (p) => answerOf(p.stores), enableSorting: false, meta: { width: 130 },
+      accessorKey: "store", header: "Store", enableSorting: false, meta: { width: 130, filterVariant: "multi" },
       cell: ({ row: { original: p } }) => (
         <Select value={answerOf(p.stores)} onValueChange={(v) => { if (v && v !== answerOf(p.stores)) setStore(p, String(v)); }} disabled={isPending}>
           <SelectTrigger aria-label={`Store for the post by ${p.by}`} title={p.set_by ? "Picked by a person" : `Picked automatically: ${p.why}`} className="min-h-9 w-28 max-md:min-h-11">
-            <SelectValue>{ANSWERS.find((a) => a.value === answerOf(p.stores))!.label}</SelectValue>
+            <SelectValue>{p.store}</SelectValue>
           </SelectTrigger>
           <SelectContent>{ANSWERS.map((a) => <SelectItem key={a.value} value={a.value}>{a.label}</SelectItem>)}</SelectContent>
         </Select>
@@ -132,7 +138,7 @@ export function InstagramSection({ data, win, grain, today }: { data: Reputation
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Pills label="Posts from" value={from} onChange={(v) => { setFrom(v); setCreator(null); }} options={FROM} />
+        <Pills label="Posts from" value={from} onChange={(v) => { setFrom(v); setFilters([]); }} options={FROM} />
         {from !== "creators" ? <span className="text-xs text-muted-foreground">Palmetto&apos;s own posts don&apos;t count toward the goals.</span> : null}
       </div>
       <StatGrid stats={[
@@ -166,24 +172,19 @@ export function InstagramSection({ data, win, grain, today }: { data: Reputation
       ) : null}
       {ranked.length ? (
         <>
-          <Heading note={lift && lift >= 1.2 ? `Reels shared with Palmetto as a collab get about ${lift.toFixed(1)} times the views. Ask for it when you invite someone back.` : "Most views first. Tap a name to see their posts."}>Who brings the most views</Heading>
-          <DataTable columns={creatorColumns} data={ranked} firstRows={FIRST} getRowId={(c) => c.by} />
+          <Heading note={lift && lift >= 1.2 ? `Tap names to see their posts below. Reels shared with Palmetto as a collab get about ${lift.toFixed(1)} times the views. Ask for it when you invite someone back.` : "Tap names to see their posts below."}>Who brings the most views</Heading>
+          <DataTable columns={creatorColumns} data={ranked} firstRows={FIRST} enableColumnFilters noun="creators" getRowId={(c) => c.by} />
         </>
       ) : null}
       <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
         <div className="flex min-h-9 flex-wrap items-center gap-2">
-          <h3 className="text-sm font-semibold">{creator ? `Posts by @${creator}` : "Posts"}</h3>
-          {creator ? (
-            <>
-              <Button variant="outline" size="sm" className="max-md:min-h-11" nativeButton={false} render={<a href={`https://www.instagram.com/${creator}/`} target="_blank" rel="noreferrer" />}>Profile <ExternalLink aria-hidden className="size-3.5" /></Button>
-              <Button variant="ghost" size="sm" className="max-md:min-h-11" onClick={() => setCreator(null)}><X aria-hidden className="size-4" />Show all</Button>
-            </>
-          ) : null}
+          <h3 className="text-sm font-semibold">{picked.length === 1 ? `Posts by @${picked[0]}` : picked.length ? `Posts by ${picked.length} creators` : "Posts"}</h3>
+          {picked.length === 1 ? <Button variant="outline" size="sm" className="max-md:min-h-11" nativeButton={false} render={<a href={`https://www.instagram.com/${picked[0]}/`} target="_blank" rel="noreferrer" />}>Profile <ExternalLink aria-hidden className="size-3.5" /></Button> : null}
         </div>
         <AddPost busy={isPending} onAdd={add} />
       </div>
       {isPending && stage ? <p role="status" className="text-sm text-muted-foreground">{stage}</p> : null}
-      {list.length ? <DataTable key={creator ?? from} columns={columns} data={list} firstRows={FIRST} phoneStart="cards" getRowId={(p) => p.id} /> : <Quiet>No posts in this period. Pick a longer one to see earlier ones.</Quiet>}
+      {list.length ? <DataTable key={`${from} ${added}`} columns={columns} data={list} firstRows={FIRST} enableColumnFilters filters={filters} onFiltersChange={setFilters} noun="posts" search={SEARCH} phoneStart="cards" getRowId={(p) => p.id} /> : <Quiet>No posts in this period. Pick a longer one to see earlier ones.</Quiet>}
     </>
   );
 }

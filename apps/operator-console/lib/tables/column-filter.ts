@@ -9,6 +9,23 @@ export function groupValue(value: unknown, group?: FilterGroup): string {
   return group === "month" && ISO_DATE.test(cell) ? cell.slice(0, 7) : cell;
 }
 
+/** From / to on a number column; either end can be left open. */
+export type RangeFilter = { min?: number; max?: number };
+export const isRange = (v: unknown): v is RangeFilter => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** Whether a column filter narrows anything. */
+export function isFilterSet(v: unknown): boolean {
+  if (Array.isArray(v)) return v.length > 0;
+  if (isRange(v)) return v.min != null || v.max != null;
+  return String(v ?? "").trim().length > 0;
+}
+
+/** Every word typed is somewhere in the text, in any order. */
+export function hasWords(text: string, typed: string): boolean {
+  const all = text.toLowerCase();
+  return typed.toLowerCase().split(/\s+/).every((w) => all.includes(w));
+}
+
 export function filterTextOrMulti(
   rowValue: unknown,
   filterValue: unknown,
@@ -17,6 +34,12 @@ export function filterTextOrMulti(
   if (Array.isArray(filterValue)) {
     if (!filterValue.length) return true;
     return filterValue.map(String).includes(groupValue(rowValue, group));
+  }
+  if (isRange(filterValue)) {
+    if (!isFilterSet(filterValue)) return true;
+    // A blank cell is unknown, not zero, so no range includes it.
+    if (typeof rowValue !== "number") return false;
+    return rowValue >= (filterValue.min ?? -Infinity) && rowValue <= (filterValue.max ?? Infinity);
   }
   const needle = String(filterValue ?? "")
     .trim()

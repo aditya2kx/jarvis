@@ -1,5 +1,6 @@
 import type { StoreId } from "@/lib/config/stores";
 import { enumerateBucketStarts, formatBucket, truncateToGrain, type DateWindow, type Grain } from "@/lib/filters/range";
+import { hasWords } from "@/lib/tables/column-filter";
 
 /** What Store Tasks holds about one store's Google reviews and Instagram posts (`/internal/stores/<s>/reputation`). */
 export type Kind = "reel" | "carousel" | "image" | "story";
@@ -40,15 +41,13 @@ export function postTotals(posts: Post[]) {
   return { posts: posts.length, creators: new Set(posts.filter((p) => !p.own).map((p) => p.by)).size, views: sum(posts.map((p) => p.views)), likes: sum(posts.map((p) => p.likes)) };
 }
 
-export interface Creator { by: string; posts: number; views: number; likes: number; best: Post }
+export interface Creator { by: string; posts: number; views: number; likes: number }
 /** Creators by the views their posts brought, likes deciding between equals. */
 export function creators(posts: Post[]): Creator[] {
   const by = new Map<string, Post[]>();
   for (const p of posts) if (!p.own) by.set(p.by, [...(by.get(p.by) ?? []), p]);
-  const reach = (p: Post) => (p.views ?? 0) + (p.likes ?? 0);
   return [...by].map(([name, ps]) => ({
     by: name, posts: ps.length, views: sum(ps.map((p) => p.views)), likes: sum(ps.map((p) => p.likes)),
-    best: ps.reduce((a, b) => (reach(b) > reach(a) ? b : a)),
   })).sort((a, b) => b.views - a.views || b.likes - a.likes || a.by.localeCompare(b.by));
 }
 
@@ -61,6 +60,11 @@ export function collabLift(posts: Post[]): number | null {
   return median(together) / median(alone);
 }
 
+/** The choices of the star filter, best first. */
+export const STARS = ["5 stars", "4 stars", "3 stars", "2 stars", "1 star"];
+export const starsOf = (r: Review) => (r.rating == null ? "" : STARS[5 - r.rating]);
+/** Every word typed is somewhere in the review, its writer's name or our note on it. */
+export const hasText = (r: Review, typed: string) => hasWords(`${r.comment} ${r.reviewer} ${r.note?.text ?? ""}`, typed);
 export const isLow = (r: Review) => r.rating != null && r.rating <= 3;
 
 const THEMES: { id: string; label: string; words: RegExp }[] = [

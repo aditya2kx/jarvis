@@ -32,7 +32,7 @@ export function SocialPostsEditor({ store, settings, slack }: { store: string; s
         </div>
         <label className="flex min-h-11 items-center gap-2 text-sm font-medium">
           <input type="checkbox" className="size-4 accent-primary" checked={form.managers} onChange={(e) => patch({ managers: e.target.checked })} />
-          Show managers the link to Reviews &amp; Instagram in the task app
+          Show managers the Reviews &amp; Instagram link on their goals in the task app
         </label>
         <div className="flex flex-wrap items-center gap-3">
           <Button type="button" className="min-h-11" disabled={isPending || JSON.stringify(form) === JSON.stringify(settings)} onClick={() => void run(() => saveSocialPostsAction(form))}>

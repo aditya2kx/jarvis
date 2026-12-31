@@ -304,7 +304,7 @@ Operator Console (`/reputation`); the rules agreed with the owner are in
   posted in the period; `reach` is the likes and views gained in it. A number Instagram hides is unknown, not zero.
 - **Slack:** the new posts of one check go out together, never Palmetto's own. Settings per store (`social_settings`, last 20 versions
   kept), changed in the console (`/automations/google-reviews`): `enabled`, the channel, and `managers`, which shows that
-  store's managers the link to the page in this app. They also need console access, limited to their store.
+  store's managers the link to the page on their Instagram and review goals. They also need console access, limited to their store.
 - **Cost:** each run has a spending cap and the job stops reading extras when Apify's month runs low. `python3 -m cloud.store_tasks.instagram_job
   --dry-run` shows what a check would save; `--links FILE` loads older posts without posting them.
 - **Alert:** `watch.py` messages the owner after 26 hours without a good read. Failures: `reason=instagram…`, `reason=social_link`, `reason=social_post`.

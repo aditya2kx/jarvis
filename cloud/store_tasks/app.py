@@ -422,9 +422,8 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
         stores = []
         if acct and acct.get("active", True):
             stores = [{"id": s, "name": tasks.store(s).name} for s in [acct["store"], *sorted(acct.get("also") or {})]]
-        page = insights_url(g.email)
         return jsonify(store=stores[0] if stores else None, stores=stores, projects=tracker.projects(g.email),
-                       **({"goals": True} if goals.allowed(g.email) else {}), **({"insights": page} if page else {}))
+                       **({"goals": True} if goals.allowed(g.email) else {}))
 
     @app.get("/v1/projects/<pid>")
     @person_required

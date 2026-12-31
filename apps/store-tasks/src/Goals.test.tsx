@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { GoalsPage } from "./Goals";
 import { goalsApi, type GoalsView } from "./goalsData";
 import type { Item } from "./goalRules";
@@ -23,6 +23,8 @@ const view = {
   comments: {}, awards: {}, payroll: {}, access: {}, access_history: [],
 } as unknown as GoalsView;
 
+afterEach(cleanup);
+
 beforeEach(() => {
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }));
   vi.spyOn(goalsApi, "view").mockResolvedValue(view);
@@ -41,4 +43,10 @@ it("lists each review once, newest first, and starts a long comment short", asyn
   expect(sheet.getByText("Show less")).toBeTruthy();
   fireEvent.click(sheet.getByText("Show all 8"));
   expect(titles()).toHaveLength(8);
+});
+
+it("names the current month in the period filter", async () => {
+  render(<GoalsPage signInError="" />);
+  const period = within(await screen.findByRole("combobox", { name: "Period" }));
+  expect(period.getAllByRole("option").map((o) => o.textContent)).toEqual(["January 2027 (Current)", "February 2027", "March 2027", "April 2027"]);
 });

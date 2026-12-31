@@ -3250,7 +3250,7 @@ people signed in before access was managed here and follow `CONSOLE_ACCESS_DEFAU
   `console_access_iap`). The runtime SA holds `roles/iap.admin` on this one IAP resource (granted
   by the deploy workflow). If that update fails the console grant still saves and the toast says
   so (log `console_access_iap_sync_failed`); fix with the `gcloud` commands below.
-- **People with nothing saved** follow `CONSOLE_ACCESS_DEFAULT` (`full`, the default, keeps the
+- **People with nothing saved** follow `CONSOLE_ACCESS_DEFAULT` (prod is `none` since 2026-12-31; `full`, the code's default, keeps the
   pre-#access behavior: everyone who can sign in sees everything; `none` = nothing until granted).
   They show as **Not set** on `/access`. Both env vars are runtime config:
   `gcloud run services update operator-console --region us-central1 --project jarvis-bhaga-prod --update-env-vars CONSOLE_ACCESS_DEFAULT=none`.
@@ -3508,7 +3508,7 @@ Project tasks need a due date: adding one without it, or clearing it, returns 40
 | Data | Firestore database `storetasks`; photos in `gs://jarvis-store-tasks-photos` |
 | Schedule | Cloud Scheduler `store-tasks-tick`, every 10 minutes → `POST /internal/tick` |
 | Google reviews | Cloud Run job `store-tasks-reviews`, every 15 minutes (Cloud Scheduler job of the same name), own identity `store-tasks-reviews@`: the only one here that can use the Google Business Profile grant (`google_business_adi_palmetto`) |
-| Instagram posts | Cloud Run job `store-tasks-instagram`, 7 AM and 7 PM (Cloud Scheduler job of the same name), own identity `store-tasks-instagram@`; reads through Apify (`store-tasks-apify-token`, account "jarvis" in Apify, free $5 a month) and Gemini. Run now: `gcloud run jobs execute store-tasks-instagram --region us-central1`. Details: `cloud/store_tasks/README.md` § Instagram posts |
+| Instagram posts | Cloud Run job `store-tasks-instagram`, 7 AM and 7 PM (Cloud Scheduler job of the same name), own identity `store-tasks-instagram@`; reads through Apify (`store-tasks-apify-token`, account "jarvis" in Apify, free $5 a month) and Gemini. Run now: `gcloud run jobs execute store-tasks-instagram --region us-central1`. Details: `cloud/store_tasks/README.md` § Instagram posts The link to the console page is on the Instagram and review goals in the task app (`GET /v1/goals`, `insights`), not in the project switcher. |
 | Goals & bonus | `/goals` in the app. Cloud Run jobs `store-tasks-goals-watch` (Square, every 10 minutes 6 AM–10 PM) and `store-tasks-goals-facts` (timecards, charges, order emails, 5 AM and 1 PM), own identity `store-tasks-goals@`: the only one here that reads `adp_punches`, `plaid_transactions`, `square_palmetto_oauth` and the shops' order inbox (`gmail_texas_orders`) |
 | Secrets | `store-tasks-signing-key`, `store-tasks-internal-token`, `store-tasks-push-token` |
 

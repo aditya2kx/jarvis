@@ -369,17 +369,22 @@ Houston, October to December: 2 posted, 3,980 gained. September to November are 
 Goals & bonus keeps the tracker and links to that page. New Instagram posts go to the store's Slack channel the way Google reviews do.
 The owner sees the design before anything is built; the mockup is on `preview/664-social`.
 
-**Fixing the list by hand (owner asked, 2026-12-30):** people can add missed posts by link and change a post's store. Proposed with it,
-awaiting his OK: several links at once with duplicates caught; a screenshot for a story that is gone; changing many posts together;
-undo; a note and a history on each post; managers add and set stores for their own store, only the owner leaves a post out of the goal;
-a store set by hand is never overwritten by a later read; a payout already decided doesn't change.
+**The page, first version (owner, 2026-12-30):** one page to scroll, Google reviews then Instagram, no toggle between them. No goals on it: they
+live in the task app only. Essentials only, easy to understand. Each section has four numbers, what stands out, a chart and a table; the
+only filters are the shared Aggregation and Period.
 
-**Same look as the other console pages (owner asked, 2026-12-30):** the page uses the shared header filters (View, Metric, Type or Stars,
-Aggregation, Period), collapsible sections and the shared table. No picker or list of its own.
+- People can add a missed post by link (duplicates caught) and set a post's store: this store, the other, Both or Neither. Neither
+  is how a post is left out of the goal. Every change can be undone, and who changed it is kept.
+- Left for later: story screenshots, changing many posts at once, search, notes, more filters.
+- A store set by hand is never overwritten by a later read. A payout already decided doesn't change.
 
-**How managers get there (owner expects, 2026-12-30):** from the task app, through its switcher and each Instagram and Google reviews goal,
-to the console page. They need console sign-in with only this page, for their own store. A private preview of the task app side runs as
-`store-tasks-pv-664`, open to the owner only; delete it, and its image, when the real change ships.
+**How managers get there (owner expects, 2026-12-30):** from the task app, through its switcher and each Instagram and Google reviews goal.
+They need console sign-in with only this page. The console can't limit someone to one store today, and a person without saved access
+sees everything, so the store limit comes first and each grant is saved before sign-in is turned on. A private preview of the task app
+side runs as `store-tasks-pv-664`, open to the owner only; delete it, and its images, when the real change ships.
+
+**December so far, corrected:** at least 10,646 likes and views for Austin and 9,089 for Houston's quarter, from posts made in those
+months. The tracker's 2,013 for Austin missed a reel with 9,123 views and a carousel with 1,523 likes.
 
 **Captions:** the reader can search captions by keyword, but can't list every caption that mentions the shop. Keyword searches found 3
 posts with only a caption mention. Tagged posts are read directly; the weekly searches are for the rest.

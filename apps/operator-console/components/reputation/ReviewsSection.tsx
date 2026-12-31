@@ -4,15 +4,17 @@ import { useState, type FormEvent } from "react";
 import { ExternalLink, Star } from "lucide-react";
 import { saveReviewNoteAction } from "@/app/reputation/actions";
 import { BarChartCard } from "@/components/charts/BarChartCard";
+import { LocalMultiSelect } from "@/components/filters/LocalMultiSelect";
 import { StatGrid } from "@/components/kpi/StatGrid";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { useConsoleAction } from "@/lib/actions/useConsoleAction";
 import type { DateWindow, Grain } from "@/lib/filters/range";
-import { buckets, GRAIN_TITLE, isLow, mentions, themes, within, type Reputation, type Review } from "@/lib/reputation/data";
+import { buckets, GRAIN_TITLE, hasText, isLow, mentions, STARS, starsOf, themes, within, type Reputation, type Review } from "@/lib/reputation/data";
+import type { LocalMultiSelection } from "@/lib/tables/localMultiFilter";
 import { cn } from "@/lib/utils";
-import { day, n, Pills } from "./parts";
+import { day, n } from "./parts";
 import { FIRST, Heading, Quiet } from "./shared";
 
 function Stars({ v }: { v: number | null }) {
@@ -67,17 +69,19 @@ function Note({ review }: { review: Review }) {
   );
 }
 
-type Show = "all" | "low";
-
 export function ReviewsSection({ data, win, grain, today }: { data: Reputation; win: DateWindow; grain: Grain; today: string }) {
-  const [show, setShow] = useState<Show>("all");
+  const [stars, setStars] = useState<LocalMultiSelection>(null);
+  const [text, setText] = useState("");
   const [theme, setTheme] = useState<string | null>(null);
   const [limit, setLimit] = useState(FIRST);
   const mine = data.reviews.filter((r) => within(win, r.day));
   const low = mine.filter(isLow);
   const about = themes(mine);
   const picked = about.find((t) => t.id === theme);
-  const list = picked ? low.filter((r) => mentions(r, picked.id)) : show === "low" ? low : mine;
+  const list = mine.filter((r) => (!stars || stars.includes(starsOf(r))) && (!picked || mentions(r, picked.id)) && hasText(r, text));
+  const narrowed = Boolean(stars || picked || text.trim());
+  /** Topics are counted on low reviews, so picking one sets the stars to match, where they can be seen and changed. */
+  const pick = (id: string | null) => { setTheme(id); setStars(id ? STARS.slice(2) : null); setLimit(FIRST); };
   return (
     <>
       <StatGrid stats={[
@@ -96,16 +100,22 @@ export function ReviewsSection({ data, win, grain, today }: { data: Reputation; 
               <Heading note="Tap one to read those reviews.">What low reviews are about</Heading>
               <div role="group" aria-label="What low reviews are about" className="flex flex-wrap gap-2">
                 {about.map((t) => (
-                  <Button key={t.id} variant={theme === t.id ? "default" : "outline"} size="sm" aria-pressed={theme === t.id} className="max-md:min-h-11" onClick={() => { setTheme(theme === t.id ? null : t.id); setLimit(FIRST); }}>
+                  <Button key={t.id} variant={theme === t.id ? "default" : "outline"} size="sm" aria-pressed={theme === t.id} className="max-md:min-h-11" onClick={() => pick(theme === t.id ? null : t.id)}>
                     {t.label} <span className="tabular-nums opacity-70">{t.count}</span>
                   </Button>
                 ))}
               </div>
             </div>
           ) : null}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold">{picked ? `Low reviews about: ${picked.label.toLowerCase()}` : "Reviews"}</h3>
-            <Pills label="Reviews shown" value={picked ? "low" : show} onChange={(v) => { setShow(v); setTheme(null); setLimit(FIRST); }} options={[{ value: "all", label: "All" }, { value: "low", label: "3 stars or fewer" }]} />
+          <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
+            <h3 className="text-sm font-semibold">
+              {picked ? `Reviews about: ${picked.label.toLowerCase()}` : "Reviews"}
+              {narrowed ? <span role="status" className="ml-2 font-normal tabular-nums text-muted-foreground">{n(list.length)} of {n(mine.length)}</span> : null}
+            </h3>
+            <div className="flex items-center gap-3">
+              <Input type="search" aria-label="Search reviews" placeholder="Search reviews" value={text} onChange={(e) => { setText(e.target.value); setLimit(FIRST); }} className="min-h-11 min-w-0 flex-1 md:min-h-9 md:w-56" />
+              <LocalMultiSelect label="Stars" selected={stars} options={STARS} onChange={(v) => { setStars(v); setLimit(FIRST); }} />
+            </div>
           </div>
           {list.length ? (
             <Card className="py-0">
@@ -124,7 +134,12 @@ export function ReviewsSection({ data, win, grain, today }: { data: Reputation; 
                 ))}
               </CardContent>
             </Card>
-          ) : <Quiet>No reviews of 3 stars or fewer in this period.</Quiet>}
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              <Quiet>No reviews match in this period.</Quiet>
+              <Button variant="outline" size="sm" className="max-md:min-h-11" onClick={() => { pick(null); setText(""); }}>Show all</Button>
+            </div>
+          )}
           {list.length > limit ? <Button variant="outline" className="min-h-11 self-center md:min-h-9" onClick={() => setLimit(limit + 20)}>Show more ({list.length - limit})</Button> : null}
         </>
       ) : <Quiet>No new reviews in this period. Pick a longer one to see earlier ones.</Quiet>}

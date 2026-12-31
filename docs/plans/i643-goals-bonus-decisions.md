@@ -340,6 +340,10 @@ The owner's content tracker (a Google Sheet his Muse agent updates twice a day) 
       weekly $0.95, likes and views of 83 posts weekly $0.97. Re-reading all 83 daily would add about $5.75. The $19 plan is only needed for
       tagged posts before November 26. The photo check is billed by Google, not Apify, and is not measured yet.
   - The two sources count some reels differently, so gains must start from a fresh first reading, never from the tracker's last number.
+  - **The tracker's history is loaded too** (owner, 2026-12-30: "you should have used data which we already have"):
+    - Its 32 expired stories: 21 from creators, 11 from Palmetto. They count as posts, with no views, likes or picture, because none can be read again.
+    - Its September to November month-end numbers for 66 posts. Each is moved by the difference between the two sources' last numbers, so only
+      growth the tracker saw counts as growth; its own number is kept beside it. Austin's December goal rose by 2,862, to 13,585 likes and views.
 - 59 of the 62 tracked creator posts tag `@palmettosuperfoods`, so its tagged page, own posts and stories are the main sources.
 - A failed read never becomes a zero; an alert goes to the owner on Slack.
 - Why not the official API alone (Meta's docs, read 2026-12-30):

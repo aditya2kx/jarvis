@@ -82,4 +82,18 @@ describe("Reviews", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(act.note).toHaveBeenCalledWith("2", "Greet at the door"));
   });
+
+  it("narrows by stars and words together, and shows all again", () => {
+    render(<ReviewsSection data={data({ reviews: [review("1"), review("2", { rating: 4, comment: "Slow line, great bowl" }), review("3", { rating: 2, comment: "Slow and pricey" })] })} {...props} />);
+    fireEvent.change(screen.getByLabelText("Search reviews"), { target: { value: "SLOW" } });
+    expect(screen.getByText("2 of 3")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Filter Stars" }));
+    fireEvent.click(screen.getByRole("option", { name: "2 stars" }));
+    expect(screen.queryByText("Slow and pricey")).toBeNull();
+    expect(screen.getByText("Slow line, great bowl")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Search reviews"), { target: { value: "pricey" } });
+    fireEvent.click(screen.getByText("Show all"));
+    expect(screen.getByText("Lovely")).toBeTruthy();
+    expect(screen.getByText("Slow and pricey")).toBeTruthy();
+  });
 });

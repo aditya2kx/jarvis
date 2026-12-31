@@ -61,6 +61,14 @@ export function collabLift(posts: Post[]): number | null {
   return median(together) / median(alone);
 }
 
+/** The choices of the star filter, best first. */
+export const STARS = ["5 stars", "4 stars", "3 stars", "2 stars", "1 star"];
+export const starsOf = (r: Review) => (r.rating == null ? "" : STARS[5 - r.rating]);
+/** Every word typed is somewhere in the review, its writer's name or our note on it. */
+export const hasText = (r: Review, typed: string) => {
+  const all = `${r.comment} ${r.reviewer} ${r.note?.text ?? ""}`.toLowerCase();
+  return typed.toLowerCase().split(/\s+/).every((w) => all.includes(w));
+};
 export const isLow = (r: Review) => r.rating != null && r.rating <= 3;
 
 const THEMES: { id: string; label: string; words: RegExp }[] = [

@@ -4,6 +4,8 @@ Our own job reads Instagram twice a day, places each post at a store and feeds t
 
 Live the same evening: 84 posts since May loaded without telling Slack, and the Instagram goals added (Austin monthly from December, the example; Houston quarterly from January). The page is reached from the link on each Instagram and review goal, not the project switcher, and Goals & bonus names the current month instead of "Now".
 
+Reviews can be searched by text and filtered by any mix of stars. The old tracker's 32 expired stories and its month-end numbers are loaded as well, so the page's "All" view covers everything the tracker had.
+
 ## 2026-12-30 — No more "you made a task" message (Issue #674)
 
 Making a Leadership task from Slack no longer sends the maker a direct message; the form already shows what was made. Store tasks are still announced in the message's thread for the crew.

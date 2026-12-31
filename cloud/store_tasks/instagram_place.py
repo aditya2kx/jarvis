@@ -139,9 +139,9 @@ def look(post: dict, stores: list[dict], reference: dict[str, list[bytes]]) -> d
         shape["required"] = list(shape["properties"])
         body = {"contents": [{"role": "user", "parts": parts}],
                 "generationConfig": {"temperature": 0, "responseMimeType": "application/json", "responseSchema": shape}}
-        gemini = os.environ["STORE_TASKS_GEMINI_TOKEN"].strip()
         req = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent", data=json.dumps(body).encode(),
-                                     headers={"Content-Type": "application/json", "x-goog-api-key": gemini})
+                                     headers={"Content-Type": "application/json"})
+        req.add_header("x-goog-api-key", os.environ["STORE_TASKS_GEMINI_TOKEN"].strip())
         with urllib.request.urlopen(req, timeout=180) as r:
             return json.loads(json.loads(r.read())["candidates"][0]["content"]["parts"][-1]["text"])
     except Exception as e:

@@ -81,13 +81,13 @@ export default async function RootLayout({
       <body className="min-h-full">
         <TooltipProvider>
           <ActionToastProvider>
-            <StoreGuard store={store}>
+            <StoreGuard store={store} fixed={access.grant.stores?.length === 1}>
             <IapLoginBeacon />
             <ViewportGap />
             <div className="flex h-[calc(100dvh+var(--dvh-gap,0px))] overflow-hidden">
               <Sidebar allowedHrefs={navHrefs} />
               <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-                <Topbar scope={scope} canViewAs={access.realIsOwner && !access.viewingAs} />
+                <Topbar scope={scope} stores={access.grant.stores} canViewAs={access.realIsOwner && !access.viewingAs} />
                 {access.viewingAs ? <ViewAsBanner email={access.viewingAs} /> : null}
                 <HealthBanner />
                 <PullToRefresh>

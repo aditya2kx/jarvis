@@ -41,7 +41,8 @@ import { reapplyPlaidCategories } from "@/lib/plaid/reapply-categories";
 import { mutate } from "@/lib/bq/client";
 import { logCategoryChange, snapshotCategoryEntity } from "@/lib/bq/categoryEditLog";
 import { asAck, okAck, failAck, type ActionAck } from "@/lib/actions/types";
-import { actionDenied } from "@/lib/access/server";
+import { allowedStore } from "@/lib/access/policy";
+import { actionDenied, getAccess } from "@/lib/access/server";
 
 /** Production Plaid rejects emails in user.client_user_id (INVALID_FIELD). */
 function plaidClientUserId(email: string): string {
@@ -847,8 +848,9 @@ export async function setTaxonomyExcludeAction(
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-function checkStore(store: string): StoreId {
+async function checkStore(store: string): Promise<StoreId> {
   if (!(STORE_IDS as readonly string[]).includes(store)) throw new Error(`Unknown store ${store}.`);
+  if (allowedStore((await getAccess()).grant, store as StoreId) !== store) throw new Error("You don't have access to that store.");
   return store as StoreId;
 }
 
@@ -877,7 +879,7 @@ export async function saveCashEstimateAction(
       {
         ...e,
         id,
-        store: checkStore(e.store),
+        store: await checkStore(e.store),
         amountCents: checkCents(e.amountCents, "Amount"),
         name: e.name.trim(),
         note: e.note?.trim() || null,
@@ -900,7 +902,7 @@ export async function deleteCashEstimateAction(id: string): Promise<ActionAck> {
     await saveCashEstimate(
       {
         id,
-        store: checkStore(row.store),
+        store: await checkStore(row.store),
         date: row.date,
         amountCents: Number(row.amount_cents),
         categoryId: row.category_id,
@@ -934,7 +936,7 @@ export async function saveCashRuleAction(
       {
         ...r,
         id,
-        store: checkStore(r.store),
+        store: await checkStore(r.store),
         amountCents: checkCents(r.amountCents, "Amount"),
         name: r.name.trim(),
         counterparty: r.counterparty?.trim() || null,
@@ -970,7 +972,7 @@ export async function setCashSettingsAction(changes: Partial<CashSettings>): Pro
     }
     for (const [store, cents] of Object.entries(changes.dryGoodsCents ?? {})) {
       if (!Number.isInteger(cents) || cents < 0) throw new Error("Dry-goods amounts are whole cents.");
-      writes.push([dryGoodsKey(checkStore(store)), String(cents)]);
+      writes.push([dryGoodsKey(await checkStore(store)), String(cents)]);
     }
     const by = await operatorEmail();
     for (const [key, value] of writes) await setCashSetting(key, value, by);

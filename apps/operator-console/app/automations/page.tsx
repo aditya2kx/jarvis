@@ -139,8 +139,8 @@ export default async function AutomationsPage() {
         >
           <Card className="transition-colors hover:bg-muted/40">
             <CardHeader>
-              <CardTitle className="text-base">Google reviews (Slack)</CardTitle>
-              <p className="text-sm text-muted-foreground">Each new customer review → the channel you pick</p>
+              <CardTitle className="text-base">Reviews and Instagram (Slack)</CardTitle>
+              <p className="text-sm text-muted-foreground">New reviews and creator posts → the channel you pick</p>
             </CardHeader>
             <CardContent className="text-sm text-muted-foreground">Turn it on or off, and set the channel and when it posts.</CardContent>
           </Card>

@@ -5,7 +5,7 @@
                     POST /slack/interactions message shortcut "Make this a task", and the form's presses
                     POST /internal/slack/work  the form's slow steps, sent by this service to itself
     Console → Slack /internal/{channels,members,summary,users,message,messages}  (internal token)
-    Tasks → Slack   /internal/{reviews,owner}  customer reviews and alerts; answers once Slack has the post
+    Tasks → Slack   /internal/{reviews,social,owner}  customer reviews, Instagram posts and alerts; answers once Slack has the post
 
 Config (env): SLACK_BOT_TOKEN, SLACK_SIGNING_SECRET, STORE_TASKS_API_URL,
 STORE_TASKS_INTERNAL_TOKEN, STORE_TASKS_PUSH_TOKEN, STORE_TASKS_SLACK_CHANNELS
@@ -66,6 +66,7 @@ SHIFT_EMOJI = {"opening": "🌅", "shift_change": "🔄", "closing": "🌙"}
 THANKS = ("Way to go, team! 🎉 You made someone's day.", "Amazing work, team! 🙌 This is what it's all about.",
           "Thank you, team! 🌟 Guests notice the care you put in.")
 MAX_QUOTE = 1500  # Slack refuses a section over 3,000 characters
+MAX_CAPTION = 160
 MAX_BLOCKS = 50
 # Google's rules: ask, never push, and never ask for a particular rating.
 NUDGE = "🌱 _Keep it a soft nudge, never a push: “We'd love to hear how it was on Google.” There's a script by the POS._"
@@ -393,6 +394,23 @@ def review_blocks(event: dict) -> list[dict] | None:
     return blocks if len(blocks) <= MAX_BLOCKS else None
 
 
+SOCIAL_KINDS = {"reel": "Reel", "carousel": "Carousel", "image": "Photo", "story": "Story"}
+
+
+def format_social(event: dict) -> str:
+    """The new Instagram posts of one check, each with its creator, first words and link."""
+    n = len(event["posts"])
+    lines = [f"📸 *{f'{n} new posts' if n > 1 else 'New post'} on Instagram · {_escape(event['store_name'])}*"]
+    for p in event["posts"]:
+        said = " ".join((p.get("caption") or "").split())
+        said = said[:MAX_CAPTION].rstrip() + "…" if len(said) > MAX_CAPTION else said
+        numbers = " · ".join(f"{p[k]:,} {k}" for k in ("views", "likes") if p.get(k))
+        kind = SOCIAL_KINDS[p["type"]]
+        lines.append(f"*@{_escape(p['by'])}* · {f'<{_escape(p['url'])}|{kind}>' if p.get('url') else kind}{f' · {numbers}' if numbers else ''}"
+                     + (f"\n> {_escape(said)}" if said else ""))
+    return "\n\n".join(lines)
+
+
 def review_channel(event: dict) -> str | None:
     """The channel picked in the console, else drafts: never the crew's by default."""
     return event.get("channel") or internal_access("post").get(f"{event.get('store')}_drafts")
@@ -520,6 +538,24 @@ def create_app(flow: task_flow.Flow | None = None) -> Flask:
                 slack_post(channel, format_event(event), blocks=review_blocks(event))
         except Exception as e:
             log.error("store-tasks-slack fail reason=review_post store=%s channel=%s err=%r", event.get("store"), channel, e)
+            return jsonify(error=f"Slack said {e.code}" if isinstance(e, SlackError) else "Slack could not be reached"), 502
+        return jsonify(ok=True)
+
+    @app.post("/internal/social")
+    def post_social():
+        """Post new Instagram posts; answers once Slack has them. On another try, ones already in the channel are left out."""
+        if not internal():
+            return jsonify(error="unauthorized"), 401
+        event = request.get_json(silent=True) or {}
+        channel = review_channel(event)
+        try:
+            if event.get("again"):
+                there = written_since(channel, event["since"])
+                event["posts"] = [p for p in event["posts"] if not (p.get("url") and _escape(p["url"]) in there)]
+            if event["posts"]:
+                slack_post(channel, format_social(event))
+        except Exception as e:
+            log.error("store-tasks-slack fail reason=social_post store=%s channel=%s err=%r", event.get("store"), channel, e)
             return jsonify(error=f"Slack said {e.code}" if isinstance(e, SlackError) else "Slack could not be reached"), 502
         return jsonify(ok=True)
 

@@ -9,6 +9,7 @@ import {
   Landmark,
   Bot,
   KeyRound,
+  Star,
   type LucideIcon,
 } from "lucide-react";
 
@@ -40,6 +41,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { href: "/sales", label: "Sales", icon: LineChart, tab: "Sales" },
       { href: "/labor", label: "Labor", icon: Clock, tab: "Labor" },
       { href: "/order-quality", label: "Order Quality", icon: ShieldCheck, tab: "Quality" },
+      { href: "/reputation", label: "Reviews & Instagram", icon: Star, tab: "Reviews" },
       { href: "/accounting", label: "Accounting", icon: Landmark, tab: "Accounting" },
     ],
   },

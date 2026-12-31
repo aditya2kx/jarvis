@@ -36,7 +36,7 @@ CADENCES = ("monthly", "quarterly")
 MEASURES = ("zero", "atLeast", "atMost", "floor")
 EVENT_FIELDS = ("title", "date", "address", "about")
 
-STATE_KEY = re.compile(r"orders|[a-z0-9_-]+\.(stock|posted|planned|google|slack)")
+STATE_KEY = re.compile(r"orders|[a-z0-9_-]+\.(stock|posted|planned|google|slack)|all\.instagram")
 _PERIOD = re.compile(r"\d{4}-(0[1-9]|1[0-2]|Q[1-4])")
 
 

@@ -1,3 +1,7 @@
+## 2026-12-30 — Reviews & Instagram page, and access for one store only (Issue #664)
+
+Our own job reads Instagram twice a day, places each post at a store and feeds the managers' goal; Muse's sheet is no longer needed (both run for two weeks to compare). New console page `/reputation` with Google reviews and Instagram. A console grant can now be limited to one store. Palmetto's own posts are shown behind a filter and never count.
+
 ## 2026-12-30 — No more "you made a task" message (Issue #674)
 
 Making a Leadership task from Slack no longer sends the maker a direct message; the form already shows what was made. Store tasks are still announced in the message's thread for the crew.

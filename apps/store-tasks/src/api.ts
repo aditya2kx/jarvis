@@ -463,7 +463,7 @@ export const api = {
     call<{ ok: true }>("DELETE", `/v1/accounts/${encodeURIComponent(email)}`, { token }),
   /** Where this Google account can go: its store's tasks, if any, and its projects. */
   projects: () =>
-    call<{ store: { id: string; name: string } | null; stores?: { id: string; name: string }[]; projects: { id: string; name: string }[]; goals?: true }>(
+    call<{ store: { id: string; name: string } | null; stores?: { id: string; name: string }[]; projects: { id: string; name: string }[]; goals?: true; insights?: string | null }>(
       "GET",
       "/v1/projects",
     ),

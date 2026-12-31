@@ -105,8 +105,8 @@ jobs:
             --service-account $RUNTIME_SA --allow-unauthenticated \
             --min-instances 0 --max-instances 2 --memory 1Gi --cpu 2 --cpu-boost --timeout 300 \
             --startup-probe "httpGet.path=/health/ready,httpGet.port=8080,timeoutSeconds=5,periodSeconds=6,failureThreshold=10" \
-            --set-env-vars "GOOGLE_CLOUD_PROJECT=$PROJECT_ID,STORE_TASKS_FIRESTORE_DB=storetasks,STORE_TASKS_PHOTO_BUCKET=jarvis-store-tasks-photos,STORE_TASKS_EVENTS_TOPIC=store-tasks-events,STORE_TASKS_SIGNIN_SERVICE=store-tasks-app,STORE_TASKS_HOME_URL=$HOME_URL,STORE_TASKS_SLACK_URL=$SLACK_URL,GUNICORN_WORKERS=2,STORE_TASKS_FEEDBACK_SLACK_USER=U0APJRE5DC4" \
-            --set-secrets "STORE_TASKS_SIGNING_KEY=store-tasks-signing-key:latest,STORE_TASKS_INTERNAL_TOKEN=store-tasks-internal-token:latest,SLACK_BOT_TOKEN=slack-bot-token:latest"
+            --set-env-vars "GOOGLE_CLOUD_PROJECT=$PROJECT_ID,STORE_TASKS_FIRESTORE_DB=storetasks,STORE_TASKS_PHOTO_BUCKET=jarvis-store-tasks-photos,STORE_TASKS_EVENTS_TOPIC=store-tasks-events,STORE_TASKS_SIGNIN_SERVICE=store-tasks-app,STORE_TASKS_HOME_URL=$HOME_URL,STORE_TASKS_SLACK_URL=$SLACK_URL,GUNICORN_WORKERS=2,STORE_TASKS_FEEDBACK_SLACK_USER=U0APJRE5DC4,STORE_TASKS_INSIGHTS_URL=https://operator-console-4yl5izovxq-uc.a.run.app/reputation" \
+            --set-secrets "STORE_TASKS_SIGNING_KEY=store-tasks-signing-key:latest,STORE_TASKS_INTERNAL_TOKEN=store-tasks-internal-token:latest,SLACK_BOT_TOKEN=slack-bot-token:latest,APIFY_TOKEN=store-tasks-apify-token:latest"
 
       # The one link: no Google gate in front. Its front door offers "Sign in with Google" (the hop
       # below) and "Set up this iPad for the shop" (shop code); the API refuses /v1 without either.
@@ -196,6 +196,26 @@ jobs:
             --schedule "*/15 * * * *" --time-zone America/Chicago --http-method POST \
             --uri "https://run.googleapis.com/v2/projects/$PROJECT_ID/locations/$REGION/jobs/store-tasks-reviews:run" \
             --oauth-service-account-email $REVIEW_SA
+
+      # Instagram, at 7 AM and 7 PM: new posts about the stores, and new numbers for the known ones. Its own identity.
+      - name: Instagram job
+        run: |
+          IG_SA=store-tasks-instagram@$PROJECT_ID.iam.gserviceaccount.com
+          gcloud run jobs deploy store-tasks-instagram \
+            --image $REGISTRY/store-tasks-api:${{ github.sha }} \
+            --region $REGION --project $PROJECT_ID --service-account $IG_SA \
+            --command python --args="-m,cloud.store_tasks.instagram_job" \
+            --max-retries 0 --task-timeout 1800 --memory 1Gi --cpu 1 \
+            --set-env-vars "STORE_TASKS_API_URL=$API_URL" \
+            --set-secrets "APIFY_TOKEN=store-tasks-apify-token:latest,STORE_TASKS_GEMINI_TOKEN=operator-console-gemini-token:latest,STORE_TASKS_INTERNAL_TOKEN=store-tasks-internal-token:latest"
+          gcloud run jobs add-iam-policy-binding store-tasks-instagram --region $REGION --project $PROJECT_ID \
+            --member "serviceAccount:$IG_SA" --role roles/run.invoker --quiet >/dev/null
+          VERB=create
+          gcloud scheduler jobs describe store-tasks-instagram --location $REGION --project $PROJECT_ID >/dev/null 2>&1 && VERB=update
+          gcloud scheduler jobs $VERB http store-tasks-instagram --location $REGION --project $PROJECT_ID \
+            --schedule "0 7,19 * * *" --time-zone America/Chicago --http-method POST \
+            --uri "https://run.googleapis.com/v2/projects/$PROJECT_ID/locations/$REGION/jobs/store-tasks-instagram:run" \
+            --oauth-service-account-email $IG_SA
 
       # What happened at the stores, for Goals & bonus: Square every 10 minutes; timecards, charges and order emails
       # twice a day, after the nightlies have brought them in. Their own identity, as above.

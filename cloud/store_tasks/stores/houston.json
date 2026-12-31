@@ -4,6 +4,13 @@
   "tz": "America/Chicago",
   "shifts_dataset": "bhaga_houston",
   "google": {"location": "locations/5582955042618417243", "cid": "16003946662636482928"},
+  "instagram": {
+    "hard": ["718\\s*(w\\.?|west)?\\s*18th", "\\blowell street market\\b", "\\b77008\\b", "\\bhouston heights\\b", "\\bhouston\\b"],
+    "strong": ["\\bhtx\\b", "#houstonheights\\b", "#houstoneats\\b", "#houstontexas\\b", "\\bh-town\\b", "\\bthe heights\\b", "\\b713\\b", "\\b832\\b", "\\b346\\b"],
+    "creator": ["\\bhouston\\b", "\\bhtx\\b", "\\bh-town\\b", "\\bheights\\b", "\\b713\\b"],
+    "looks": "Houston (Heights, 718 W 18th St, Lowell Street Market): rust/corten panel facade, turf forecourt with black benches, \"718-F\" marker. Its neon slogans about unlimited toppings or wellness are only a hint.",
+    "searches": ["palmetto superfoods houston", "palmetto houston heights", "acai bowl houston heights"]
+  },
   "cutover_date": "2026-11-22",
   "shifts": [
     {

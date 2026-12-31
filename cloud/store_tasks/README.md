@@ -287,6 +287,28 @@ soft-nudge reminder unless the review is low). Each links to that one review on 
 - **Failures:** `reason=review_google_access` (the grant), `reason=review_google` (one store; the other still runs) and
   `reason=review_google_id` (a review whose public id could not be read; it is left out, not saved under another id).
 
+## Instagram posts
+
+Posts about each store, read twice a day (7 AM and 7 PM) by the Cloud Run job `store-tasks-instagram` (`instagram_job.py`)
+through Apify, a paid reader of public pages. No Instagram account of ours is used. Shown with the Google reviews in the
+Operator Console (`/reputation`); the rules agreed with the owner are in
+[`docs/plans/i643-goals-bonus-decisions.md`](../../docs/plans/i643-goals-bonus-decisions.md).
+
+- **Finding them:** posts and stories that tag `@palmettosuperfoods`, our own posts, and a weekly search for the rest. A post
+  that names us nowhere is not looked for; add it by its link.
+- **Which store** (`instagram_place.py`): the words first (tag, place, caption, creator), from each store's `instagram` block in
+  `stores/*.json`; then the pictures or the video, read by Gemini and compared with photos of the stores kept in the private bucket
+  (`social-reference/<store>/`, never in git: they show customers). Not sure = saved with a question for a person (`check`).
+- **What a person sets wins** over every later read, and can be undone. `social_posts` keeps each change and each reading.
+- **Counting** (`social.facts`, goal kind `social`): creators' and customers' posts only. Palmetto's own never count. `posts` is how many were
+  posted in the period; `reach` is the likes and views gained in it. A number Instagram hides is unknown, not zero.
+- **Slack:** the new posts of one check go out together, never Palmetto's own. Settings per store (`social_settings`, last 20 versions
+  kept), changed in the console (`/automations/google-reviews`): `enabled`, the channel, and `managers`, which shows that
+  store's managers the link to the page in this app. They also need console access, limited to their store.
+- **Cost:** each run has a spending cap and the job stops reading extras when Apify's month runs low. `python3 -m cloud.store_tasks.instagram_job
+  --dry-run` shows what a check would save; `--links FILE` loads older posts without posting them.
+- **Alert:** `watch.py` messages the owner after 26 hours without a good read. Failures: `reason=instagram…`, `reason=social_link`, `reason=social_post`.
+
 ## Goals & bonus
 
 Each manager's monthly and quarterly goals, what happened, and what the owner decided, at `/goals`. What was agreed with

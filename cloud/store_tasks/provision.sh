@@ -92,7 +92,22 @@ for SECRET in square_palmetto_oauth gmail_texas_orders store-tasks-internal-toke
     --member "serviceAccount:$GOALS_SA_EMAIL" --role roles/secretmanager.secretAccessor >/dev/null
 done
 
+# The Instagram job reads public posts through Apify; the key is made once in Apify's console and saved by hand as
+# store-tasks-apify-token. The API has it too, for adding one post by its link.
+IG_SA=store-tasks-instagram
+IG_SA_EMAIL="$IG_SA@$PROJECT.iam.gserviceaccount.com"
+have gcloud iam service-accounts describe "$IG_SA_EMAIL" --project "$PROJECT" \
+  || gcloud iam service-accounts create "$IG_SA" --project "$PROJECT" --display-name "Store Tasks Instagram"
+for SECRET in store-tasks-apify-token operator-console-gemini-token store-tasks-internal-token; do
+  gcloud secrets add-iam-policy-binding "$SECRET" --project "$PROJECT" \
+    --member "serviceAccount:$IG_SA_EMAIL" --role roles/secretmanager.secretAccessor >/dev/null
+done
+gcloud secrets add-iam-policy-binding store-tasks-apify-token --project "$PROJECT" \
+  --member "serviceAccount:$SA_EMAIL" --role roles/secretmanager.secretAccessor >/dev/null
+
 if [ -n "$DEPLOYER" ]; then
+  gcloud iam service-accounts add-iam-policy-binding "$IG_SA_EMAIL" --project "$PROJECT" \
+    --member "serviceAccount:$DEPLOYER" --role roles/iam.serviceAccountUser >/dev/null
   gcloud iam service-accounts add-iam-policy-binding "$GOALS_SA_EMAIL" --project "$PROJECT" \
     --member "serviceAccount:$DEPLOYER" --role roles/iam.serviceAccountUser >/dev/null
   gcloud iam service-accounts add-iam-policy-binding "$REVIEW_SA_EMAIL" --project "$PROJECT" \

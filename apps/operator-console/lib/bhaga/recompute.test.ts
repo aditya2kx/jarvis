@@ -4,6 +4,7 @@ vi.mock("server-only", () => ({}));
 
 const getAccessToken = vi.fn();
 vi.mock("google-auth-library", () => ({
+  OAuth2Client: class {},
   GoogleAuth: class {
     getClient = async () => ({ getAccessToken });
   },

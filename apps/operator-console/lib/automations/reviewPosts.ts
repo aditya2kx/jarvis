@@ -13,6 +13,12 @@ export interface ReviewPostSettings {
   channel_name: string | null;
 }
 
+/** New creator and customer Instagram posts, sent together after each check. */
+export interface SocialPostSettings extends Pick<ReviewPostSettings, "enabled" | "channel_id" | "channel_name"> {
+  /** The store's managers get the link to Reviews & Instagram in the task app. */
+  managers: boolean;
+}
+
 export interface ReviewOverview {
   store: string;
   name: string;

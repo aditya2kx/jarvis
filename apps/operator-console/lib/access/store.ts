@@ -1,6 +1,7 @@
 import "server-only";
 import { promises as fs } from "fs";
-import { fq, intParam, mutate, q } from "@/lib/bq/client";
+import { fq, intParam, mutate, qStore } from "@/lib/bq/client";
+import { DEFAULT_STORE_ID } from "@/lib/config/stores";
 import { normalizeEmail, normalizeGrant, parseGrant, type Grant, type GrantStatus, type GrantVersion } from "./policy";
 
 // Append-only: every save is a new version per email; the newest version is live and
@@ -50,7 +51,9 @@ async function readDevRows(path: string): Promise<Row[]> {
 async function allRows(): Promise<Row[]> {
   const file = devFile();
   if (file) return readDevRows(file);
-  return q<Row>(
+  // Never q(): that asks which store the person may see, which is what is being read here.
+  return qStore<Row>(
+    DEFAULT_STORE_ID,
     `SELECT email, version, status, grant_json, note, created_by, created_at
      FROM ${fq(accessTable())}
      ORDER BY created_at DESC, email, version DESC

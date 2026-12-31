@@ -90,6 +90,12 @@ export const MUTATING_ACTIONS = [
   { name: "previewDutySummaryAction", page: "automations", heavy: null, access: ["automations:duty-summaries"] },
   { name: "testDutySummaryAction", page: "automations", heavy: null, access: ["automations:duty-summaries"] },
   { name: "saveReviewPostsAction", page: "automations", heavy: null, access: ["automations:google-reviews"] },
+  { name: "saveSocialPostsAction", page: "automations", heavy: null, access: ["automations:google-reviews"] },
+  // Reviews & Instagram (Issue #664)
+  { name: "setPostStoreAction", page: "reputation", heavy: null, access: ["reputation:instagram"] },
+  { name: "undoPostAction", page: "reputation", heavy: null, access: ["reputation:instagram"] },
+  { name: "addPostAction", page: "reputation", heavy: null, access: ["reputation:instagram"] },
+  { name: "saveReviewNoteAction", page: "reputation", heavy: null, access: ["reputation:reviews"] },
   { name: "saveReminderConfigAction", page: "automations", heavy: null, access: ["automations:unavailability-reminder"] },
   { name: "previewReminderAction", page: "automations", heavy: null, access: ["automations:unavailability-reminder"] },
   { name: "sendReminderOnceAction", page: "automations", heavy: null, access: ["automations:unavailability-reminder"] },

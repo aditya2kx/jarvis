@@ -20,7 +20,7 @@ this file.
 | 3 | Menu in stock & under budget | Agreed 2026-12-27 on real December data ("looks good") |
 | 4 | Tasks done on time | Agreed 2026-12-28 on real December data ("this looks good") |
 | 5 | Google reviews | Rules decided 2026-12-28, real numbers in the preview; the owner said to build after seeing them |
-| 6 | Instagram influencers | A follow-up PR, not this build (owner, 2026-12-28) |
+| 6 | Instagram influencers | Rules settled 2026-12-30 from the owner's content tracker (below); not built yet, [#664](https://github.com/aditya2kx/jarvis/issues/664) |
 
 One category at a time; the next one starts only when the current one is agreed.
 
@@ -277,6 +277,128 @@ $150 a quarter for each Austin AM, $200 for the Houston manager.
 | Instagram influencers | 20+ posts, 20,000+ likes and views; $100 a month | 100+ posts, 150,000+; $400 a quarter; media day and grand opening count |
 | Google reviews | 4.8+ rating, 250 reviews; $150 a quarter | 4.8+ rating, 150 reviews; $200 a quarter |
 
+## 6. Instagram: rules settled 2026-12-30
+
+The owner's content tracker (a Google Sheet his Muse agent updates twice a day) already defines the numbers, so the goal uses its definitions.
+
+- **No dependency on Muse or its sheet** (owner, 2026-12-30): our own job reads Instagram directly, as it does Google reviews.
+- **What it must do** (owner, 2026-12-30): count content and impressions, and give the type of content, as accurately as possible per
+  store, without getting us flagged. `@palmettosuperfoods` is a public profile.
+- **No Instagram login of ours.** Instagram's terms ban automated reading, and a lock can spread to accounts with the same owner, so this
+  replaces the owner's earlier choice of an own login.
+- **Being tried: Apify, a paid reader service** (owner opened a free account, 2026-12-30). No account of ours is involved. Nothing is built
+  in the console until the owner has seen the trial and agreed the approach.
+- **Trial results, 2026-12-30** (about $0.52 of the free $5), against the tracker:
+
+  | Check | Result |
+  |---|---|
+  | Tracked posts read by link | 68 of 68 |
+  | Type of content | 68 of 68 match |
+  | Reel views | All 53 reels (tracker: 52). Total 360,230 against 364,773; single posts can differ more (37,469 against 47,200) |
+  | Likes | 55 of 68; the tracker has 62. The creator hides the rest |
+  | Photo and carousel views | Not public (15 of the 68) |
+  | Live stories, reshares included | 9 found, the same count from two readers. No views. None shows a Texas store |
+  | Store, from caption, tags and place alone | 59 of 68 match. The other 9 need the photo looked at (tried in the shadow test below) |
+  | Posts the tracker doesn't have | 3 since December 1: two Austin, one Houston |
+
+  - Tagged posts: the free plan returns only the newest 21 or so, about 11 days' worth. Enough for a daily read, not for history, so
+    finding older posts is untested.
+  - 3 of the 62 tracked creator posts don't tag the account, so the tagged page misses them. The Mueller place page returned 18
+    posts, none newer than September 12, so it doesn't fill that gap.
+  - **Finding posts the way Muse does** (second trial, 2026-12-30, about $0.33 more):
+    - Tagged page, five weeks (November 26 on, 60 posts): both tracked creator posts in that window were found, plus Texas posts the
+      tracker lacks. 11 of the 60 give no place clue in text, so they need the photo check.
+    - Keyword search with Muse-style phrases, four hashtags and eleven place pages: 14 of the 68. A backup, not a replacement.
+    - Not tested: tagged posts before November 26. Every reader tried caps the free plan; a paid month removes that.
+  - **Shadow test** (third trial, 2026-12-30; $1.97 of the $5 used in all). Finding posts comes first, pricing later (owner). Results are in a
+    [copy of the tracker](https://docs.google.com/spreadsheets/d/1TBIgifC4baCEOxbR7bJmHJGkEyFLyQ43YLNkeKL3iR0) with the same tabs, plus "Compare with Muse" and "Not Texas or unsure".
+    - Sources: tagged page, own page, keyword and reel search, Google, and the profiles of known creators. The tracker's list was not an input,
+      but the photo check was tuned on its 68 posts.
+    - Store check with photos: 67 of 68 (59 from text alone). No California post was claimed for Texas in 104 checked.
+    - Since May 1: 195 Palmetto posts checked, 48 Texas (43 Austin, 3 Houston, 2 Both). 33 of the tracker's 68 found, all with the same store;
+      15 it doesn't have; 35 of its posts not found.
+    - Of those 35, 33 tag Palmetto but are older than the free plan lists. The other 2 (`DdbuFpXxVGE`, `DaYvcFiB-AZ`) mention
+      `@palmettosuperfoods` in the caption without tagging it. **That is the gap for new posts too:** the tagged page doesn't list caption mentions,
+      and three more searches (Google, the brand hashtag, keyword reels) missed both again. Muse found them with Meta's own place search.
+      Of the tracker's 62 creator posts, 59 tag, 2 only mention, 1 only names the store in the caption (we found that one).
+    - **A post with no tag and no mention or name anywhere is ignored** (owner, 2026-12-30): it doesn't help people discover the stores.
+    - **Read at least daily** (owner, 2026-12-30). Muse reads every 12 hours, about 7 AM and 7 PM Central.
+    - Content chart, 48 against 100: 32 stories that expired before we started, plus the 35 missed, less our 15 extra. Engagement is built from
+      likes, comments and views, with gains before the first reading estimated by Muse's method (36-hour half-life); our rebuild of it matches Muse's views and comments.
+    - Since November 26, the only span the tagged page covered: both tracker posts found, plus 4 it doesn't have.
+    - Still open: 5 of the 15 extras are Palmetto's own posts, which the tracker's rules may skip on purpose; one (`Da8ceKfPb1k`) looks filmed in California.
+    - Use Instagram-only views (`igPlayCount`): some readers add Facebook plays (9,116 against 27,879 on one reel).
+    - A post with no tag, no mention, no place and no recognisable store can't be found by any of these.
+  - Apify's page lists a story reader of its own, but its link was dead on 2026-12-30. The one tried is by another maker (`data-slayer/instagram-stories-scraper`).
+  - **Choices checked against Apify's own page** (2026-12-30; $2.00 used in all):
+    - `apify/instagram-scraper` stays the main reader: tagged posts, own posts, and likes and views by link. Stories, Google and keyword search need other readers.
+    - Its "newer than" filter works on tagged posts: 3 results for the last 3 days, one posted that day. About 60 posts tag Palmetto in 5 weeks,
+      so a daily read stays far under the free plan's 21.
+    - Its brand-name search returned only Palmetto's own posts (8 of 8), so it is not used.
+    - Plain API, not Apify's MCP: that is for AI assistants calling readers in a chat; a scheduled job runs the same readers without one.
+    - **Expected cost, about $3 a month, inside the free $5:** tagged and own posts daily $0.50, stories daily $0.70, Google and keyword search
+      weekly $0.95, likes and views of 83 posts weekly $0.97. Re-reading all 83 daily would add about $5.75. The $19 plan is only needed for
+      tagged posts before November 26. The photo check is billed by Google, not Apify, and is not measured yet.
+  - The two sources count some reels differently, so gains must start from a fresh first reading, never from the tracker's last number.
+- 59 of the 62 tracked creator posts tag `@palmettosuperfoods`, so its tagged page, own posts and stories are the main sources.
+- A failed read never becomes a zero; an alert goes to the owner on Slack.
+- Why not the official API alone (Meta's docs, read 2026-12-30):
+  - Numbers for a known post: likes, comments and reel views, through any professional account of ours, if the creator's account is professional too.
+  - Finding posts: only those that tag or @mention an account we are connected to (here `@palmettosuperfoods`, run by the franchise), or by
+    hashtag after Meta's app review. There is no search by place, and other accounts' stories can't be read.
+- **How much was posted:** everything the tracker logs for the store in the period: posts, reels, carousels and stories, by posted date, as on its
+  Charts tab. An item marked "Both" counts for each store.
+- **Likes and views:** what was gained in the period on all of the store's posts, old and new, as on its Engagement tab. Comments are not in the goal.
+- **Worked out from Metrics History, not read off the Engagement tab.** The tab books readings that never reached the history (from late October,
+  about 900 views) to the current month, so its past months can move. A post's first reading counts in the period it was posted.
+- **Targets stay** as in the owner's sheet, as a stretch: Austin 20+ and 20,000+ a month, Houston 100+ and 150,000+ a quarter.
+- Each item shows with its link and numbers and can be left out by the owner, like events. An alert goes out if the reading stops.
+
+| Austin | Posted | Likes and views gained |
+|---|---|---|
+| Sep 2026 | 20 | 27,597 |
+| Oct 2026 | 20 | 7,129 |
+| Nov 2026 | 10 | 6,071 |
+| Dec 2026, to the 30th | 3 | 1,148 |
+
+Houston, October to December: 2 posted, 3,980 gained. September to November are the tab's figures; the history gives the same within 1%.
+
+**December after January 1:** stays as it is, like any finished month (owner, 2026-12-30). The app opens on the current month by itself.
+
+**Where it shows (owner, 2026-12-30):** a new Operator Console page holds Google reviews, Instagram content and what stands out in both.
+Goals & bonus keeps the tracker and links to that page. New Instagram posts go to the store's Slack channel the way Google reviews do.
+The owner sees the design before anything is built; the mockup is on `preview/664-social`.
+
+**The page, first version (owner, 2026-12-30):** one page to scroll, Google reviews then Instagram, no toggle between them. No goals on it: they
+live in the task app only. Essentials only, easy to understand. Each section has four numbers, what stands out, a chart and a table; the
+only filters are the shared Aggregation and Period.
+
+- People can add a missed post by link (duplicates caught) and set a post's store: this store, the other, Both or Neither. Neither
+  is how a post is left out of the goal. Every change can be undone, and who changed it is kept.
+- Left for later: story screenshots, changing many posts at once, search, notes, more filters.
+- A store set by hand is never overwritten by a later read. A payout already decided doesn't change.
+
+**How managers get there (owner expects, 2026-12-30):** from the task app, through its switcher and each Instagram and Google reviews goal.
+They need console sign-in with only this page. The console can't limit someone to one store today, and a person without saved access
+sees everything, so the store limit comes first and each grant is saved before sign-in is turned on. A private preview of the task app
+side runs as `store-tasks-pv-664`, open to the owner only; delete it, and its images, when the real change ships.
+
+**Approved to build (owner, 2026-12-30, evening).** No further design review. What he added:
+
+- The page serves two jobs: find poor reviews and work out what to improve, and see which posts and creators get the most views so
+  they can be invited back. Both are done in place, with as few extra panels as possible.
+- Palmetto's own posts don't count toward the managers' goals, which are about finding creators with the marketing team. They show
+  only in the Operator Console, behind a filter: Creators (the default), Palmetto, or All.
+- Stacked charts show the total.
+- Likes and views gained in a period are the last reading in it minus the last reading before it. A post's first reading counts in the
+  month it was posted.
+
+**December so far, corrected:** at least 10,646 likes and views for Austin and 9,089 for Houston's quarter, from posts made in those
+months. The tracker's 2,013 for Austin missed a reel with 9,123 views and a carousel with 1,523 likes.
+
+**Captions:** the reader can search captions by keyword, but can't list every caption that mentions the shop. Keyword searches found 3
+posts with only a caption mention. Tagged posts are read directly; the weekly searches are for the rest.
+
 ## Changed decisions
 
 | Date | Was | Now |
@@ -292,6 +414,8 @@ $150 a quarter for each Austin AM, $200 for the Houston manager.
 | 2026-12-28 | A task that serves another goal counts in both ("double benefit") | It counts only in that other goal |
 | 2026-12-28 | Managers at a store see each other's full dollar amounts | Each sees only their own bonus and goals |
 | 2026-12-27 | Paid catering doesn't count as an event | Free or paid both count; the goal is visibility |
+| 2026-12-30 | Instagram is read through a login of ours | No login of ours; a paid reader service is being tried |
+| 2026-12-30 | Palmetto's own posts could count toward the Instagram goal | Only creators' and customers' posts count |
 
 ## December trial
 

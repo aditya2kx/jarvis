@@ -4,6 +4,7 @@ import { NAV_GROUPS } from "@/components/shell/nav-items";
 import { ACCESS_PAGES, type PageId } from "@/lib/access/registry";
 import { canPage, sectionsGranted, type Grant } from "@/lib/access/policy";
 import type { PersonRole } from "@/lib/access/people";
+import { storeDisplayName } from "@/lib/config/stores";
 import { cn } from "@/lib/utils";
 
 const NAV_ICON = new Map(NAV_GROUPS.flatMap((g) => g.items).map((i) => [i.href, i.icon]));
@@ -92,14 +93,16 @@ export function PersonAvatar({ email, size = "md", muted }: { email: string; siz
 
 /** What someone can see, as one chip per page; a partly granted page shows "3/10". */
 export function PageChips({ grant, max = 4, className }: { grant: Grant; max?: number; className?: string }) {
+  const only = grant.stores ? `${grant.stores.map(storeDisplayName).join(", ")} only` : null;
   if (grant.full) {
-    return <span className={cn("text-sm text-muted-foreground", className)}>Every page and section</span>;
+    return <span className={cn("text-sm text-muted-foreground", className)}>Every page and section{only ? ` · ${only}` : ""}</span>;
   }
   const pages = ACCESS_PAGES.filter((p) => canPage(grant, p.id));
   if (!pages.length) return <span className={cn("text-sm text-muted-foreground", className)}>Nothing</span>;
   const shown = pages.slice(0, max);
   return (
     <div className={cn("flex flex-wrap items-center gap-1", className)}>
+      {only ? <span className="inline-flex h-6 items-center rounded-md border border-primary/40 px-1.5 text-xs font-medium text-foreground">{only}</span> : null}
       {shown.map((p) => {
         const n = sectionsGranted(grant, p.id);
         const partial = n < p.sections.length;

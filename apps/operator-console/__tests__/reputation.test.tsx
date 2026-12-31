@@ -1,0 +1,85 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }), unstable_isUnrecognizedActionError: () => false }));
+vi.mock("@/lib/actions/ActionToast", () => ({ useActionToast: () => ({ push: vi.fn() }) }));
+vi.mock("@/components/charts/BarChartCard", () => ({ BarChartCard: ({ title }: { title: string }) => <div>{title}</div> }));
+const act = vi.hoisted(() => ({ note: vi.fn(async () => ({ ok: true })), add: vi.fn(async () => ({ ok: true, data: { id: "OLD", already: false } })), store: vi.fn(async () => ({ ok: true })) }));
+vi.mock("@/app/reputation/actions", () => ({ saveReviewNoteAction: act.note, addPostAction: act.add, setPostStoreAction: act.store, undoPostAction: vi.fn() }));
+
+import { InstagramSection } from "@/components/reputation/InstagramSection";
+import { ReviewsSection } from "@/components/reputation/ReviewsSection";
+import { buckets, collabLift, creators, themes, type Post, type Reputation, type Review } from "@/lib/reputation/data";
+import type { DateWindow } from "@/lib/filters/range";
+
+const post = (id: string, over: Partial<Post> = {}): Post => ({
+  id, by: "ana", own: false, collab: false, type: "reel", day: "2026-12-05", caption: "", url: `https://ig.example/${id}`, stores: ["palmetto"],
+  why: "Tagged Austin", check: null, set_by: null, added_by: null, likes: 1, views: 10, comments: 0, ...over,
+});
+const review = (id: string, over: Partial<Review> = {}): Review => ({ id, reviewer: `Guest ${id}`, rating: 5, comment: "Lovely", url: null, day: "2026-12-05", note: null, ...over });
+const win = { start: "2026-12-01", end: "2026-12-31", label: "December", preset: "custom" } as unknown as DateWindow;
+const props = { win, grain: "month" as const, today: "2026-12-30" };
+const data = (over: Partial<Reputation>): Reputation => ({ store: "palmetto", name: "Austin", posts: [], reviews: [], total: 100, rating: 4.8, read_at: null, ...over });
+
+vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+afterEach(cleanup);
+
+describe("numbers", () => {
+  it("ranks creators by views and leaves Palmetto out", () => {
+    const got = creators([post("1"), post("2", { views: 50 }), post("3", { by: "bo", views: 55 }), post("4", { by: "palmettosuperfoods", own: true, views: 999 })]);
+    expect(got.map((c) => [c.by, c.posts, c.views, c.best.id])).toEqual([["ana", 2, 60, "2"], ["bo", 1, 55, "3"]]);
+  });
+  it("compares collab reels only with enough of both", () => {
+    const five = (collab: boolean, views: number) => Array.from({ length: 5 }, (_, i) => post(`${collab}${i}`, { collab, views }));
+    expect(collabLift([...five(true, 300), ...five(false, 100)])).toBe(3);
+    expect(collabLift(five(true, 300))).toBeNull();
+  });
+  it("counts low-review themes only", () => {
+    expect(themes([review("1", { rating: 2, comment: "Rude staff and a long wait" }), review("2", { comment: "Friendly staff" })]).map((t) => [t.id, t.count])).toEqual([["welcome", 1], ["wait", 1]]);
+  });
+  it("draws no bar after today", () => {
+    expect(buckets({ ...win, start: "2026-11-01", end: "2027-01-31" }, "month", "2026-12-30", [post("1")], (r) => ({ n: r.length })).map((b) => (b as unknown as { n: number }).n)).toEqual([0, 1]);
+  });
+});
+
+describe("Instagram", () => {
+  const posts = [post("A"), post("P", { by: "palmettosuperfoods", own: true, views: 5000 }), post("OLD", { by: "zed", day: "2026-06-01" })];
+  const views = () => within(screen.getByTestId("stat-grid")).getByText("Views on these posts").parentElement!.textContent;
+
+  it("starts with creators, and Palmetto's own posts are one tap away", () => {
+    render(<InstagramSection data={data({ posts })} {...props} />);
+    expect(views()).toContain("10");
+    expect(screen.queryAllByText("@palmettosuperfoods")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Palmetto" }));
+    expect(views()).toContain("5,000");
+  });
+
+  it("shows an added post first even when the Period leaves it out", async () => {
+    render(<InstagramSection data={data({ posts })} {...props} />);
+    expect(screen.queryByText("@zed")).toBeNull();
+    fireEvent.change(screen.getByLabelText(/Instagram link/), { target: { value: "https://www.instagram.com/p/OLD/" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(screen.getAllByText("Added").length).toBeGreaterThan(0));
+    expect(screen.getAllByText("@zed").length).toBeGreaterThan(0);
+  });
+
+  it("asks where an unclear post belongs", () => {
+    render(<InstagramSection data={data({ posts: [post("Q", { check: "Two cities in the caption", stores: [] })] })} {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "Houston" }));
+    expect(act.store).toHaveBeenCalledWith("Q", ["houston"]);
+  });
+});
+
+describe("Reviews", () => {
+  it("goes from a theme to its low reviews and saves what will change", async () => {
+    render(<ReviewsSection data={data({ reviews: [review("1"), review("2", { rating: 1, comment: "No one greeted us" }), review("3", { rating: 2, comment: "Too expensive" })] })} {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: /Welcome and staff/ }));
+    expect(screen.getByText("No one greeted us")).toBeTruthy();
+    expect(screen.queryByText("Too expensive")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Note what we'll change" }));
+    fireEvent.change(screen.getByLabelText("What we'll change"), { target: { value: "Greet at the door" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(act.note).toHaveBeenCalledWith("2", "Greet at the door"));
+  });
+});

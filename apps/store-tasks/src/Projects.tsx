@@ -1,4 +1,4 @@
-import { Check, ChevronsUpDown, ListTodo, Store, Trophy, type LucideIcon } from "lucide-react";
+import { Check, ChevronsUpDown, ListTodo, Star, Store, Trophy, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { cx, Sheet, useEscape, useWide } from "./ui";
@@ -20,7 +20,7 @@ export const storeKey = (id: string) => `store:${id}`;
 function loadPlaces(): Promise<Place[]> {
   places ??= api
     .projects()
-    .then(({ store, stores, projects, goals }) => [
+    .then(({ store, stores, projects, goals, insights }) => [
       ...(stores ?? (store ? [store] : [])).map((s) => ({
         key: storeKey(s.id),
         name: `${s.name} tasks`,
@@ -30,6 +30,7 @@ function loadPlaces(): Promise<Place[]> {
       })),
       ...projects.map((p) => ({ key: p.id, name: p.name, hint: "Private project", href: `/p/${p.id}`, Icon: ListTodo })),
       ...(goals ? [{ key: GOALS, name: "Goals & bonus", hint: "Your goals and what they pay", href: "/goals", Icon: Trophy }] : []),
+      ...(insights ? [{ key: "insights", name: "Reviews & Instagram", hint: "Who posts about us and what guests say", href: insights, Icon: Star }] : []),
     ])
     .catch(() => {
       places = null;

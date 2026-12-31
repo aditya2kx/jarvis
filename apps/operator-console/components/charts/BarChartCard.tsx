@@ -7,6 +7,7 @@ import {
   CartesianGrid,
   Cell,
   ErrorBar,
+  LabelList,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -32,6 +33,8 @@ export type BarValueFormat = "dollars" | "percent" | "number";
 
 /** Most two-line day ticks (date + weekday) that fit side by side on a desktop chart. */
 const MAX_EVERY_DAY_TICKS = 31;
+/** Most bars that leave room for a number above each on a phone. */
+const MAX_TOTALS = 12;
 
 /** Per-bar fill from the signed value (e.g. cash flow green/red). */
 export type SignedValueColors = {
@@ -79,6 +82,16 @@ function isEntryList(v: unknown): v is { label: string; value: string; color?: s
   );
 }
 
+/** What the visible series of one stacked bar add up to; null for bars that stand side by side. */
+export function stackTotal(row: Record<string, unknown>, visible: Series[], stacked: boolean): number | null {
+  const stacks = new Set(visible.map((s) => s.stackId ?? (stacked ? "stack" : s.key)));
+  const values = visible.map((s) => row[s.key]).filter((v) => v != null && !Number.isNaN(Number(v))).map(Number);
+  return stacks.size === 1 && values.length > 1 ? values.reduce((a, v) => a + v, 0) : null;
+}
+
+/** The part on top of a stacked bar: the last one with anything in it. */
+export const topPart = (row: Record<string, unknown>, visible: Series[]) => visible.findLast((s) => Number(row[s.key]) > 0)?.key;
+
 /** Readout for one bar group: visible series by value, largest first. A row's
  *  `tooltipEntries` replace the series list (fixed order; values pre-formatted) and
  *  `tooltipLines` become footnotes. */
@@ -88,6 +101,7 @@ function barReadout(
   visible: Series[],
   colorOf: (s: Series, row: Record<string, unknown>) => string,
   valueFormat: BarValueFormat,
+  stacked: boolean,
 ): Readout | null {
   if (!row) return null;
   const notes = Array.isArray(row.tooltipLines)
@@ -104,7 +118,9 @@ function barReadout(
           color: colorOf(s, row),
         }));
   if (!rows.length && !notes.length) return null;
-  return { title: axisLabel(label), rows, notes };
+  const total = isEntryList(row.tooltipEntries) || valueFormat === "percent" ? null : stackTotal(row, visible, stacked);
+  const all = total === null ? rows : [...rows, { label: "Total", value: formatTooltipValue(total, valueFormat) }];
+  return { title: axisLabel(label), rows: all, notes };
 }
 
 function signedFill(value: unknown, colors: SignedValueColors): string {
@@ -157,6 +173,7 @@ export function BarChartCard({
   signedValueColors,
   band,
   stackOffset,
+  barTotals = false,
 }: {
   title: string;
   data: Record<string, unknown>[];
@@ -177,6 +194,8 @@ export function BarChartCard({
   band?: { seriesKey: string; dataKey: string };
   /** `sign`: stack values above zero up and values below zero down (Recharts stackOffset). */
   stackOffset?: "sign";
+  /** Write each stacked bar's total above it (few, wide bars only). */
+  barTotals?: boolean;
 }) {
   const multilineX = data.some((row) => String(row[xKey] ?? "").includes("\n"));
   // Every multi-line day tick fits on desktop up to about a month of bars; past that, and at
@@ -194,7 +213,7 @@ export function BarChartCard({
   const isHidden = (s: Series) => hidden.has(s.legendWith ?? s.key);
   const visible = series.filter((s) => !isHidden(s));
   const readoutFor = (label: unknown, row: Record<string, unknown> | undefined) =>
-    barReadout(label, row, visible, colorOf, valueFormat);
+    barReadout(label, row, visible, colorOf, valueFormat, stacked);
   return (
     <Card>
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2 space-y-0">
@@ -217,7 +236,7 @@ export function BarChartCard({
           <BarChart
             data={data}
             stackOffset={stackOffset}
-            margin={{ top: 8, right: 12, left: -4, bottom: multilineX ? 8 : 0 }}
+            margin={{ top: barTotals ? 20 : 8, right: 12, left: -4, bottom: multilineX ? 8 : 0 }}
           >
             {hatched.length ? (
               <defs>
@@ -299,6 +318,15 @@ export function BarChartCard({
                 >
                   {band?.seriesKey === s.key ? (
                     <ErrorBar dataKey={band.dataKey} width={10} strokeWidth={1.5} stroke="var(--foreground)" direction="y" />
+                  ) : null}
+                  {barTotals && data.length <= MAX_TOTALS ? (
+                    <LabelList
+                      position="top"
+                      className="fill-foreground"
+                      fontSize={12}
+                      fontWeight={600}
+                      dataKey={(row: Record<string, unknown>) => (topPart(row, visible) === s.key ? stackTotal(row, visible, stacked) || "" : "")}
+                    />
                   ) : null}
                   {useSigned
                     ? data.map((row, idx) => (

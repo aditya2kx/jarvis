@@ -12,9 +12,8 @@ import { clock, DRAFTS_CHANNEL, type SlackChannels } from "@/lib/automations/dut
 import { reviewChannels, reviewPostState, type ReviewMode, type ReviewOverview, type ReviewPostSettings } from "@/lib/automations/reviewPosts";
 import { formatDateTime } from "@/lib/format";
 import { saveReviewPostsAction } from "./actions";
+import { ChannelSelect, selectClass } from "./ChannelSelect";
 
-const selectClass =
-  "min-h-11 w-full rounded-md border border-input bg-background px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 export function ReviewPostsEditor({ data, slack }: { data: ReviewOverview; slack: SlackChannels }) {
   const { run, isPending, stage, error } = useConsoleAction();
@@ -22,7 +21,6 @@ export function ReviewPostsEditor({ data, slack }: { data: ReviewOverview; slack
   const patch = (change: Partial<ReviewPostSettings>) => setForm((f) => ({ ...f, ...change }));
 
   const channels = reviewChannels(slack, data.store, DRAFTS_CHANNEL);
-  const missing = form.channel_id && !channels.some((c) => c.id === form.channel_id);
   const dirty = JSON.stringify(form) !== JSON.stringify(data.settings);
   const live = data.settings;
 
@@ -33,12 +31,12 @@ export function ReviewPostsEditor({ data, slack }: { data: ReviewOverview; slack
           Automations
         </Link>
         <span>/</span>
-        <span className="text-foreground">Google reviews · {data.name}</span>
+        <span className="text-foreground">Reviews and Instagram · {data.name}</span>
       </div>
 
       <Card data-testid="review-posts">
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0">
-          <CardTitle className="text-base">{data.name}</CardTitle>
+          <CardTitle className="text-base">Google reviews</CardTitle>
           <Badge variant={live.enabled ? "default" : "secondary"}>
             {live.enabled ? `Now in #${live.channel_name ?? DRAFTS_CHANNEL}` : "Off"}
           </Badge>
@@ -51,23 +49,7 @@ export function ReviewPostsEditor({ data, slack }: { data: ReviewOverview; slack
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="review-channel">Slack channel</Label>
-              <select
-                id="review-channel"
-                className={selectClass}
-                value={form.channel_id ?? ""}
-                onChange={(e) => {
-                  const picked = channels.find((c) => c.id === e.target.value);
-                  patch({ channel_id: picked?.id ?? null, channel_name: picked?.name ?? null });
-                }}
-              >
-                <option value="">#{DRAFTS_CHANNEL}</option>
-                {missing && <option value={form.channel_id!}>#{form.channel_name} (bot not in it)</option>}
-                {channels.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    #{c.name}
-                  </option>
-                ))}
-              </select>
+              <ChannelSelect id="review-channel" value={form} channels={channels} onChange={patch} />
             </div>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="review-mode">When</Label>

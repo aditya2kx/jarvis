@@ -8,7 +8,7 @@ import { Avatar, Button, cx, Field, Input, inputClass, Notice, Sheet } from "./u
 /** Shift facts are the only ones with a start time to be late for. */
 const SHIFTS = "Shift schedule";
 const TASKS = "Store Tasks";
-export const SOURCES = [SHIFTS, "Timecards", "Store hours", "Event tasks", "Sold-out items", PURCHASES, "Store Tasks", "Content tracker", "Google reviews", "Entered by hand"];
+export const SOURCES = [SHIFTS, "Timecards", "Store hours", "Event tasks", "Sold-out items", PURCHASES, "Store Tasks", "Instagram", "Google reviews", "Entered by hand"];
 
 const KINDS: { id: GoalKind; label: string }[] = [
   { id: "coverage", label: "Coverage" },

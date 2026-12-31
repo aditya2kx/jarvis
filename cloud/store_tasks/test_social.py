@@ -129,3 +129,23 @@ def test_the_slack_words(monkeypatch):
     event = {"store": "palmetto", "store_name": "Austin", "channel": "C9", "posts": [post()]}
     assert c.post("/internal/social", json=event).status_code == 401
     assert c.post("/internal/social", json=event, headers=H).get_json() == {"ok": True} and posted == ["C9"]
+
+
+def test_a_store_cannot_change_a_post_it_does_not_have(env):
+    social.save(env.tasks, [post("HOU", stores=["houston"])])
+    url = "/internal/social/posts/HOU"
+    assert env.client.put(f"{url}/stores", json={"stores": ["palmetto"], "store": "palmetto"}, headers=H).status_code == 404
+    assert env.client.put(f"{url}/stores", json={"stores": ["palmetto"], "store": "houston"}, headers=H).status_code == 200
+    # Moved away from Houston, so Houston may still take it back.
+    assert env.client.post(f"{url}/undo", json={"store": "houston"}, headers=H).get_json()["stores"] == ["houston"]
+
+
+def test_the_link_to_the_console_page_is_the_owners_until_a_stores_is_turned_on(env, monkeypatch):
+    monkeypatch.setenv("STORE_TASKS_INSIGHTS_URL", "https://console.example/reputation")
+    people = [{"id": "m", "name": "M", "store": "palmetto", "role": "AM", "emails": ["m@x.co"]}]
+    env.tasks.docs.set(st.GOALS, "main", {"id": "main", "version": 1, "owners": [{"id": "o", "name": "O", "emails": ["o@x.co"]}], "people": people,
+                                          "access": {"palmetto": ["m"]}, "access_history": [], "goals": [], "starts": "2027-01", "pay": {}})
+    link = lambda who: env.client.get("/v1/projects", headers={"X-Test-Google": who}).get_json().get("insights")  # noqa: E731
+    assert link("o@x.co") == "https://console.example/reputation" and link("m@x.co") is None
+    env.client.put("/internal/stores/palmetto/social-settings", json={"managers": True}, headers=H)
+    assert link("m@x.co") == "https://console.example/reputation" and link("stranger@x.co") is None

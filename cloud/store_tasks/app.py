@@ -404,6 +404,16 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
                 continue  # still signs in for a store, another project or their goals
             signin_access.set(e, allowed)
 
+    def insights_url(email: str) -> str | None:
+        """The console page behind the Instagram and review goals; a manager's link shows once their store's is on."""
+        try:
+            program, me = goals.who(email)
+        except svc.NotFound:
+            return None
+        store_id = next((m["store"] for m in program["people"] if m["id"] == me["id"]), None)
+        ok = me["owner"] or social.settings(tasks, store_id)["managers"]
+        return os.environ.get("STORE_TASKS_INSIGHTS_URL") or None if ok else None
+
     @app.get("/v1/projects")
     @person_required
     def projects():
@@ -412,8 +422,9 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
         stores = []
         if acct and acct.get("active", True):
             stores = [{"id": s, "name": tasks.store(s).name} for s in [acct["store"], *sorted(acct.get("also") or {})]]
+        page = insights_url(g.email)
         return jsonify(store=stores[0] if stores else None, stores=stores, projects=tracker.projects(g.email),
-                       **({"goals": True} if goals.allowed(g.email) else {}))
+                       **({"goals": True} if goals.allowed(g.email) else {}), **({"insights": page} if page else {}))
 
     @app.get("/v1/projects/<pid>")
     @person_required
@@ -500,7 +511,7 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
     @person_required
     def goals_view():
         device = auth.sign_google(g.email, tasks.now().timestamp()) if g.has_device else None
-        return jsonify({**goals.view(g.email), "device": device})
+        return jsonify({**goals.view(g.email), "device": device, "insights": insights_url(g.email)})
 
     @app.post("/v1/goals/acts")
     @person_required
@@ -762,7 +773,7 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
             social.set_stores(tasks, code, [store_id], by)
         else:
             try:
-                rows = instagram.by_link([f"https://www.instagram.com/p/{code}/"], limit=0.02)
+                rows = instagram.by_link([f"https://www.instagram.com/p/{code}/"], limit=0.02, wait=60)
             except Exception as e:
                 log.error("store-tasks fail reason=social_link post=%s err=%r", code, e)
                 return jsonify(error="Instagram could not be read just now. Try again in a few minutes."), 502
@@ -791,6 +802,7 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
     @internal_required
     def social_stores(pid: str):
         b = body()
+        social.shown_to(tasks, pid, b.get("store"))
         got = social.set_stores(tasks, pid, list(b.get("stores") or []), str(b.get("by") or "operator"))
         social_changed()
         return jsonify(stores=got["stores"], set_by=got["set_by"])
@@ -798,7 +810,9 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
     @app.post("/internal/social/posts/<pid>/undo")
     @internal_required
     def social_undo(pid: str):
-        got = social.undo(tasks, pid, str(body().get("by") or "operator"))
+        b = body()
+        social.shown_to(tasks, pid, b.get("store"))
+        got = social.undo(tasks, pid, str(b.get("by") or "operator"))
         social_changed()
         return jsonify(stores=got["stores"], check=got["check"])
 

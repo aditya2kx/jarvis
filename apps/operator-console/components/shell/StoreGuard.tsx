@@ -2,7 +2,8 @@
 
 import { createContext, useContext, useEffect, useMemo, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { readStoreCookie, storeDisplayName, type StoreId } from "@/lib/config/stores";
+import { readStoreCookie, STORE_COOKIE, storeDisplayName, type StoreId } from "@/lib/config/stores";
+import { writeFilterCookie } from "@/lib/filters/range";
 
 type Rendered = { store: StoreId; refresh: () => void };
 
@@ -24,9 +25,15 @@ export function staleStoreMessage(rendered: StoreId | null): string | null {
   return `This tab was showing ${storeDisplayName(rendered)}, but the console is now on ${storeDisplayName(selected)}. The page has been reloaded — nothing was saved.`;
 }
 
-/** Re-renders a tab for the selected store as soon as it is looked at again. */
-export function StoreGuard({ store, children }: { store: StoreId; children: ReactNode }) {
+/**
+ * Re-renders a tab for the selected store as soon as it is looked at again. `fixed`: the person
+ * has one store, so a choice left over from before is put right instead of refusing their saves.
+ */
+export function StoreGuard({ store, fixed = false, children }: { store: StoreId; fixed?: boolean; children: ReactNode }) {
   const router = useRouter();
+  useEffect(() => {
+    if (fixed && readStoreCookie() !== store) writeFilterCookie(STORE_COOKIE, store);
+  }, [fixed, store]);
   useEffect(() => {
     const check = () => {
       if (document.visibilityState === "visible" && staleStoreMessage(store)) router.refresh();

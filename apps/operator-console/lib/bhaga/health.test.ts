@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const getAccessToken = vi.fn().mockResolvedValue({ token: "tok" });
 vi.mock("google-auth-library", () => ({
+  OAuth2Client: class {},
   GoogleAuth: class {
     getClient() {
       return Promise.resolve({ getAccessToken });

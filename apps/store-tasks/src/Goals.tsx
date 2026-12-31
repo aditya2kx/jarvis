@@ -6,7 +6,7 @@ import {
   type Access, type Change, type Goal, type GoalKind, type GoalProgress, type GoalResult, type Item, type Measure, type Part, type PartProgress, type PartResult, type Purchase, type Standing, type Status, type StatusWord, type Viewer,
 } from "./goalRules";
 import { ApiError, device } from "./api";
-import { applyView, goalsApi, MANAGERS, MONTHS, OWNER, PAY, problem, STORES, TODAY, type Act, type GoalsView, type Manager, type Submission } from "./goalsData";
+import { applyView, goalsApi, INSIGHTS, MANAGERS, MONTHS, OWNER, PAY, problem, STORES, TODAY, type Act, type GoalsView, type Manager, type Submission } from "./goalsData";
 import { EventTasks, type EventActions } from "./EventTasks";
 import { GoalForm, type GoalDraft } from "./GoalForm";
 import { DetailPane, FilterBar, FilterSelect, LinkText, Notes, OutLink, Section, type NoteLike } from "./parts";
@@ -736,6 +736,16 @@ function GoalDetail({ row, progress, period, viewer, on, onAward, onComment, onE
         </span>
       </div>
       {goal.rule && <Notice>{goal.rule}</Notice>}
+      {INSIGHTS && (goal.kind === "social" || goal.kind === "reviews") && (
+        <a href={`${INSIGHTS}#${goal.kind === "social" ? "instagram" : "reviews"}`} className="flex min-h-12 items-center gap-3 rounded-xl border border-border px-4 py-2 transition hover:bg-muted/60 active:bg-muted">
+          {goal.kind === "social" ? <Camera aria-hidden className="size-4 text-primary" /> : <Star aria-hidden className="size-4 text-primary" />}
+          <span className="flex-1">
+            <span className="block text-[15px] font-medium">{goal.kind === "social" ? "All posts and insights" : "All reviews and insights"}</span>
+            {goal.kind === "social" && <span className="block text-[13px] text-muted-foreground">Add a missing post or fix its store</span>}
+          </span>
+          <ArrowRight aria-hidden className="size-4 text-muted-foreground" />
+        </a>
+      )}
       {viewer.owner && elapsedFraction(period, TODAY) < 1 && (
         <Button variant="outline" className="min-h-10" onClick={onEdit}>
           <Pencil className="size-4" />

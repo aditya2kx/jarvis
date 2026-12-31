@@ -45,12 +45,12 @@ def left() -> tuple[float, float]:
     return d["limits"]["maxMonthlyUsageUsd"] - d["current"]["monthlyUsageUsd"], max(days, 0.0)
 
 
-def read(reader: str, ask: dict, limit: float) -> list[dict]:
+def read(reader: str, ask: dict, limit: float, wait: float = WAIT_SECONDS) -> list[dict]:
     """One run, never more than ``limit`` dollars. Not started twice: a second run would be paid for too."""
     run = call(f"acts/{reader.replace('/', '~')}/runs?maxTotalChargeUsd={limit}", ask)["data"]
     began = time.monotonic()
     while run["status"] in ("READY", "RUNNING", "TIMING-OUT", "ABORTING"):
-        if time.monotonic() - began > WAIT_SECONDS:
+        if time.monotonic() - began > wait:
             raise ReadFailed(f"{reader} run {run['id']} is still going")
         time.sleep(3)
         run = call(f"actor-runs/{run['id']}")["data"]
@@ -129,8 +129,8 @@ def stories(limit: float = 0.05) -> list[dict]:
     return [s for s in map(story, read(STORIES, {"usernames": [OURS]}, limit)) if s]
 
 
-def by_link(urls: list[str], limit: float = 0.4) -> list[dict]:
-    return _posts(read(POSTS, {"directUrls": urls, "resultsType": "posts", "resultsLimit": 1}, limit)) if urls else []
+def by_link(urls: list[str], limit: float = 0.4, wait: float = WAIT_SECONDS) -> list[dict]:
+    return _posts(read(POSTS, {"directUrls": urls, "resultsType": "posts", "resultsLimit": 1}, limit, wait)) if urls else []
 
 
 def search(words: list[str], since: str, limit: float = 0.12) -> list[str]:

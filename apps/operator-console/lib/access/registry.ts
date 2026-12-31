@@ -50,6 +50,15 @@ export const ACCESS_PAGES = [
     ],
   },
   {
+    id: "reputation",
+    label: "Reviews & Instagram",
+    href: "/reputation",
+    sections: [
+      { id: "instagram", label: "Instagram" },
+      { id: "reviews", label: "Google reviews" },
+    ],
+  },
+  {
     id: "accounting",
     label: "Accounting",
     href: "/accounting",
@@ -92,7 +101,7 @@ export const ACCESS_PAGES = [
     sections: [
       { id: "team-pulse", label: "Team pulse" },
       { id: "duty-summaries", label: "Duty summaries" },
-      { id: "google-reviews", label: "Google reviews" },
+      { id: "google-reviews", label: "Reviews and Instagram (Slack)" },
       { id: "unavailability-reminder", label: "Unavailability reminder" },
       { id: "monthly-recognition", label: "Monthly recognition" },
     ],

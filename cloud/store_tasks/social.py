@@ -21,7 +21,7 @@ log = logging.getLogger("store_tasks")
 
 KINDS = ("reel", "carousel", "image", "story")
 NUMBERS = ("likes", "views", "comments")
-DEFAULTS = {"enabled": True, "channel_id": None, "channel_name": None}
+DEFAULTS = {"enabled": True, "channel_id": None, "channel_name": None, "managers": False}  # managers: they get the link to the console page
 KEPT = 20
 TOO_LATE = datetime.timedelta(days=3)  # after an outage: older news is saved, not posted
 SAID = ("by", "name", "own", "collab", "type", "at", "caption", "url", "place")
@@ -94,6 +94,16 @@ def set_stores(tasks: svc.Tasks, pid: str, stores: list[str], by: str) -> dict:
            "changes": [*(have.get("changes") or []), was]}
     tasks.docs.set(st.SOCIAL_POSTS, pid, new, merge=True)
     return {**have, **new}
+
+
+def shown_to(tasks: svc.Tasks, pid: str, store_id: str | None) -> None:
+    """Refuse a change from a store the post is not on: it must be there now, be unplaced, or have just been moved away."""
+    have = tasks.docs.get(st.SOCIAL_POSTS, pid)
+    if have is None:
+        raise svc.NotFound("post")
+    before = (have.get("changes") or [{}])[-1]
+    if not (have.get("check") or before.get("check") or store_id in have["stores"] or store_id in (before.get("stores") or [])):
+        raise svc.NotFound("post")
 
 
 def undo(tasks: svc.Tasks, pid: str, by: str) -> dict:
@@ -201,8 +211,8 @@ def settings(tasks: svc.Tasks, store_id: str) -> dict:
 def save_settings(tasks: svc.Tasks, store_id: str, change: dict, by: str) -> dict:
     """Change the settings given. The versions before are kept on the document."""
     new = {**settings(tasks, store_id), **{k: v for k, v in change.items() if k in DEFAULTS}}
-    if not isinstance(new["enabled"], bool):
-        raise svc.Invalid("posting is on or off")
+    if not isinstance(new["enabled"], bool) or not isinstance(new["managers"], bool):
+        raise svc.Invalid("each setting is on or off")
     new["channel_id"], new["channel_name"] = new["channel_id"] or None, new["channel_name"] or None
     cur = tasks.docs.get(st.SOCIAL_SETTINGS, store_id) or {}
     history = (cur.get("history") or []) + ([{k: v for k, v in cur.items() if k not in ("id", "history")}] if cur else [])

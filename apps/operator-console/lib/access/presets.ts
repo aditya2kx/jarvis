@@ -25,6 +25,7 @@ export const ACCESS_PRESETS: AccessPreset[] = [
         sales: "all",
         labor: ["labor-hours", "concurrent", "coverage", "availability", "hours-per-person", "open-shifts", "one-person", "punch-gaps", "solo"],
         "order-quality": "all",
+        reputation: "all",
         inventory: "all",
         automations: "all",
         pipeline: "all",

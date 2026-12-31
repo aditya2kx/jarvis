@@ -31,6 +31,7 @@ import {
   type GrantVersion,
 } from "@/lib/access/policy";
 import type { AccessPerson } from "@/lib/access/people";
+import { STORE_IDS, storeDisplayName, type StoreId } from "@/lib/config/stores";
 import { cn } from "@/lib/utils";
 
 const TOTAL_SECTIONS = ACCESS_PAGES.reduce((n, p) => n + p.sections.length, 0);
@@ -70,7 +71,8 @@ export function PersonAccessDrawer({
   const adding = person === null;
   const mine = history.filter((h) => h.email === person?.email);
   const hasAny = grant.full || Object.keys(grant.pages).length > 0;
-  const preset = matchPreset(grant);
+  const preset = matchPreset({ ...grant, stores: undefined });
+  const setStores = (stores: StoreId[] | undefined) => setGrant((g) => ({ ...g, stores }));
   const dirty =
     adding ||
     person.role === "default" ||
@@ -162,6 +164,33 @@ export function PersonAccessDrawer({
             </div>
           ) : null}
 
+          <section className="flex flex-col gap-2" aria-labelledby="access-stores">
+            <h3 id="access-stores" className="text-sm font-medium">
+              Stores
+            </h3>
+            <div className="flex flex-wrap gap-2" role="radiogroup" aria-labelledby="access-stores">
+              {[undefined, ...STORE_IDS].map((s) => {
+                const on = s ? grant.stores?.length === 1 && grant.stores[0] === s : !grant.stores;
+                return (
+                  <button
+                    key={s ?? "all"}
+                    type="button"
+                    role="radio"
+                    aria-checked={on}
+                    disabled={isPending}
+                    onClick={() => setStores(s && [s])}
+                    className={cn(
+                      "min-h-11 rounded-xl border px-4 text-sm font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
+                      on ? "border-primary bg-primary/[0.06] shadow-sm" : "hover:border-foreground/20 hover:bg-muted/50",
+                    )}
+                  >
+                    {s ? `${storeDisplayName(s)} only` : "All stores"}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
           <section className="flex flex-col gap-2" aria-labelledby="access-presets">
             <div className="flex items-baseline justify-between">
               <h3 id="access-presets" className="text-sm font-medium">
@@ -179,7 +208,7 @@ export function PersonAccessDrawer({
                     role="radio"
                     aria-checked={on}
                     disabled={isPending}
-                    onClick={() => setGrant(p.grant)}
+                    onClick={() => setGrant({ ...p.grant, stores: grant.stores })}
                     data-testid={`preset-${p.id}`}
                     className={cn(
                       "group relative flex min-h-16 flex-col items-start gap-0.5 rounded-xl border px-3 py-2.5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",

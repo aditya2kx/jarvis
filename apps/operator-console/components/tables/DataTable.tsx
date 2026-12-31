@@ -581,12 +581,14 @@ function PhoneCards<TData>({
   table,
   rowClassName,
   filterHint,
+  firstRows,
 }: {
   table: TanTable<TData>;
   rowClassName: (row: TData) => string | undefined;
   filterHint: boolean;
+  firstRows: number;
 }) {
-  const [limit, setLimit] = useState(PHONE_PAGE);
+  const [limit, setLimit] = useState(Math.min(firstRows, PHONE_PAGE));
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const rows = table.getRowModel().rows;
   const shown = rows.slice(0, limit);
@@ -691,6 +693,8 @@ export function DataTable<TData>({
   enableColumnFilters = false,
   onFilteredRowsChange,
   getRowId,
+  firstRows = TABLE_PAGE,
+  phoneStart = "table",
 }: {
   columns: ColumnDef<TData>[];
   data: TData[];
@@ -706,6 +710,10 @@ export function DataTable<TData>({
   onFilteredRowsChange?: (rows: TData[]) => void;
   /** Stable row id (Accounting: transaction_id). Omit to use TanStack index default. */
   getRowId?: (row: TData, index: number) => string;
+  /** Rows shown before "Show more"; sorting still covers every row. */
+  firstRows?: number;
+  /** What a phone shows first; cards when a column people act on would be off-screen. */
+  phoneStart?: "cards" | "table";
 }) {
   // A phone is too narrow for several frozen columns (Accounting's five are 568px on a
   // 390px screen), so below md only the first one stays frozen and the rest scroll.
@@ -721,7 +729,7 @@ export function DataTable<TData>({
   // ledgers (Accounting) without replacing page-level FilterSelect controls.
   const [sorting, setSorting] = useState<SortingState>(initialSorting);
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
-  const [rowLimit, setRowLimit] = useState(TABLE_PAGE);
+  const [rowLimit, setRowLimit] = useState(firstRows);
 
   const filterGroups = useMemo(() => {
     const out: Partial<Record<string, FilterGroup>> = {};
@@ -960,7 +968,7 @@ export function DataTable<TData>({
     const meta = c.meta as { wrap?: boolean; maxWidth?: number; width?: number } | undefined;
     return Boolean(meta?.maxWidth != null || meta?.width != null);
   });
-  const [phoneView, setPhoneView] = useState<"cards" | "table">("table");
+  const [phoneView, setPhoneView] = useState(phoneStart);
 
   return (
     // Frozen cells and the sticky header need an opaque fill that matches what's behind the
@@ -1003,6 +1011,7 @@ export function DataTable<TData>({
           table={table}
           rowClassName={rowClassName}
           filterHint={enableColumnFilters}
+          firstRows={firstRows}
         />
       ) : null}
       <div

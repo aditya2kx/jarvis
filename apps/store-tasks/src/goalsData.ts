@@ -43,6 +43,8 @@ export interface GoalsView {
   access?: Access;
   access_history?: Change[];
   device?: string | null;
+  /** The console page with all posts and reviews, for those who may open it. */
+  insights?: string | null;
 }
 
 // The screen's fixed facts, set once per answer from the API before it is drawn.
@@ -51,11 +53,14 @@ export let PAY: PaySchedule = { anchorEnd: "2026-05-17", days: 14, checkLagDays:
 export let STORES: { id: string; name: string }[] = [];
 export let MANAGERS: Manager[] = [];
 export let TODAY = "";
+/** The console page with all posts and reviews; null for whoever may not open it. */
+export let INSIGHTS: string | null = null;
 /** Months of the program so far, newest first. */
 export let MONTHS: string[] = [];
 
 export function applyView(v: GoalsView) {
   [OWNER, PAY, STORES, MANAGERS, TODAY] = [v.owner, v.pay, v.stores, v.people, v.today];
+  if (v.insights !== undefined) INSIGHTS = v.insights; // only the first answer carries it
   MONTHS = [];
   const [y, m] = v.today.split("-").map(Number);
   for (let i = 0; ; i++) {

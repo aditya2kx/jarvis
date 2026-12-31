@@ -1,7 +1,7 @@
 import { StoreFilter } from "./StoreFilter";
 import { MobilePageTitle } from "./MobilePageTitle";
 import { ThemeToggle } from "./ThemeToggle";
-import type { StoreScope } from "@/lib/config/stores";
+import type { StoreId, StoreScope } from "@/lib/config/stores";
 import { pipelineRuns } from "@/lib/bq/queries";
 import { cn } from "@/lib/utils";
 import { runTone } from "@/lib/run-status";
@@ -34,10 +34,13 @@ async function PipelineDot() {
 /** `canViewAs`: an owner not already viewing as someone gets the View as… picker. */
 export function Topbar({
   scope,
+  stores,
   operatorEmail,
   canViewAs,
 }: {
   scope: StoreScope;
+  /** The only stores this person may switch between; left out = all. */
+  stores?: StoreId[];
   operatorEmail?: string;
   canViewAs?: boolean;
 }) {
@@ -65,7 +68,7 @@ export function Topbar({
         <div className="flex shrink-0 items-center gap-2 text-sm text-muted-foreground sm:gap-3">
           {canViewAs ? <ViewAsButton /> : null}
           <ThemeToggle />
-          <StoreFilter scope={scope} />
+          <StoreFilter scope={scope} stores={stores} />
           {operatorEmail ? <span className="hidden sm:inline">{operatorEmail}</span> : null}
         </div>
       </div>

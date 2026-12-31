@@ -47,6 +47,11 @@ owners unless `CONSOLE_OWNER_EMAILS` is set); to try a non-owner locally set
 A new section with an obvious audience may also belong in a preset (`lib/access/presets.ts`);
 presets are only starting points in the drawer, never stored as such.
 
+A grant can be limited to one store (`stores` in the grant; left out = every store). It is enforced where the store is
+picked, `currentStore()` / `currentScope()` in `lib/config/current-store.ts`, so every page, read and save gets that
+store whatever the cookie says. Code that takes a store from the browser instead must check it with `allowedStore`
+(see `checkStore` in `app/accounting/actions.ts`).
+
 ### Read-only preview mode
 
 `CONSOLE_PREVIEW=1` shows a **Preview** badge in the top bar, refuses every non-GET

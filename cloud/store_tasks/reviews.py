@@ -24,6 +24,7 @@ DEFAULTS = {"enabled": True, "mode": RIGHT_AWAY, "at": "20:00", "channel_id": No
             "bonus_from": "2027-01-01"}
 MAX_BONUS = 200
 KEPT = 20
+MAX_NOTE = 500
 RETRY = datetime.timedelta(minutes=15)
 TOO_LATE = datetime.timedelta(days=3)  # after an outage: older news is saved, not posted
 
@@ -85,6 +86,16 @@ def save(tasks: svc.Tasks, store_id: str, rows: list[dict]) -> int:
         elif said["posted_at"] and any(have.get(k) != v for k, v in said.items()):
             tasks.docs.set(st.REVIEWS, rid, said, merge=True)
     return added
+
+
+def save_note(tasks: svc.Tasks, store_id: str, review_id: str, text: str, by: str) -> dict:
+    """What the store will change because of a review. The ones before are kept; an empty one clears it."""
+    have = tasks.docs.get(st.REVIEWS, review_id)
+    if have is None or have["store"] != store_id:
+        raise svc.NotFound("review")
+    note = {"text": text.strip()[:MAX_NOTE], "by": by, "at": tasks.now().isoformat()}
+    tasks.docs.set(st.REVIEWS, review_id, {"note": note if note["text"] else None, "notes": [*(have.get("notes") or []), note]}, merge=True)
+    return note
 
 
 def posted_on(review: dict, tz: datetime.tzinfo) -> str:

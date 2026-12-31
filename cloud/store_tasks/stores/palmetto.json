@@ -4,6 +4,13 @@
   "tz": "America/Chicago",
   "shifts_dataset": "bhaga",
   "google": {"location": "locations/6979069171034537245", "cid": "10222791826497716658"},
+  "instagram": {
+    "hard": ["1900\\s+aldrich", "\\baldrich\\b", "\\bmueller\\b", "\\b78723\\b", "\\baustin\\b"],
+    "strong": ["\\batx\\b", "#muelleratx\\b", "#austineats\\b", "#austintexas\\b", "\\b512\\b"],
+    "creator": ["\\baustin\\b", "\\batx\\b", "\\bmueller\\b", "\\b512\\b"],
+    "looks": "Austin (Mueller, 1900 Aldrich St Suite 145): green plant wall with a yellow neon sign \"Real Acai. Everytime.\"",
+    "searches": ["palmetto superfoods austin", "palmetto mueller austin", "acai bowl austin"]
+  },
   "cutover_date": null,
   "shifts": [
     {"id": "opening", "label": "Opening", "due": "07:00", "team_from": "05:30", "team_to": "08:00"},

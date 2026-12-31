@@ -25,12 +25,14 @@ consume its events. See cloud/store_tasks/README.md.
     /v1/projects[/<id> (+ /parse, /items, /items/<id>/notes, /members)]   private projects, by Google account (members)
     POST /internal/tick              scheduled: shared-shift sync, Slack accounts, duty summaries
     POST /internal/stores/<s>/reviews, GET|PUT …/review-settings   customer reviews in, and how they post
+    GET /internal/stores/<s>/reputation, GET|PUT …/social-settings, /internal/social/…   Instagram posts and corrections
     POST /internal/stores/<s>/sync-shifts | tasks, GET|PUT …/duty-summaries, GET …/closing-counts
     GET /internal/goals/sources, GET|PUT …/state/<key>, PUT …/facts   what the goals jobs read and found
 """
 
 from __future__ import annotations
 
+import base64
 import datetime
 import functools
 import hmac
@@ -44,7 +46,7 @@ from flask import Flask, Response, g, jsonify, redirect, request
 from skills.google_signin import access, identity
 
 
-from cloud.store_tasks import auth, goal_own, goals as gl, notify, reviews, shared_sync, slack_people, slack_tasks, summaries, watch
+from cloud.store_tasks import auth, goal_own, goals as gl, instagram, instagram_place, notify, reviews, shared_sync, slack_people, slack_tasks, social, summaries, watch
 from cloud.store_tasks import service as svc
 from cloud.store_tasks import tracker as tr
 from cloud.store_tasks import store as st
@@ -710,6 +712,124 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
         return jsonify(added=added, held=tasks.docs.count(st.REVIEWS, store=store_id, source="google"),
                        posted=reviews.publish_due(tasks, store_id))
 
+    @app.put("/internal/stores/<store_id>/reviews/<review_id>/note")
+    @internal_required
+    def review_note(store_id: str, review_id: str):
+        b = body()
+        return jsonify(reviews.save_note(tasks, store_id, review_id, str(b.get("text") or ""), str(b.get("by") or "operator")))
+
+    # Instagram: the job reads and sends; the console shows and corrects.
+
+    @app.get("/internal/stores/<store_id>/reputation")
+    @internal_required
+    def reputation(store_id: str):
+        return jsonify(social.overview(tasks, store_id))
+
+    @app.get("/internal/social/known")
+    @internal_required
+    def social_known():
+        return jsonify(posts=social.known(tasks))
+
+    def social_changed() -> None:
+        """What follows a change that is already saved. A failure here must not make the caller send it again."""
+        try:
+            social.refresh(goals)
+            social.publish_due(tasks)
+        except Exception as e:
+            log.error("store-tasks fail reason=social_follow_up err=%r", e)
+
+    @app.post("/internal/social/posts")
+    @internal_required
+    def social_save():
+        b = body()
+        got = social.save(tasks, list(b.get("posts") or []), quiet=bool(b.get("quiet")), by=b.get("by") or None)
+        social_changed()
+        return jsonify(got)
+
+    @app.post("/internal/stores/<store_id>/social/links")
+    @internal_required
+    def social_add(store_id: str):
+        """Add a post by its link for this store. Whoever adds it says it is about us, so nothing else is checked."""
+        tasks.store(store_id)
+        b = body()
+        by, code = str(b.get("by") or "operator"), instagram.code_of(str(b.get("url") or ""))
+        if not code:
+            raise svc.Invalid("Paste the link of one Instagram post or reel.")
+        have = tasks.docs.get(st.SOCIAL_POSTS, code)
+        if have and have["stores"] and not have["check"]:
+            return jsonify(id=code, already=True, stores=have["stores"])
+        if have:
+            social.set_stores(tasks, code, [store_id], by)
+        else:
+            try:
+                rows = instagram.by_link([f"https://www.instagram.com/p/{code}/"], limit=0.02)
+            except Exception as e:
+                log.error("store-tasks fail reason=social_link post=%s err=%r", code, e)
+                return jsonify(error="Instagram could not be read just now. Try again in a few minutes."), 502
+            row = next((r for r in rows if r["id"] == code), None)
+            if row is None:
+                raise svc.Invalid("That post could not be opened. It may be private or deleted.")
+            social.save(tasks, [{**row, "stores": [store_id], "why": "Added by hand"}], by=by)
+            try:
+                tasks.photos.put(f"social/{code}.jpg", instagram_place.small(instagram_place.fetch(row["cover"]), 320, square=True), "image/jpeg")
+            except Exception as e:
+                log.error("store-tasks fail reason=instagram_picture post=%s err=%r", code, e)
+        social_changed()
+        return jsonify(id=code, already=False, stores=[store_id])
+
+    @app.get("/internal/social/reference")
+    @internal_required
+    def social_reference():
+        """Photos of each store the job compares posts with; kept out of git, some show customers."""
+        out = {}
+        for s in tasks.docs.query(st.STORES):
+            paths = tasks.photos.paths(f"social-reference/{s['id']}/")
+            out[s["id"]] = [base64.b64encode(tasks.photos.get(p)[0]).decode() for p in sorted(paths)]
+        return jsonify(photos=out)
+
+    @app.put("/internal/social/posts/<pid>/stores")
+    @internal_required
+    def social_stores(pid: str):
+        b = body()
+        got = social.set_stores(tasks, pid, list(b.get("stores") or []), str(b.get("by") or "operator"))
+        social_changed()
+        return jsonify(stores=got["stores"], set_by=got["set_by"])
+
+    @app.post("/internal/social/posts/<pid>/undo")
+    @internal_required
+    def social_undo(pid: str):
+        got = social.undo(tasks, pid, str(body().get("by") or "operator"))
+        social_changed()
+        return jsonify(stores=got["stores"], check=got["check"])
+
+    @app.put("/internal/social/posts/<pid>/picture")
+    @internal_required
+    def social_save_picture(pid: str):
+        if tasks.docs.get(st.SOCIAL_POSTS, pid) is None:
+            raise svc.NotFound("post")
+        tasks.photos.put(f"social/{pid}.jpg", request.get_data(), "image/jpeg")
+        return jsonify(ok=True)
+
+    @app.get("/internal/social/posts/<pid>/picture")
+    @internal_required
+    def social_picture(pid: str):
+        got = tasks.photos.get(f"social/{pid}.jpg")
+        if got is None:
+            raise svc.NotFound("picture")
+        return Response(got[0], mimetype=got[1])
+
+    @app.get("/internal/stores/<store_id>/social-settings")
+    @internal_required
+    def social_settings(store_id: str):
+        return jsonify(store=store_id, name=tasks.store(store_id).name, settings=social.settings(tasks, store_id))
+
+    @app.put("/internal/stores/<store_id>/social-settings")
+    @internal_required
+    def save_social_settings(store_id: str):
+        tasks.store(store_id)
+        b = body()
+        return jsonify(social.save_settings(tasks, store_id, b, f"console:{b.get('by') or 'operator'}"))
+
     @app.get("/internal/stores/<store_id>/review-bonuses")
     @internal_required
     def review_bonuses(store_id: str):
@@ -836,6 +956,11 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
             except Exception as e:
                 log.error("store-tasks fail reason=reviews store=%s err=%r", sid, e)
                 out[sid]["reviews"] = "failed"
+        try:
+            out["social"] = social.publish_due(tasks)
+        except Exception as e:
+            log.error("store-tasks fail reason=social err=%r", e)
+            out["social"] = "failed"
         try:
             out["goals"] = goal_own.refresh(goals)
         except Exception as e:

@@ -21,7 +21,7 @@ ID = "watch"  # its document among the jobs
 TZ = ZoneInfo("America/Chicago")
 MIN = datetime.timedelta(minutes=1)
 WHAT = {"google": "Google reviews", "stock": "Sold-out items", "facts": "Shifts and spending for the goals", "slack": "Slack messages for flagged shifts",
-        "payroll": "Payroll picking up review bonuses", "posts": "Posting reviews to Slack"}
+        "payroll": "Payroll picking up review bonuses", "posts": "Posting reviews to Slack", "instagram": "Instagram posts"}
 
 
 def problems(tasks: svc.Tasks, known: Collection[str] = ()) -> dict[str, str]:
@@ -33,8 +33,11 @@ def problems(tasks: svc.Tasks, known: Collection[str] = ()) -> dict[str, str]:
         return bool(at) and now - datetime.datetime.fromisoformat(at) > limit
 
     state = lambda key: (tasks.docs.get(st.GOAL_STATE, key) or {}).get("at")
+    instagram = state("all.instagram")  # 7 AM and 7 PM
     for s in tasks.docs.query(st.STORES):
         sid = s["id"]
+        if old(instagram, 26 * 60 * MIN):
+            out[f"{sid}.instagram"] = f"Instagram has not been read since {day_and_time(instagram)}."
         if old(state(f"{sid}.google"), 60 * MIN):
             out[f"{sid}.google"] = "Google reviews have not been read for over an hour."
         if (7 <= local.hour < 22 or f"{sid}.stock" in known) and old(state(f"{sid}.stock"), 60 * MIN):

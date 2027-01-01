@@ -67,6 +67,7 @@ it("asks the owner for nothing from before bonuses started, and keeps it as an e
   fireEvent.change(screen.getByRole("combobox", { name: "Period" }), { target: { value: "2026-12" } });
   expect(screen.getByText("Example only. Bonuses start January 2027.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /payroll/ })).toBeNull();
+  expect(within(screen.getByRole("row", { name: /^Austin/ })).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Austin", "$0", "$0", "$0$0 paid"]);
   fireEvent.click(screen.getByRole("button", { name: /^Coverage/ }));
   expect(screen.queryByRole("group", { name: "Share of the bonus" })).toBeNull();
 });

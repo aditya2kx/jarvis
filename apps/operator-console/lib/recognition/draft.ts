@@ -2,6 +2,7 @@
 // in the store's thread), the gift-card email, and the operator's draft and recap.
 
 import type { Award } from "./parse";
+import { periodLabel } from "./payroll";
 import { monthName } from "./month";
 
 export type DraftWinner = {
@@ -49,18 +50,22 @@ export function channelPost(input: {
   winners: DraftWinner[];
   /** null = the store issues no gift cards, so the post does not mention them. */
   giftCardsEmailed: boolean | null;
-  leadMention: string | null;
+  payPeriod: string;
+  today: string;
 }): string {
   const month = monthName(input.awardMonth);
   const n = input.winners.length;
   const count = n === 1 ? "one person" : n === 2 ? "two people" : `${n} people`;
   const ordered = [...input.winners].sort((a, b) => (a.award === b.award ? 0 : a.award === "MVP" ? -1 : 1));
   const blocks = ordered.map((w) => `${AWARD_LINE[w.award]} — ${mention(w)}\n${w.blurb.trim()}`);
-  const prizeLine = input.giftCardsEmailed === null
-    ? "Your bonuses have been added to payroll! 🎁"
-    : input.giftCardsEmailed
-    ? "Your bonuses have been added to payroll, and your Palmetto gift cards have been emailed to you to share with friends and family! 🎁"
-    : `Your bonuses have been added to payroll — please reach out to ${input.leadMention ?? "your shift lead"} to collect your additional Palmetto gift cards to share with friends and family! 🎁`;
+  const dates = periodLabel(input.payPeriod);
+  const payroll = input.today <= input.payPeriod.slice(-10)
+    ? `Your recognition bonuses will be included in the next payroll run for ${dates}.`
+    : `Your recognition bonuses are listed for the ${dates} pay period.`;
+  const cards = input.giftCardsEmailed === null ? "" : input.giftCardsEmailed
+    ? " Your Palmetto gift cards have been emailed to you. Check your inbox!"
+    : " We’ll send your Palmetto gift cards by email. Keep an eye on your inbox!";
+  const prizeLine = `${payroll}${cards} 🎁`;
   const congrats = n === 2 ? "them both" : n === 1 ? "them" : "them all";
   return [
     `🍓 ${month} Recognition! 🎉`,

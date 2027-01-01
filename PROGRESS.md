@@ -1,3 +1,7 @@
+## 2027-01-01 — Payroll-driven monthly recognition (Issue #688, in development)
+
+Tag a bonus with its award and month in Payroll. Monthly recognition uses those records for the winners and pay dates, Slack for nomination context, and the delivery ledger for Austin's email instructions. Migration 112 is required before rollout.
+
 ## 2027-01-01 — December is only an example in Goals & bonus (Issue #643)
 
 Once January began, the owner's "Needs you" list asked him to review and pay December, which was only ever an example. The program now has a first paid month (January 2027): earlier periods stay viewable, ask for nothing, and the API refuses to award them or send them to payroll.

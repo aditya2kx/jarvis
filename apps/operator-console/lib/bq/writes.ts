@@ -703,16 +703,32 @@ export async function addRecognitionBonus(
   amountCents: number,
   reason: string,
   by: string,
+  award: string,
+  month: string,
+  tagOnly: boolean,
 ): Promise<void> {
+  const params = { store, period: payPeriod, employee, award, month, by };
+  if (tagOnly) {
+    await mutate(
+      `UPDATE ${fq("recognition_bonuses")}
+       SET award_type = @award, award_month = NULLIF(@month, ''),
+           updated_at = CURRENT_TIMESTAMP(), updated_by = @by
+       WHERE store=@store AND pay_period=@period AND employee=@employee;
+       ASSERT @@row_count = 1 AS 'Bonus changed. Refresh Payroll and try again.';`,
+      params,
+    );
+    return;
+  }
   await mutate(
     `MERGE ${fq("recognition_bonuses")} T
      USING (SELECT @store AS store, @period AS pay_period, @employee AS employee) S
      ON T.store = S.store AND T.pay_period = S.pay_period AND T.employee = S.employee
      WHEN MATCHED THEN UPDATE SET amount_cents = @cents, reason = @reason,
+       award_type = @award, award_month = NULLIF(@month, ''),
        updated_at = CURRENT_TIMESTAMP(), updated_by = @by
-     WHEN NOT MATCHED THEN INSERT (store, pay_period, employee, amount_cents, reason, updated_at, updated_by)
-       VALUES (@store, @period, @employee, @cents, @reason, CURRENT_TIMESTAMP(), @by)`,
-    { store, period: payPeriod, employee, cents: intParam(amountCents), reason, by },
+     WHEN NOT MATCHED THEN INSERT (store, pay_period, employee, amount_cents, reason, award_type, award_month, updated_at, updated_by)
+       VALUES (@store, @period, @employee, @cents, @reason, @award, NULLIF(@month, ''), CURRENT_TIMESTAMP(), @by)`,
+    { ...params, cents: intParam(amountCents), reason },
   );
 }
 

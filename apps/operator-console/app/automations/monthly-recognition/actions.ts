@@ -16,6 +16,7 @@ import {
 } from "@/lib/config/stores";
 import { CHANNEL_UNSET, recognitionChannel, saveRecognitionChannel, type RecognitionChannel } from "@/lib/recognition/channel";
 import { reshapePost, writeBlurb } from "@/lib/recognition/blurbs";
+import { assertRecipients } from "@/lib/recognition/payroll";
 import { draftDm, recapDm, type RecapLine, claimsCardsEmailed, giftCardsAllEmailed } from "@/lib/recognition/draft";
 import { sendEmail } from "@/lib/recognition/gmail";
 import {
@@ -65,9 +66,11 @@ function toDrafts(store: StoreId, content: string): Promise<string> {
 }
 
 /** Refuse wording that says cards were emailed when the ledger does not show it. */
-async function assertGiftCardWording(store: StoreId, awardMonth: string, post: string, winners: number): Promise<void> {
+async function assertGiftCardWording(store: StoreId, awardMonth: string, post: string, recipients: PostRecipient[]): Promise<void> {
   if (!claimsCardsEmailed(post)) return;
-  if (giftCardsAllEmailed(await giftCardsForMonth(store, awardMonth), winners)) return;
+  const cards = await giftCardsForMonth(store, awardMonth);
+  if (recipients.every(r => cards.some(c => c.recipient_id === r.recipientId)) &&
+      giftCardsAllEmailed(cards, recipients.length)) return;
   throw new Error("The message says gift cards were emailed, but they have not all been issued. Change that line first.");
 }
 
@@ -162,7 +165,10 @@ export async function previewRecognitionAction(
 }
 
 /** Posts a short summary to the drafts channel, then the post as its own message to review. */
+type PostRecipient = Pick<ApproveRecipient, "key" | "award" | "recipientId">;
+
 export async function sendRecognitionDraftAction(input: {
+  recipients: PostRecipient[];
   awardMonth: string;
   post: string;
   giftCardSummary: string[];
@@ -175,7 +181,8 @@ export async function sendRecognitionDraftAction(input: {
     const channel = await requireChannel();
     const store = await currentStore();
     const { winners } = await loadRecognitionView(store, input.awardMonth, channel.id);
-    await assertGiftCardWording(store, input.awardMonth, input.post, winners.length);
+    assertRecipients(winners, input.recipients);
+    await assertGiftCardWording(store, input.awardMonth, input.post, input.recipients);
     const by = await operatorEmail();
     await toDrafts(store, draftDm({ ...input, storeName: storeDisplayName(store) }));
     const id = await toDrafts(store, input.post);
@@ -197,6 +204,7 @@ export async function sendRecognitionDraftAction(input: {
 
 /** The team post, as a reply in the store's thread for the month. Once per store and month. */
 export async function postRecognitionInThreadAction(input: {
+  recipients: PostRecipient[];
   awardMonth: string;
   post: string;
 }): Promise<ActionAck<{ message_id: string }>> {
@@ -214,7 +222,8 @@ export async function postRecognitionInThreadAction(input: {
     }
     const view = await loadRecognitionView(store, input.awardMonth, channel.id);
     if (!view.thread) throw new Error("Start this month's thread first.");
-    await assertGiftCardWording(store, input.awardMonth, input.post, view.winners.length);
+    assertRecipients(view.winners, input.recipients);
+    await assertGiftCardWording(store, input.awardMonth, input.post, input.recipients);
     const id = await postSlack(channel.id, toMrkdwn(input.post), view.thread.ts);
     await insertAutomationPost({
       store,
@@ -268,6 +277,7 @@ export async function markGiftCardsIssuedAction(input: {
     assertMonth(input.awardMonth);
     const store = await currentStore();
     assertGiftCardStore(store);
+    assertRecipients((await loadRecognitionView(store, input.awardMonth, null)).winners, input.recipients);
     await assertNotIssuedBefore(store, input.awardMonth);
     const by = await operatorEmail();
     let marked = 0;
@@ -301,6 +311,7 @@ export async function markGiftCardsIssuedAction(input: {
 }
 
 export type ApproveRecipient = {
+  key: string;
   recipientId: string;
   award: "MVP" | "High Five";
   displayName: string;
@@ -376,6 +387,7 @@ export async function approveRecognitionAction(input: {
   return asAck(async () => {
     assertMonth(input.awardMonth);
     if (!input.recipients.length) throw new Error("No recipients.");
+    assertRecipients((await loadRecognitionView(await currentStore(), input.awardMonth, null)).winners, input.recipients);
     const out = await issueAll(input.awardMonth, input.recipients, Boolean(input.resume));
     const failed = out.results.filter((r) => r.error);
     if (failed.length) {

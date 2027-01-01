@@ -18,6 +18,7 @@ import {
 import { useConsoleAction } from "@/lib/actions/useConsoleAction";
 import type { WhyItem } from "@/lib/recognition/context";
 import type { RecognitionChannel } from "@/lib/recognition/channel";
+import { periodLabel } from "@/lib/recognition/payroll";
 import { channelPost, dollars, giftCardsAllEmailed } from "@/lib/recognition/draft";
 import type { Member } from "@/lib/recognition/parse";
 import { previewSegments } from "@/lib/recognition/reshape";
@@ -159,7 +160,9 @@ export function RecognitionEditor({
     return map;
   }, [view.giftCards]);
 
-  const cardsEmailed = giftCardsAllEmailed(view.giftCards, rows.length);
+  const needsMatch = rows.some(r => !r.userId) || new Set(rows.map(r => r.userId)).size !== rows.length;
+  const cardsEmailed = !needsMatch && rows.every(r => ledgerByUser.has(r.userId!)) && giftCardsAllEmailed(view.giftCards, rows.length);
+  const showDelivery = giftCardStore && !view.giftCards.some(g => g.status === "external");
   const generatedPost = useMemo(
     () =>
       channelPost({
@@ -171,10 +174,11 @@ export function RecognitionEditor({
           first: r.spoken,
           blurb: r.blurb,
         })),
-        giftCardsEmailed: giftCardStore ? cardsEmailed : null,
-        leadMention: null,
+        giftCardsEmailed: showDelivery ? cardsEmailed : null,
+        payPeriod: view.payPeriod ?? "",
+        today: view.today,
       }),
-    [rows, cardsEmailed, giftCardStore, view.awardMonth],
+    [rows, cardsEmailed, showDelivery, view.awardMonth, view.payPeriod, view.today],
   );
   const post = postOverride ?? generatedPost;
 
@@ -187,7 +191,7 @@ export function RecognitionEditor({
     return l.length > 0 && l.every((g) => g.status === "emailed" || g.status === "external");
   });
   const noneRecorded = rows.every((r) => !(r.userId && ledgerByUser.get(r.userId)?.length));
-  const issueBlocked = !giftCardStore
+  const issueBlocked = needsMatch ? "Confirm a distinct Slack account for every winner." : !giftCardStore
     ? `Gift cards are not set up for ${storeName}`
     : !giftCardsEnabled
     ? "Gift cards are off — set CONSOLE_RECOGNITION_GIFT_CARDS=1"
@@ -221,6 +225,7 @@ export function RecognitionEditor({
     const m = members.find((x) => x.userId === userId);
     if (!m) return;
     const [first, ...rest] = m.username.split(/\s+/);
+    setPostOverride(null);
     patch(key, { userId, displayName: m.username, first, last: rest.join(" "), email: m.email ?? "" });
   }
 
@@ -250,10 +255,10 @@ export function RecognitionEditor({
   }, [view.awardMonth]);
 
   useEffect(() => {
-    if (autoDrafted.current || !view.winners.length) return;
+    if (!channel || autoDrafted.current || !view.winners.length) return;
     autoDrafted.current = true;
     void draftBlurbs();
-  }, [draftBlurbs, view.winners.length]);
+  }, [channel, draftBlurbs, view.winners.length]);
 
   async function onReshape() {
     const ack = await run(
@@ -273,6 +278,7 @@ export function RecognitionEditor({
         markGiftCardsIssuedAction({
           awardMonth: view.awardMonth,
           recipients: rows.map((r) => ({
+            key: r.key,
             recipientId: r.userId ?? "",
             award: r.award,
             displayName: r.displayName,
@@ -295,16 +301,20 @@ export function RecognitionEditor({
     );
   }
 
+  function postRecipients() {
+    return rows.map(r => ({ key: r.key, award: r.award, recipientId: r.userId ?? "" }));
+  }
+
   async function onDraft() {
     await run(
-      () => sendRecognitionDraftAction({ awardMonth: view.awardMonth, post, giftCardSummary: summaryLines() }),
+      () => sendRecognitionDraftAction({ awardMonth: view.awardMonth, recipients: postRecipients(), post, giftCardSummary: summaryLines() }),
       { saving: "Sending draft…" },
     );
   }
 
   async function onPost() {
     setConfirmPost(false);
-    await run(() => postRecognitionInThreadAction({ awardMonth: view.awardMonth, post }), { saving: "Posting…" });
+    await run(() => postRecognitionInThreadAction({ awardMonth: view.awardMonth, recipients: postRecipients(), post }), { saving: "Posting…" });
     router.refresh();
   }
 
@@ -327,6 +337,7 @@ export function RecognitionEditor({
           awardMonth: view.awardMonth,
           resume,
           recipients: rows.map((r) => ({
+            key: r.key,
             recipientId: r.userId ?? "",
             award: r.award,
             displayName: r.displayName,
@@ -379,7 +390,7 @@ export function RecognitionEditor({
         <CardContent className="flex flex-col gap-3 text-sm">
           {!channel ? (
             <p className="rounded-md border border-amber-300/60 bg-amber-50 px-3 py-2 text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/30 dark:text-amber-200">
-              Not set. Nothing is read, drafted or posted until you choose the Texas monthly-recognition channel.
+              Choose the Texas monthly-recognition channel to load nominations and post the announcement.
               Invite the Slack bot to it first; only channels it is in are listed.
             </p>
           ) : null}
@@ -445,21 +456,11 @@ export function RecognitionEditor({
               ) : null}
             </div>
           )}
-          {view.resultsUrl ? (
-            <p>
-              Results{" "}
-              <a className="text-primary underline-offset-4 hover:underline" href={view.resultsUrl} target="_blank" rel="noreferrer">
-                posted {view.resultsAt ? shortDate(view.resultsAt) : ""}
-              </a>{" "}
-              <Badge variant="secondary" className="font-normal">
-                thread reply
-              </Badge>
-            </p>
-          ) : (
-            <p className="text-muted-foreground">
-              No results line yet — reply in the thread, e.g. “MVP → @Name” and “High Five → @Name”, then Sync now.
-            </p>
-          )}
+          <p>
+            {view.payPeriod ? `Payroll · ${periodLabel(view.payPeriod)} · ${rows.length} tagged` : `Tag MVP or High Five bonuses for ${view.label} in Payroll. Slack replies won’t add winners.`}
+            {" "}<a className="text-primary underline" href={view.payPeriod ? `/payroll?period=${view.payPeriod.slice(0, 10)}` : "/payroll"}>Open Payroll</a>
+          </p>
+          {needsMatch && <p className="text-destructive">Confirm a different Slack member for each payroll winner before sending.</p>}
         </CardContent>
       </Card>
 
@@ -479,7 +480,7 @@ export function RecognitionEditor({
                   {r.displayName}
                 </CardTitle>
                 <p className="text-xs text-muted-foreground">
-                  Results said “{r.resultName}” · Slack match: {w.match.how}
+                  {r.resultName} · Slack match: {w.match.how}
                   {w.rosterName ? ` · payroll ${w.rosterName}` : ""}
                 </p>
               </div>
@@ -494,7 +495,7 @@ export function RecognitionEditor({
                 </ul>
               ) : null}
 
-              {!r.userId ? (
+              {!locked && (!w.match.userId || needsMatch) ? (
                 <div className="flex flex-col gap-1.5">
                   <Label>Slack member</Label>
                   <Select value={r.userId ?? ""} onValueChange={(v) => v && pickMember(r.key, v)}>
@@ -623,11 +624,11 @@ export function RecognitionEditor({
               </Button>
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
-              {giftCardStore && (
+              {showDelivery && (
                 <p className="text-sm text-muted-foreground">
                   {cardsEmailed
                     ? "Every winner’s gift cards were emailed, so the message says so."
-                    : "The message says gift cards were emailed only once every winner’s cards have been emailed here. Until then it asks them to collect from their shift lead."}
+                    : "The draft asks winners to watch their inbox. It confirms delivery only after every email is recorded."}
                 </p>
               )}
               {editingPost ? (
@@ -792,7 +793,7 @@ export function RecognitionEditor({
                       type="button"
                       variant="outline"
                       className="min-h-11"
-                      disabled={isPending || rows.some((r) => !r.userId)}
+                      disabled={isPending || needsMatch}
                       onClick={() => setConfirmMark(true)}
                     >
                       I already issued these
@@ -818,7 +819,7 @@ export function RecognitionEditor({
           </Card>
 
           <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" variant="outline" className="min-h-11" disabled={isPending || drafting || !channel} onClick={() => void onDraft()}>
+            <Button type="button" variant="outline" className="min-h-11" disabled={isPending || drafting || needsMatch || !channel} onClick={() => void onDraft()}>
               Send draft to #{draftsChannelName}
             </Button>
             {confirmPost ? (
@@ -832,7 +833,7 @@ export function RecognitionEditor({
                 </Button>
               </>
             ) : (
-              <Button type="button" className="min-h-11" disabled={isPending || drafting || !view.thread} onClick={() => setConfirmPost(true)}>
+              <Button type="button" className="min-h-11" disabled={isPending || drafting || needsMatch || !view.thread} onClick={() => setConfirmPost(true)}>
                 Post in the {storeName} thread
               </Button>
             )}

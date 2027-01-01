@@ -667,17 +667,23 @@ gcloud run jobs execute bhaga-daily-refresh --project jarvis-bhaga-prod --region
 
 Operator Console `/automations/monthly-recognition`, per store (the header's store switcher).
 
+- **Winners come from Payroll.** Apply migration 112 before deploying the console. In the paying
+  period select **Add or tag recognition bonus**, employee, MVP or High Five, and award month.
+  Use **Save award only** for an existing payment. Other and untagged rows are not announced.
+  Monthly recognition defaults to the previous Chicago calendar month. Confirm the dates from
+  Payroll and resolve missing or ambiguous Slack accounts before sending. If winners span pay
+  periods, review the records instead of announcing a single incorrect pay window.
 - **One required setting:** the common Texas monthly-recognition Slack channel (**Recognition channel**
   card; saved as `automations` row `texas` / `monthly-recognition` in `bhaga`, seeded by migration 111
   with `#texas-palmetto-staff-monthly-recognition`). The bot must be in the channel. While it is unset
-  nothing is read, drafted or posted, and the page says so. To change channel, change
+  Payroll winners remain visible but thread posting is unavailable. To change channel, change
   `RECOGNITION_CHANNEL` in `cloud/store_tasks_slack/app.py`, redeploy Store Tasks, then pick it on the page.
 - **One thread per store per month** in that channel, opened automatically: the daily 08:00 CT
   team-pulse kick runs `agents/bhaga/scripts/recognition_threads.py`, which opens any missing thread for
   the current month (grep `recognition_threads`). **Start <Month> thread** does the same by hand. Each posts
   `🧵 <Store> · <Month> <Year> Recognition` unless that thread already exists (a hand-started
   `🧵 … <Store> … <Month> Nominations` also counts, and one that names no store is Austin's).
-  Each nomination is its own reply, and so are results, e.g. `MVP → @Name` / `High Five → @Name + @Name`.
+  Each nomination is its own reply. Results in replies do not select winners.
 - **Daily nominations:** after the threads, the same 08:00 CT kick runs
   `agents/bhaga/scripts/recognition_nominations.py`. It reads the finished day in each store's running and
   shift-coverage channels, asks Gemini who went beyond their job (covered a shift, came early or stayed late, ran
@@ -691,9 +697,9 @@ Operator Console `/automations/monthly-recognition`, per store (the header's sto
 - **Relayed replies:** a bot-posted nomination counts only when it opens `From <name>:`. A trailing
   `*Sent using* …` is ignored, `From <name>:` makes that person the
   nominator, and a reply opening `Alex for …` / `Alex: …` is about Alex only.
-- **Gift-card line:** the post says cards were emailed only when every winner's ledger cards are
-  `emailed`; otherwise it asks them to collect from their shift lead. Drafting or posting text that
-  claims otherwise is refused.
+- **Gift-card line:** Austin winners are asked to watch their inbox. Only after every winner's
+  ledger cards are `emailed` does the draft confirm delivery. Externally issued cards and stores
+  without cards omit the email line.
 - The page shows the winners, each with first/last/email, card count and a "why" drafted by Gemini from
   the thread and the store's running and Shift Coverage channels (bot posts are excluded).
   **Reshape with a prompt** rewrites the whole post; a rewrite that drops an @mention is rejected.

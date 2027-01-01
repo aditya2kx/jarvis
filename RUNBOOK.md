@@ -704,7 +704,10 @@ Operator Console `/automations/monthly-recognition`, per store (the header's sto
   the thread and the store's running and Shift Coverage channels (bot posts are excluded).
   **Reshape with a prompt** rewrites the whole post; a rewrite that drops an @mention is rejected.
 - **Send draft to #palmetto-app-drafts** posts the gift-card summary, then the post, for review.
-  **Post in the <Store> thread** (with a confirm) replies in the thread, once per store and month.
+- **Where to post:** the team post goes to the store's running channel by default, or as a reply in its
+  month thread in the recognition channel. The choice is saved per store (`automations` row
+  `<store>` / `monthly-recognition`); the post button and its confirm name the channel. Once per place,
+  store and month (`automation_posts.trigger` = `channel` or `thread`).
 - **Data:** Slack is copied into BQ `chat_messages` / `chat_members` / `chat_sync_runs` (migration 110)
   by **Sync now** or automatically when the page loads > 1 h after the last sync. Page renders from BQ.
   The console reaches Slack through the `store-tasks-slack` bridge (`/internal/users`, `/internal/messages`,

@@ -14,7 +14,14 @@ import {
   storeDisplayName,
   type StoreId,
 } from "@/lib/config/stores";
-import { CHANNEL_UNSET, recognitionChannel, saveRecognitionChannel, type RecognitionChannel } from "@/lib/recognition/channel";
+import {
+  CHANNEL_UNSET,
+  recognitionChannel,
+  saveRecognitionChannel,
+  saveRecognitionPostTarget,
+  type RecognitionChannel,
+} from "@/lib/recognition/channel";
+import { isPostTarget, POST_TRIGGER, type PostTarget } from "@/lib/recognition/destination";
 import { reshapePost, writeBlurb } from "@/lib/recognition/blurbs";
 import { assertNoOtherCards, assertRecipients } from "@/lib/recognition/payroll";
 import { draftDm, recapDm, type RecapLine, claimsCardsEmailed, giftCardsAllEmailed } from "@/lib/recognition/draft";
@@ -97,6 +104,20 @@ export async function saveRecognitionChannelAction(channelId: string): Promise<A
     revalidatePath(PAGE);
     return channel;
   }, "Recognition channel saved.");
+}
+
+/** Remember where this store's team post goes. */
+export async function saveRecognitionPostTargetAction(target: PostTarget): Promise<ActionAck<{ target: PostTarget }>> {
+  const denied = await actionDenied("saveRecognitionPostTargetAction");
+  if (denied) return denied;
+  return asAck(async () => {
+    if (!isPostTarget(target)) throw new Error("Choose where to post.");
+    const store = await currentStore();
+    const channel = target === "running" ? SLACK_CHAT[store].runningChannel : await requireChannel();
+    await saveRecognitionPostTarget(store, target, channel, await operatorEmail());
+    revalidatePath(PAGE);
+    return { target };
+  }, "Saved.");
 }
 
 /** Open the store's thread for a month in the recognition channel, unless it already has one. */
@@ -202,29 +223,33 @@ export async function sendRecognitionDraftAction(input: {
   }, "Draft sent to the drafts channel.");
 }
 
-/** The team post, as a reply in the store's thread for the month. Once per store and month. */
-export async function postRecognitionInThreadAction(input: {
+/** The team post, in the running channel or as a reply in the store's thread. Once per place, store and month. */
+export async function postRecognitionAction(input: {
+  target: PostTarget;
   recipients: PostRecipient[];
   awardMonth: string;
   post: string;
 }): Promise<ActionAck<{ message_id: string }>> {
-  const denied = await actionDenied("postRecognitionInThreadAction");
+  const denied = await actionDenied("postRecognitionAction");
   if (denied) return denied;
   return asAck(async () => {
     assertMonth(input.awardMonth);
     if (!input.post.trim()) throw new Error("Draft is empty.");
-    const channel = await requireChannel();
+    if (!isPostTarget(input.target)) throw new Error("Choose where to post.");
     const store = await currentStore();
+    const inThread = input.target === "thread";
+    const recognition = inThread ? await requireChannel() : await recognitionChannel();
+    const channel = inThread ? recognition! : SLACK_CHAT[store].runningChannel;
     const automationId = `monthly-recognition-${input.awardMonth}`;
     const sent = await listAutomationPosts(store, automationId);
-    if (sent.some((p) => p.trigger === "thread")) {
-      throw new Error("This month's post is already in the thread.");
+    if (sent.some((p) => p.trigger === POST_TRIGGER[input.target])) {
+      throw new Error(`This month's post is already in ${inThread ? "the thread in " : ""}#${channel.name}.`);
     }
-    const view = await loadRecognitionView(store, input.awardMonth, channel.id);
-    if (!view.thread) throw new Error("Start this month's thread first.");
+    const view = await loadRecognitionView(store, input.awardMonth, recognition?.id ?? null);
+    if (inThread && !view.thread) throw new Error("Start this month's thread first.");
     assertRecipients(view.winners, input.recipients);
     await assertGiftCardWording(store, input.awardMonth, input.post, input.recipients);
-    const id = await postSlack(channel.id, toMrkdwn(input.post), view.thread.ts);
+    const id = await postSlack(channel.id, toMrkdwn(input.post), inThread ? view.thread!.ts : undefined);
     await insertAutomationPost({
       store,
       automation_id: automationId,
@@ -234,12 +259,12 @@ export async function postRecognitionInThreadAction(input: {
       message_id: id,
       content: input.post,
       dry_run: false,
-      trigger: "thread",
+      trigger: POST_TRIGGER[input.target],
       updated_by: await operatorEmail(),
     });
     revalidatePath(PAGE);
     return { message_id: id };
-  }, "Posted in the thread.");
+  }, "Posted.");
 }
 
 /** Gemini rewrite of the whole post per the operator's instruction (no side effects). */

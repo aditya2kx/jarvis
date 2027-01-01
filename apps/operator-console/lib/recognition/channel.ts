@@ -1,8 +1,10 @@
 import "server-only";
 
 import { qStore, fq } from "@/lib/bq/client";
+import { getAutomation } from "@/lib/bq/queries";
 import { upsertAutomation } from "@/lib/bq/writes";
-import { DEFAULT_STORE_ID, SLACK_CHAT } from "@/lib/config/stores";
+import { DEFAULT_STORE_ID, SLACK_CHAT, type StoreId } from "@/lib/config/stores";
+import type { PostTarget } from "./destination";
 
 /**
  * The common Texas monthly-recognition Slack channel: one required setting shared by both
@@ -46,5 +48,36 @@ export async function saveRecognitionChannel(channel: RecognitionChannel, by: st
     },
     by,
     DEFAULT_STORE_ID,
+  );
+}
+
+/** The store's saved choice of where the team post goes (its own row; the running channel until changed). */
+export async function recognitionPostTarget(store: StoreId): Promise<PostTarget> {
+  const row = await getAutomation(store, AUTOMATION_ID);
+  return row?.channel_id && row.channel_id !== SLACK_CHAT[store].runningChannel.id ? "thread" : "running";
+}
+
+export async function saveRecognitionPostTarget(
+  store: StoreId,
+  target: PostTarget,
+  channel: RecognitionChannel,
+  by: string,
+): Promise<void> {
+  await upsertAutomation(
+    store,
+    AUTOMATION_ID,
+    {
+      enabled: true,
+      days_of_week: [],
+      hour_local: 0,
+      minute_local: 0,
+      timezone: "America/Chicago",
+      destination: "slack_channel",
+      channel_id: channel.id,
+      dm_user_id: "",
+      workspace_id: SLACK_CHAT[store].teamId,
+      template: target,
+    },
+    by,
   );
 }

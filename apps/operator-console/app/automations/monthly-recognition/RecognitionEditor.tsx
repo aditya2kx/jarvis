@@ -18,6 +18,8 @@ import {
 import { useConsoleAction } from "@/lib/actions/useConsoleAction";
 import type { WhyItem } from "@/lib/recognition/context";
 import type { RecognitionChannel } from "@/lib/recognition/channel";
+import { formatDate } from "@/lib/format";
+import { POST_TARGETS, type PostTarget } from "@/lib/recognition/destination";
 import { periodLabel } from "@/lib/recognition/payroll";
 import { channelPost, dollars, giftCardsAllEmailed } from "@/lib/recognition/draft";
 import type { Member } from "@/lib/recognition/parse";
@@ -27,7 +29,8 @@ import type { RecognitionView, WinnerView } from "@/lib/recognition/view";
 import {
   approveRecognitionAction,
   markGiftCardsIssuedAction,
-  postRecognitionInThreadAction,
+  postRecognitionAction,
+  saveRecognitionPostTargetAction,
   previewRecognitionAction,
   reshapeRecognitionPostAction,
   saveRecognitionChannelAction,
@@ -46,6 +49,10 @@ type Props = {
   channels: RecognitionChannel[];
   slackError: string | null;
   draftsChannelName: string;
+  runningChannelName: string;
+  initialPostTarget: PostTarget;
+  /** Day this month's post went to each place, if it has. */
+  posted: Record<PostTarget, string | null>;
   giftCardStore: boolean;
   giftCardsEnabled: boolean;
   squareProblem: string | null;
@@ -133,6 +140,9 @@ export function RecognitionEditor({
   channels,
   slackError,
   draftsChannelName,
+  runningChannelName,
+  initialPostTarget,
+  posted,
   giftCardStore,
   giftCardsEnabled,
   squareProblem,
@@ -148,6 +158,7 @@ export function RecognitionEditor({
   const [confirmIssue, setConfirmIssue] = useState(false);
   const [confirmMark, setConfirmMark] = useState(false);
   const [confirmPost, setConfirmPost] = useState(false);
+  const [target, setTarget] = useState<PostTarget>(initialPostTarget);
   const [confirmThread, setConfirmThread] = useState(false);
   const [channelId, setChannelId] = useState(channel?.id ?? "");
   const names = useMemo(() => Object.fromEntries(members.map((m) => [m.userId, m.username])), [members]);
@@ -312,9 +323,27 @@ export function RecognitionEditor({
     );
   }
 
+  const place: Record<PostTarget, string> = {
+    running: `#${runningChannelName}`,
+    thread: `the ${storeName} thread in #${channel?.name ?? "the recognition channel"}`,
+  };
+  const postBlocked = posted[target]
+    ? `Already posted to ${place[target]} on ${formatDate(posted[target])}.`
+    : target === "thread" && !view.thread
+      ? `Start the ${view.label} thread first.`
+      : null;
+
+  async function onTarget(next: PostTarget) {
+    const before = target;
+    setConfirmPost(false);
+    setTarget(next);
+    const ack = await run(() => saveRecognitionPostTargetAction(next), { saving: "Saving…" });
+    if (!ack.ok) setTarget(before);
+  }
+
   async function onPost() {
     setConfirmPost(false);
-    await run(() => postRecognitionInThreadAction({ awardMonth: view.awardMonth, recipients: postRecipients(), post }), { saving: "Posting…" });
+    await run(() => postRecognitionAction({ target, awardMonth: view.awardMonth, recipients: postRecipients(), post }), { saving: "Posting…" });
     router.refresh();
   }
 
@@ -818,13 +847,40 @@ export function RecognitionEditor({
             </CardContent>
           </Card>
 
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Where to post</CardTitle>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-3">
+              <div className="flex flex-wrap gap-2">
+                {POST_TARGETS.map((t) => (
+                  <Button
+                    key={t}
+                    type="button"
+                    variant={target === t ? "default" : "outline"}
+                    className="h-auto min-h-11 max-w-full whitespace-normal text-left"
+                    aria-pressed={target === t}
+                    disabled={isPending || (t === "thread" && !channel)}
+                    onClick={() => void onTarget(t)}
+                  >
+                    {t === "running" ? `Post to ${place.running}` : `Reply in ${place.thread}`}
+                  </Button>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Saved for {storeName}. Nothing is sent until you confirm below; once per place each month.
+              </p>
+              {postBlocked ? <p className="text-sm text-muted-foreground">{postBlocked}</p> : null}
+            </CardContent>
+          </Card>
+
           <div className="flex flex-wrap items-center gap-2">
             <Button type="button" variant="outline" className="min-h-11" disabled={isPending || drafting || needsMatch || !channel} onClick={() => void onDraft()}>
               Send draft to #{draftsChannelName}
             </Button>
             {confirmPost ? (
               <>
-                <span className="text-sm">Post this in the {storeName} thread in #{channel?.name}? The channel will see it.</span>
+                <span className="text-sm">Post this to {place[target]}? The team will see it.</span>
                 <Button type="button" className="min-h-11" disabled={isPending} onClick={() => void onPost()}>
                   Confirm post
                 </Button>
@@ -833,8 +889,8 @@ export function RecognitionEditor({
                 </Button>
               </>
             ) : (
-              <Button type="button" className="min-h-11" disabled={isPending || drafting || needsMatch || !view.thread} onClick={() => setConfirmPost(true)}>
-                Post in the {storeName} thread
+              <Button type="button" className="h-auto min-h-11 max-w-full whitespace-normal" disabled={isPending || drafting || needsMatch || Boolean(postBlocked)} onClick={() => setConfirmPost(true)}>
+                Post to {place[target]}
               </Button>
             )}
           </div>

@@ -4,7 +4,9 @@ import { FilterSelect } from "@/components/filters/FilterSelect";
 import { FEATURES } from "@/lib/config/features";
 import { currentStore } from "@/lib/config/current-store";
 import { RECOGNITION_GIFT_CARD_STORES, SLACK_CHAT, storeDisplayName } from "@/lib/config/stores";
-import { recognitionChannel, type RecognitionChannel } from "@/lib/recognition/channel";
+import { recognitionChannel, recognitionPostTarget, type RecognitionChannel } from "@/lib/recognition/channel";
+import { POST_TRIGGER, type PostTarget } from "@/lib/recognition/destination";
+import { listAutomationPosts } from "@/lib/bq/queries";
 import { recognitionChannelChoices } from "@/lib/slack/api";
 import { senderEmail } from "@/lib/recognition/gmail";
 import { awardMonthForPeriod, isAwardMonth, monthLabel, recentAwardMonths } from "@/lib/recognition/month";
@@ -34,6 +36,8 @@ export default async function MonthlyRecognitionPage({
   let channel: RecognitionChannel | null = null;
   let channels: RecognitionChannel[] = [];
   let slackError: string | null = null;
+  let postTarget: PostTarget = "running";
+  let posted: Record<PostTarget, string | null> = { running: null, thread: null };
 
   const today = new Intl.DateTimeFormat("en-CA", {
     timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit",
@@ -49,10 +53,15 @@ export default async function MonthlyRecognitionPage({
   if (!error && awardMonth) {
     try {
       channel = await recognitionChannel();
-      [view, memberList] = await Promise.all([
+      const [loaded, people, target, posts] = await Promise.all([
         loadRecognitionView(store, awardMonth, channel?.id ?? null),
         loadMembers(SLACK_CHAT[store].teamId),
+        recognitionPostTarget(store),
+        listAutomationPosts(store, `monthly-recognition-${awardMonth}`),
       ]);
+      const sentOn = (t: PostTarget) => posts.find((p) => p.trigger === POST_TRIGGER[t])?.post_date_ct ?? null;
+      [view, memberList, postTarget] = [loaded, people, target];
+      posted = { running: sentOn("running"), thread: sentOn("thread") };
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     }
@@ -102,6 +111,9 @@ export default async function MonthlyRecognitionPage({
           channel={channel}
           channels={channels}
           slackError={slackError}
+          runningChannelName={SLACK_CHAT[store].runningChannel.name}
+          initialPostTarget={postTarget}
+          posted={posted}
           draftsChannelName={SLACK_CHAT[store].draftsChannel.name}
           giftCardStore={RECOGNITION_GIFT_CARD_STORES.includes(store)}
           giftCardsEnabled={FEATURES.recognitionGiftCards}

@@ -1,4 +1,8 @@
-## 2027-01-01 — Payroll-driven monthly recognition (Issue #688, in development)
+## 2027-01-01 — Choose where the recognition post goes (Issue #691)
+
+The Monthly recognition page names the Slack channel its team post goes to. It defaults to the store's running channel; a reply in the store's recognition thread is the other choice, saved per store. Once per place and month.
+
+## 2027-01-01 — Payroll-driven monthly recognition (Issue #688)
 
 Tag a bonus with its award and month in Payroll. Monthly recognition uses those records for the winners and pay dates, Slack for nomination context, and the delivery ledger for Austin's email instructions. Migration 112 is required before rollout.
 

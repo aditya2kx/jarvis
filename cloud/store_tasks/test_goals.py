@@ -160,6 +160,23 @@ def test_payroll_uses_the_owners_awards_and_waits_for_the_period_to_end(g, clock
     assert again["amount"] == 175 and again["history"][0]["amount"] == 235
 
 
+def test_a_month_before_bonuses_start_is_only_an_example(g, clock):
+    g.set_pays_from("2027-02")
+    clock.go("2027-03-01")
+    assert g.view(OWNER)["pays_from"] == "2027-02" and g.view(OWNER)["starts"] == "2027-01"
+    with pytest.raises(svc.Invalid, match="only an example"):
+        act(g, OWNER, "award", pct=100)
+    with pytest.raises(svc.Invalid, match="only an example"):
+        g.send(OWNER, [{"person": "maya", "period": "2027-01"}])
+    act(g, OWNER, "excuse", ["a1"])  # looking at it and commenting still work
+    for goal_id in ("cover", "events", "maya-tasks"):
+        act(g, OWNER, "award", goal=goal_id, period="2027-02", pct=100)
+    assert g.send(OWNER, [{"person": "maya", "period": "2027-02"}])[0]["amount"] == 300
+    for bad in ("2026-12", "2027-Q1", "soon"):
+        with pytest.raises(svc.Invalid):
+            g.set_pays_from(bad)
+
+
 def test_editing_goals_never_changes_a_month_that_is_over(g, clock):
     clock.go("2027-02-10")
     v = g.view(OWNER)

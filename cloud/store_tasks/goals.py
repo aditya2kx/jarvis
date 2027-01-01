@@ -154,6 +154,7 @@ class Goals:
         people = p["people"] if me["owner"] else [m for m in p["people"] if any(m["id"] in g["people"] for g in mine)]
         return {
             "me": me, "version": p["version"], "today": self.today().isoformat(), "starts": p["starts"],
+            "pays_from": p.get("pays_from") or p["starts"],
             "owner": {"id": p["owners"][0]["id"], "name": p["owners"][0]["name"]}, "pay": p["pay"],
             "stores": [{"id": s, "name": self.tasks.store(s).name} for s in dict.fromkeys(m["store"] for m in people)],
             "people": [{k: m[k] for k in ("id", "name", "store", "role")} | ({"emails": m["emails"]} if me["owner"] else {}) for m in people],
@@ -223,6 +224,8 @@ class Goals:
                 raise svc.Invalid("a share is a whole number, 0 to 100")
             if period_range(period)[0] > self.today():
                 raise svc.Invalid("this period has not started")
+            if not _paid(p, period):
+                raise svc.Invalid("bonuses had not started in this period; it is only an example")
             if any(self._sent(who, period) for who in g["people"]):
                 raise svc.Invalid("already sent to payroll; take it back first")
             items, extra = [], {"pct": pct}
@@ -377,6 +380,17 @@ class Goals:
                     "access_history": [*p["access_history"], {"by": me["name"], "at": self.stamp(), "what": what}]}, me, {"access": p["access"]})
         return self.view(email), m["emails"]
 
+    def set_pays_from(self, month: str) -> dict:
+        """Provisioning (not a route): the first month that pays. Earlier months of the program stay as examples."""
+        p = self.program()
+        if p is None:
+            raise svc.NotFound("goals")
+        if "Q" in month or month < p["starts"]:
+            raise svc.Invalid("the first paid month is a month of the program")
+        period_range(month)
+        self._save({**p, "pays_from": month}, {"id": "admin-cli"}, {"pays_from": p.get("pays_from")})
+        return self.program()
+
     def _save(self, p: dict, me: dict, was: dict) -> None:
         p["version"] += 1
         # The version before stays on record: who changed it, when, and what it was.
@@ -411,6 +425,8 @@ class Goals:
             start, end = period_range(period)
             if end >= self.today():
                 raise svc.Invalid("this period is not over yet")
+            if not _paid(p, period):
+                raise svc.Invalid("bonuses had not started in this period; it is only an example")
             if not any(m["id"] == person for m in p["people"]):
                 raise svc.NotFound("person")
             if self._sent(person, period):
@@ -514,6 +530,11 @@ def _told(item: dict, says: list[dict]) -> dict:
             else:
                 out["state"] = "excused" if ok else "counts"
     return out
+
+
+def _paid(p: dict, period: str) -> bool:
+    """False for a period that began before bonuses did: shown as an example, never awarded or sent to payroll."""
+    return period_range(period)[0].isoformat()[:7] >= (p.get("pays_from") or p["starts"])
 
 
 def _judged(goals: list[dict], cadence: str, month: str) -> list[dict]:

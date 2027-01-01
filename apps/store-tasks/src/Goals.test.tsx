@@ -50,3 +50,23 @@ it("names the current month in the period filter", async () => {
   const period = within(await screen.findByRole("combobox", { name: "Period" }));
   expect(period.getAllByRole("option").map((o) => o.textContent)).toEqual(["January 2027 (Current)", "February 2027", "March 2027", "April 2027"]);
 });
+
+it("asks the owner for nothing from before bonuses started, and keeps it as an example", async () => {
+  const flagged: Item = { id: "s", date: "2026-12-10", title: "Thu open", source: "Timecards", state: "counts" };
+  const cover = { id: "c", kind: "coverage", title: "Coverage", stores: ["austin"], people: ["m"], cadence: "monthly", bonus: 100, history: [], parts: [{ id: "shifts", label: "Shifts", measure: { kind: "zero", unit: "uncovered shift" } }] };
+  const december = { ...view, starts: "2026-12", goals: [cover], progress: { "c@2026-12": { shifts: { items: [flagged] } } } } as unknown as GoalsView;
+  vi.mocked(goalsApi.view).mockResolvedValue(december);
+  const before = render(<GoalsPage signInError="" />);
+  expect(await screen.findByText("Needs you · 2")).toBeTruthy();
+  before.unmount();
+
+  vi.mocked(goalsApi.view).mockResolvedValue({ ...december, pays_from: "2027-01" });
+  render(<GoalsPage signInError="" />);
+  expect(await screen.findByText("All caught up. Nothing to approve.")).toBeTruthy();
+  expect(screen.queryByText(/December/, { selector: "p, button, span" })).toBeNull();
+  fireEvent.change(screen.getByRole("combobox", { name: "Period" }), { target: { value: "2026-12" } });
+  expect(screen.getByText("Example only. Bonuses start January 2027.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /payroll/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /^Coverage/ }));
+  expect(screen.queryByRole("group", { name: "Share of the bonus" })).toBeNull();
+});

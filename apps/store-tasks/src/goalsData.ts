@@ -28,6 +28,8 @@ export interface GoalsView {
   today: string;
   /** First month (YYYY-MM) of the program. */
   starts: string;
+  /** First month (YYYY-MM) that pays; earlier ones are shown as examples. */
+  pays_from?: string;
   owner: { id: string; name: string };
   pay: PaySchedule;
   stores: { id: string; name: string }[];
@@ -53,13 +55,15 @@ export let PAY: PaySchedule = { anchorEnd: "2026-05-17", days: 14, checkLagDays:
 export let STORES: { id: string; name: string }[] = [];
 export let MANAGERS: Manager[] = [];
 export let TODAY = "";
+/** First month that pays; anything before it is an example. */
+export let PAYS_FROM = "";
 /** The console page with all posts and reviews; null for whoever may not open it. */
 export let INSIGHTS: string | null = null;
 /** Months of the program so far, newest first. */
 export let MONTHS: string[] = [];
 
 export function applyView(v: GoalsView) {
-  [OWNER, PAY, STORES, MANAGERS, TODAY] = [v.owner, v.pay, v.stores, v.people, v.today];
+  [OWNER, PAY, STORES, MANAGERS, TODAY, PAYS_FROM] = [v.owner, v.pay, v.stores, v.people, v.today, v.pays_from ?? v.starts];
   if (v.insights !== undefined) INSIGHTS = v.insights; // only the first answer carries it
   MONTHS = [];
   const [y, m] = v.today.split("-").map(Number);

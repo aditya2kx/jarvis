@@ -6,7 +6,7 @@ import {
   type Access, type Change, type Goal, type GoalKind, type GoalProgress, type GoalResult, type Item, type Measure, type Part, type PartProgress, type PartResult, type Purchase, type Standing, type Status, type StatusWord, type Viewer,
 } from "./goalRules";
 import { ApiError, device } from "./api";
-import { applyView, goalsApi, INSIGHTS, MANAGERS, MONTHS, OWNER, PAY, problem, STORES, TODAY, type Act, type GoalsView, type Manager, type Submission } from "./goalsData";
+import { applyView, goalsApi, INSIGHTS, MANAGERS, MONTHS, OWNER, PAY, PAYS_FROM, problem, STORES, TODAY, type Act, type GoalsView, type Manager, type Submission } from "./goalsData";
 import { EventTasks, type EventActions } from "./EventTasks";
 import { GoalForm, type GoalDraft } from "./GoalForm";
 import { DetailPane, FilterBar, FilterSelect, LinkText, Notes, OutLink, Section, type NoteLike } from "./parts";
@@ -56,6 +56,10 @@ const storeNames = (ids: string[]) => STORES.filter((s) => ids.includes(s.id)).m
 const namesNow = () => new Map([[OWNER.id, OWNER.name], ...MANAGERS.map((m) => [m.id, m.name] as [string, string])]);
 const noteWhen = (iso: string) => `${dayLabel(chicagoDate(iso))} · ${time(iso)}`;
 const monthShort = (month: string) => new Date(`${month}-01T12:00:00Z`).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
+
+/** From before bonuses started: shown, but nothing in it is decided or paid. */
+const isExample = (period: string) => periodRange(period)[0].slice(0, 7) < PAYS_FROM;
+const exampleNote = () => `Example only. Bonuses start ${periodLabel(PAYS_FROM)}.`;
 
 const isAhead = (period: string) => periodRange(period)[0] > TODAY;
 
@@ -149,7 +153,7 @@ const ROW_ICON: Record<Badge, string> = {
 };
 
 /** One badge per goal that lights up as its bonus is earned, and what the lit ones add up to. */
-function BonusBadges({ rows, closed, earned, hit, onTrack, open, lost, viewer }: { rows: Row[]; closed: boolean; earned: number; hit: number; onTrack: number; open: number; lost: number; viewer: Viewer }) {
+function BonusBadges({ rows, closed, earned, hit, onTrack, open, lost, viewer, example }: { rows: Row[]; closed: boolean; example: boolean; earned: number; hit: number; onTrack: number; open: number; lost: number; viewer: Viewer }) {
   return (
     <div>
       <ul className="flex gap-1.5">
@@ -174,9 +178,9 @@ function BonusBadges({ rows, closed, earned, hit, onTrack, open, lost, viewer }:
       </ul>
       <p className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[13px] font-medium">
         {earned > 0 && <Dot className="bg-success-ink" text={`${money(earned)} awarded`} />}
-        {hit > 0 && <Dot className="bg-success-ink" text={`${money(hit)} hit, needs ${viewer.owner ? "your" : `${OWNER.name}'s`} OK`} />}
+        {hit > 0 && <Dot className="bg-success-ink" text={`${money(hit)} hit${example ? "" : `, needs ${viewer.owner ? "your" : `${OWNER.name}'s`} OK`}`} />}
         {onTrack > 0 && <Dot className="bg-success" text={`${money(onTrack)} on track`} />}
-        {open > 0 && (closed || earned + hit + onTrack + lost > 0) && <Dot className="border-2 border-ring" text={`${money(open)} ${closed ? `flagged, ${viewer.owner ? "you decide" : `${OWNER.name} decides`}` : "still to earn"}`} />}
+        {open > 0 && (closed || earned + hit + onTrack + lost > 0) && <Dot className="border-2 border-ring" text={`${money(open)} ${example ? "flagged" : closed ? `flagged, ${viewer.owner ? "you decide" : `${OWNER.name} decides`}` : "still to earn"}`} />}
         {lost > 0 && <Dot className="bg-destructive/40" text={`${money(lost)} missed`} />}
       </p>
     </div>
@@ -321,8 +325,10 @@ function PeriodHeader({ block, rows, mine, viewer, onSend, onWithdraw }: {
           {soFar && undecided ? `so far, of ${money(possible)} possible` : undecided === 0 ? `of ${money(total)} awarded` : block.closed ? (at("hit") === possible ? "hit" : "possible") : "up for grabs"}
         </p>
       </div>
-      <BonusBadges rows={rows} closed={block.closed} earned={earned} hit={at("hit")} onTrack={at("on_track")} open={at("open")} lost={lost + at("missed")} viewer={viewer} />
-      {block.closed ? (
+      <BonusBadges rows={rows} closed={block.closed} earned={earned} hit={at("hit")} onTrack={at("on_track")} open={at("open")} lost={lost + at("missed")} viewer={viewer} example={isExample(block.period)} />
+      {isExample(block.period) ? (
+        <p className="text-[13px] text-muted-foreground">{exampleNote()}</p>
+      ) : block.closed ? (
         <PayrollRow block={block} viewer={viewer} onSend={onSend} onWithdraw={onWithdraw} />
       ) : (
         <p className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
@@ -1156,6 +1162,8 @@ function Payout({ goal, award, viewer, period, sent, onAward }: {
               </button>
             )}
           </>
+        ) : isExample(period) ? (
+          <p className="text-[14px] text-muted-foreground">{exampleNote()}</p>
         ) : viewer.owner && closed ? (
           <>
             <p className="text-[14px] text-muted-foreground">
@@ -1393,20 +1401,20 @@ function GoalsScreen({ data, onData }: { data: GoalsView; onData: (v: GoalsView)
     const closed = blocksOf(person).filter((b) => b.closed && b.period.startsWith(TODAY.slice(0, 4)));
     return { earned: closed.reduce((a, b) => a + (b.submission?.amount ?? b.amount), 0), paid: closed.reduce((a, b) => a + (b.submission?.amount ?? 0), 0), closed: closed.length };
   };
-  const ready = visible.flatMap((m) => blocksOf(m.id).filter((b) => b.closed && !b.submission));
+  const ready = visible.flatMap((m) => blocksOf(m.id).filter((b) => b.closed && !b.submission && !isExample(b.period)));
   /** What the store and person filters leave on the page. */
   const shownPeople = new Set(shownStores.flatMap((s) => cardsIn(s.id)).map((m) => m.id));
   const inFilter = (g: Goal) => g.stores.some((s) => shownStores.some((x) => x.id === s)) && g.people.some((p) => shownPeople.has(p));
   const reviews: Review[] = MONTHS.flatMap((m) =>
     rowsAt(m).flatMap((r) => {
-      const items = r.award ? [] : toReview(r.goal, r.progress);
+      const items = r.award || isExample(periodOf(r.goal.cadence, m)) ? [] : toReview(r.goal, r.progress);
       return items.length ? [{ goal: r.goal, month: m, n: items.length, explained: items.filter((i) => i.comments?.length).length, hitHours: r.hitHours }] : [];
     }),
   ).filter((r, i, all) => all.findIndex((x) => key(x.goal, x.month) === key(r.goal, r.month)) === i);
   const costs: StoreCost[] = shownStores.map((s) => {
     const people = cardsIn(s.id);
     const sum = (cadence: Goal["cadence"]) =>
-      people.reduce((a, m) => a + rowsFor(mineAt(m.id, month)).filter((r) => r.goal.cadence === cadence).reduce((b, r) => b + r.result.earned + r.result.open, 0), 0);
+      people.reduce((a, m) => a + rowsFor(mineAt(m.id, month)).filter((r) => r.goal.cadence === cadence && !isExample(periodOf(cadence, month))).reduce((b, r) => b + r.result.earned + r.result.open, 0), 0);
     const year = people.map((m) => ytd(m.id));
     return { id: s.id, name: s.name, month: sum("monthly"), quarter: sum("quarterly"), earned: year.reduce((a, y) => a + y.earned, 0), paid: year.reduce((a, y) => a + y.paid, 0) };
   });

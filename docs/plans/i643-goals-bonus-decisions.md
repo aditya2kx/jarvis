@@ -371,6 +371,9 @@ The owner's content tracker (a Google Sheet his Muse agent updates twice a day) 
 
 Houston, October to December: 2 posted, 3,980 gained. September to November are the tab's figures; the history gives the same within 1%.
 
+**December is an example (owner, 2027-01-01):** once January began, December's flags and bonuses showed under "Needs you". They no longer do, and
+December can't be awarded or sent to payroll. Bonuses start January 2027.
+
 **December after January 1:** stays as it is, like any finished month (owner, 2026-12-30). The app opens on the current month by itself.
 
 **Where it shows (owner, 2026-12-30):** a new Operator Console page holds Google reviews, Instagram content and what stands out in both.

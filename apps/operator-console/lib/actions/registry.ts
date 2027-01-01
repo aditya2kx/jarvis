@@ -105,7 +105,7 @@ export const MUTATING_ACTIONS = [
   { name: "previewRecognitionAction", page: "automations", heavy: null, access: ["automations:monthly-recognition"] },
   { name: "saveRecognitionChannelAction", page: "automations", heavy: null, access: ["automations:monthly-recognition"] },
   { name: "startRecognitionThreadAction", page: "automations", heavy: null, access: ["automations:monthly-recognition"] },
-  { name: "saveRecognitionPostTargetAction", page: "automations", heavy: null, access: ["automations:monthly-recognition"] },
+  { name: "saveRecognitionPostChannelAction", page: "automations", heavy: null, access: ["automations:monthly-recognition"] },
   { name: "postRecognitionAction", page: "automations", heavy: null, access: ["automations:monthly-recognition"] },
   { name: "sendRecognitionDraftAction", page: "automations", heavy: null, access: ["automations:monthly-recognition"] },
   { name: "approveRecognitionAction", page: "automations", heavy: "square-gift-cards", access: ["automations:monthly-recognition"] },

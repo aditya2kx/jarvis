@@ -1,15 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { reviewChannels, reviewPostState } from "@/lib/automations/reviewPosts";
-
-describe("review post channels", () => {
-  it("lists the store's own channel first and leaves drafts to its own option", () => {
-    const slack = {
-      channels: [{ id: "C1", name: "austin" }, { id: "C2", name: "drafts" }, { id: "C3", name: "houston" }],
-      defaults: { houston: "C3" },
-    };
-    expect(reviewChannels(slack, "houston", "drafts").map((c) => c.name)).toEqual(["houston", "austin"]);
-  });
-});
+import { expect, it } from "vitest";
+import { reviewPostState } from "@/lib/automations/reviewPosts";
 
 it("an old review is saved only, a new one is still to post", () => {
   const now = new Date("2027-01-05T18:00:00Z");

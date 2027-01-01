@@ -12,7 +12,8 @@ import {
 import { formatDate } from "@/lib/format";
 import { DEFAULT_STORE } from "@/lib/auth/identity";
 import { AUTOMATION_ID } from "@/lib/automations/teamPulse";
-import { SLACK_CHAT } from "@/lib/config/stores";
+import type { Channel } from "@/lib/automations/channels";
+import { slackChannels } from "@/lib/slack/api";
 import { TeamPulseEditor } from "./TeamPulseEditor";
 
 export const dynamic = "force-dynamic";
@@ -56,6 +57,14 @@ export default async function TeamPulsePage({
     periodOptions = settled[2];
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
+  }
+
+  let channels: Channel[] = [];
+  let slackError: string | null = null;
+  try {
+    channels = await slackChannels();
+  } catch (e) {
+    slackError = e instanceof Error ? e.message : String(e);
   }
 
   const selectedPeriodStart = parsePeriodStart(sp.period, periodOptions);
@@ -105,7 +114,9 @@ export default async function TeamPulsePage({
         <TeamPulseEditor
           initial={cfg}
           posts={posts}
-          slack={SLACK_CHAT[DEFAULT_STORE]}
+          store={DEFAULT_STORE}
+          channels={channels}
+          slackError={slackError}
           reviewMeta={reviewMeta}
           selectedPeriodStart={selectedPeriodStart ?? ""}
           periodEnd={periodEnd}

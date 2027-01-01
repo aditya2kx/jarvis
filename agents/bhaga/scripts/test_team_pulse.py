@@ -154,7 +154,14 @@ class StoreChatTests(unittest.TestCase):
             for store in ("palmetto", "houston"):
                 self.assertEqual(tp.resolve_target_channel(cfg, store), ("slack_drafts", "C0CLX9XK396"), legacy)
 
-    def test_crew_channel_comes_from_the_profile_not_the_row(self):
+    def test_picked_channel_is_used_for_both_stores(self):
+        for store in ("palmetto", "houston"):
+            cfg = {"destination": "slack_channel", "channel_id": "C0PICKED001"}
+            self.assertEqual(tp.resolve_target_channel(cfg, store), ("slack_channel", "C0PICKED001"))
+            self.assertEqual(tp.resolve_target_channel({**cfg, "destination": "slack_drafts"}, store),
+                             ("slack_drafts", "C0CLX9XK396"))
+
+    def test_crew_channel_comes_from_the_profile_when_the_row_has_no_slack_id(self):
         cfg = {"destination": "slack_channel", "channel_id": "somewhere-else"}
         self.assertEqual(tp.resolve_target_channel(cfg), ("slack_channel", "C0CMU7EC3JQ"))
         self.assertEqual(tp.resolve_target_channel(cfg, "houston"), ("slack_channel", "C0CLVRS97NC"))

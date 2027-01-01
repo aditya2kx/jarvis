@@ -4,7 +4,7 @@ import { qStore, fq } from "@/lib/bq/client";
 import { getAutomation } from "@/lib/bq/queries";
 import { upsertAutomation } from "@/lib/bq/writes";
 import { DEFAULT_STORE_ID, SLACK_CHAT, type StoreId } from "@/lib/config/stores";
-import type { PostTarget } from "./destination";
+import { IN_THREAD, savedChoice } from "@/lib/automations/channels";
 
 /**
  * The common Texas monthly-recognition Slack channel: one required setting shared by both
@@ -51,16 +51,16 @@ export async function saveRecognitionChannel(channel: RecognitionChannel, by: st
   );
 }
 
-/** The store's saved choice of where the team post goes (its own row; the running channel until changed). */
-export async function recognitionPostTarget(store: StoreId): Promise<PostTarget> {
+/** Where the store's team post goes (its own row): a channel id, the running channel until changed, or its thread. */
+export async function recognitionPostChoice(store: StoreId): Promise<string> {
   const row = await getAutomation(store, AUTOMATION_ID);
-  return row?.channel_id && row.channel_id !== SLACK_CHAT[store].runningChannel.id ? "thread" : "running";
+  return row?.template === IN_THREAD ? IN_THREAD : savedChoice(row ?? { destination: "slack_channel" }, SLACK_CHAT[store], "running");
 }
 
-export async function saveRecognitionPostTarget(
+export async function saveRecognitionPostChoice(
   store: StoreId,
-  target: PostTarget,
-  channel: RecognitionChannel,
+  choice: string,
+  channelId: string,
   by: string,
 ): Promise<void> {
   await upsertAutomation(
@@ -73,10 +73,10 @@ export async function saveRecognitionPostTarget(
       minute_local: 0,
       timezone: "America/Chicago",
       destination: "slack_channel",
-      channel_id: channel.id,
+      channel_id: channelId,
       dm_user_id: "",
       workspace_id: SLACK_CHAT[store].teamId,
-      template: target,
+      template: choice === IN_THREAD ? IN_THREAD : "channel",
     },
     by,
   );

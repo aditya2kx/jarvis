@@ -704,17 +704,18 @@ Operator Console `/automations/monthly-recognition`, per store (the header's sto
   the thread and the store's running and Shift Coverage channels (bot posts are excluded).
   **Reshape with a prompt** rewrites the whole post; a rewrite that drops an @mention is rejected.
 - **Send draft to #palmetto-app-drafts** posts the gift-card summary, then the post, for review.
-- **Where to post:** the team post goes to the store's running channel by default, or as a reply in its
-  month thread in the recognition channel. The choice is saved per store (`automations` row
-  `<store>` / `monthly-recognition`); the post button and its confirm name the channel. Once per place,
-  store and month (`automation_posts.trigger` = `channel` or `thread`).
+- **Where to post:** the team post goes to the store's running channel until another is picked: any channel
+  the bot is in, or a reply in the store's month thread in the recognition channel. Saved per store
+  (`automations` row `<store>` / `monthly-recognition`; `template` = `channel` or `thread`). Only the saved
+  place can be posted to; the post button and its confirm name it. Once per place, store and month
+  (`automation_posts.trigger` = `channel` or `thread`, with `channel_id`).
 - **Data:** Slack is copied into BQ `chat_messages` / `chat_members` / `chat_sync_runs` (migration 110)
   by **Sync now** or automatically when the page loads > 1 h after the last sync. Page renders from BQ.
   The console reaches Slack through the `store-tasks-slack` bridge (`/internal/users`, `/internal/messages`,
   `/internal/message`), so it needs `STORE_TASKS_SLACK_URL` and `STORE_TASKS_INTERNAL_TOKEN`. The
   bridge allows that token only listed channels (`internal_access`, from the store profiles): history from the recognition,
-  running and Shift Coverage channels; posts to those, drafts and the operator's DM; test summaries
-  to drafts.
+  running and Shift Coverage channels; posts to those, drafts, the operator's DM and any other channel
+  the bot is in; test summaries to drafts.
 - **Months handled before Slack** keep their ledger rows; the console shows them and refuses to issue
   or re-record that month (the recorded recipient ids are not Slack ids).
 - **Gift cards** (Austin only; flag `CONSOLE_RECOGNITION_GIFT_CARDS`, `docs/FEATURE_FLAGS.md`): Square digital
@@ -756,8 +757,8 @@ Webhook image must include `agents/bhaga/scripts` + `skills/slack_chat` + the st
 Slack review-bonus leaderboard, posted by the Palmetto Texas Operator bot. Config lives in BQ
 `automations` (edited from Operator Console `/automations/team-pulse`). Scheduler fires every morning;
 the job no-ops unless enabled and today ∈ configured days. Destination: `slack_drafts` (default,
-`#palmetto-app-drafts`), `slack_dm` (the operator) or `slack_channel`
-(`#running-austin-mueller-palmetto`). Only `slack_channel` reaches the crew; saved values from before
+`#palmetto-app-drafts`), `slack_dm` (the operator) or `slack_channel` (the saved `channel_id`, else
+`#running-austin-mueller-palmetto`). Only `slack_channel` reaches the crew; saved values from before
 Slack (`dm`, `drafts`, `channel`) resolve to drafts.
 
 Leaderboard source for the **scheduled** morning job is the **open**
@@ -818,7 +819,7 @@ plain `@First Last`.
 
 **Delivery** (`automations.destination`): `slack_drafts` (copy-ready draft in `#palmetto-app-drafts`,
 the default, and what saved values from before Slack resolve to), `slack_dm` (draft to the operator) or
-`slack_channel` (straight to the store's Shift Coverage channel). Posted by the Palmetto Texas Operator
+`slack_channel` (straight to the saved `channel_id`, else the store's Shift Coverage channel). Posted by the Palmetto Texas Operator
 bot, which must be a member of a private channel (else `channel_not_found`).
 
 Config is the `automations` row `unavailability-reminder` (on/off, days, hour/minute CT, lead weeks,

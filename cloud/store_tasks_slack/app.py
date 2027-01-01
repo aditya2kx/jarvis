@@ -86,7 +86,7 @@ class SlackError(RuntimeError):
 def internal_access(kind: str) -> dict[str, str]:
     """The only places the internal token can read ("history") or post to ("post") through this
     bridge: the recognition channel and each store's crew channels; posting also reaches the
-    drafts channel and the operator's DM. Crew ids come from the store profiles' ``slack`` block."""
+    drafts channel, the operator's DM and, in ``/internal/message``, any channel the bot is in. Crew ids come from the store profiles' ``slack`` block."""
     out, extra = {"recognition": RECOGNITION_CHANNEL}, {}
     for store in ("palmetto", "houston"):
         slack = json.loads((PROFILES / f"{store}.json").read_text())["slack"]
@@ -516,9 +516,9 @@ def create_app(flow: task_flow.Flow | None = None) -> Flask:
         b = request.get_json(silent=True) or {}
         if not b.get("channel") or not str(b.get("text") or "").strip():
             return jsonify(error="channel and text are required"), 400
-        if b["channel"] not in internal_access("post").values():
-            return jsonify(error="Posting to that channel is not allowed here."), 403
         try:
+            if b["channel"] not in internal_access("post").values() and b["channel"] not in {c["id"] for c in bot_channels()}:
+                return jsonify(error="Posting to that channel is not allowed here."), 403
             return jsonify(ts=slack_post(b["channel"], b["text"], b.get("thread_ts") or None))
         except SlackError as e:
             return jsonify(error=f"Slack said {e.code}"), 502

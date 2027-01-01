@@ -10,19 +10,3 @@ export function parseSlackDestination(raw: unknown): SlackDestination {
     ? (raw as SlackDestination)
     : "slack_drafts";
 }
-
-/** Human label for the destination picker and the Automations card. */
-export function slackDestinationLabel(dest: SlackDestination, chat: SlackChat, crew: "running" | "coverage"): string {
-  switch (dest) {
-    case "slack_drafts":
-      return `Draft in #${chat.draftsChannel.name}`;
-    case "slack_dm":
-      return "Draft to my Slack DM";
-    case "slack_channel":
-      return `Post to #${(crew === "running" ? chat.runningChannel : chat.coverageChannel).name}`;
-    default: {
-      const never: never = dest;
-      return never;
-    }
-  }
-}

@@ -14,7 +14,9 @@ import {
   upsertAutomation,
   type AutomationUpsert,
 } from "@/lib/bq/writes";
-import { parseSlackDestination, type SlackDestination } from "@/lib/automations/slackDestination";
+import { MY_DM, savedChoice } from "@/lib/automations/channels";
+import { destinationFor } from "@/lib/automations/saveChannel";
+import { parseSlackDestination } from "@/lib/automations/slackDestination";
 import { SLACK_CHAT } from "@/lib/config/stores";
 import { postSlack, slackUsers } from "@/lib/slack/api";
 import { toMrkdwn } from "@/lib/slack/format";
@@ -51,22 +53,13 @@ export type TeamPulseConfigInput = {
   hour_local: number;
   minute_local: number;
   timezone: string;
-  /** Only `slack_channel` reaches the crew; the channel itself comes from the store profile. */
-  destination: SlackDestination;
+  /** A channel the bot is in, or the operator's DM. */
+  channel: string;
   template: string;
 };
 
 const CHAT = SLACK_CHAT[DEFAULT_STORE];
 
-/** Destination columns: ids always come from the store profile, never from a saved row. */
-function delivery(destination: SlackDestination) {
-  return {
-    destination,
-    channel_id: CHAT.runningChannel.id,
-    dm_user_id: CHAT.operatorUserId,
-    workspace_id: CHAT.teamId,
-  };
-}
 
 const SEED = {
   enabled: true,
@@ -74,7 +67,10 @@ const SEED = {
   hour_local: 8,
   minute_local: 0,
   timezone: "America/Chicago",
-  ...delivery("slack_drafts"),
+  destination: "slack_drafts" as const,
+  channel_id: CHAT.runningChannel.id,
+  dm_user_id: CHAT.operatorUserId,
+  workspace_id: CHAT.teamId,
   template: DEFAULT_TEMPLATE,
 };
 
@@ -95,13 +91,15 @@ export async function saveTeamPulseConfigAction(
   if (denied) return denied;
   return asAck(async () => {
     const by = await operatorEmail();
+    const prev = await getAutomation(DEFAULT_STORE, AUTOMATION_ID);
+    const saved = savedChoice(prev, CHAT, "running");
     const cfg: AutomationUpsert = {
       enabled: input.enabled,
       days_of_week: input.days_of_week,
       hour_local: input.hour_local,
       minute_local: input.minute_local,
       timezone: input.timezone || "America/Chicago",
-      ...delivery(parseSlackDestination(input.destination)),
+      ...(await destinationFor(input.channel, DEFAULT_STORE, "running", saved)),
       template: input.template,
     };
     await upsertAutomation(DEFAULT_STORE, AUTOMATION_ID, cfg, by);
@@ -179,12 +177,8 @@ export async function postTeamPulseOnceAction(
     );
     const { text: content } = await varyMotivationalCopy(base, leaderboard);
     const dest = parseSlackDestination(cfg.destination);
-    const channelId =
-      dest === "slack_channel"
-        ? CHAT.runningChannel.id
-        : dest === "slack_dm"
-          ? CHAT.operatorUserId
-          : CHAT.draftsChannel.id;
+    const choice = savedChoice(cfg, CHAT, "running");
+    const channelId = choice === MY_DM ? CHAT.operatorUserId : choice;
 
     const messageId = await postSlack(channelId, toMrkdwn(content));
     await insertAutomationPost({

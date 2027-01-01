@@ -173,6 +173,10 @@ def test_internal_token_reaches_only_the_configured_channels(client, monkeypatch
     monkeypatch.setenv("STORE_TASKS_INTERNAL_TOKEN", INTERNAL)
     auth = {"Authorization": f"Bearer {INTERNAL}"}
     monkeypatch.setattr(bridge, "_slack_get", lambda method, query: {"messages": []})
+    monkeypatch.setattr(bridge, "bot_channels", lambda: [{"id": "CJOINED", "name": "joined"}])
+    assert client.get("/internal/messages?channel=CJOINED", headers=auth).status_code == 403  # post only
+    assert client.post("/internal/message", json={"channel": "CJOINED", "text": "x"}, headers=auth).status_code == 200
+    client.calls["posts"].clear()
     assert client.get("/internal/messages?channel=COTHER", headers=auth).status_code == 403
     assert client.get("/internal/messages?channel=C0CLX9XK396", headers=auth).status_code == 403  # post only
     assert client.post("/internal/message", json={"channel": "COTHER", "text": "x"}, headers=auth).status_code == 403

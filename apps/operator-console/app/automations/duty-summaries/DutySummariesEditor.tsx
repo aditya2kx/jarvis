@@ -21,11 +21,12 @@ import {
   type SummarySettings,
   type SummaryShift,
 } from "@/lib/automations/dutySummaries";
+import { channelGroups } from "@/lib/automations/channels";
+import { fromChoice, toChoice } from "@/lib/automations/reviewPosts";
+import type { StoreId } from "@/lib/config/stores";
 import { formatDateTime } from "@/lib/format";
+import { ChannelField, selectClass } from "../ChannelField";
 import { previewDutySummaryAction, saveDutySummariesAction, testDutySummaryAction } from "./actions";
-
-const selectClass =
-  "min-h-11 w-full rounded-md border border-input bg-background px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 const settingsOf = ({ enabled, mode, minutes, at, channel_id, channel_name }: SummaryShift): SummarySettings => ({
   enabled,
@@ -48,8 +49,7 @@ export function DutySummariesEditor({ data, slack, todayIso }: { data: DutyOverv
     setShifts((all) => all.map((s) => (s.id === id ? { ...s, ...change } : s)));
   const setDue = (id: string, due: string) => setTasks((all) => all.map((t) => (t.id === id ? { ...t, due: due || null } : t)));
 
-  const usual = slack.defaults[data.store];
-  const usualName = slack.channels.find((c) => c.id === usual)?.name;
+  const usual = slack.defaults[data.store] ?? "";
   const due = changedDue(data.tasks, tasks);
   const dirty = Object.keys(due).length > 0 || JSON.stringify(shifts) !== JSON.stringify(data.shifts);
 
@@ -79,7 +79,7 @@ export function DutySummariesEditor({ data, slack, todayIso }: { data: DutyOverv
         const last = lastDue(s, tasks);
         const at = postTime(s, tasks);
         const mine = tasks.filter((t) => t.shift === s.id);
-        const missing = s.channel_id && !slack.channels.some((c) => c.id === s.channel_id);
+        const was = data.shifts.find((x) => x.id === s.id) ?? s;
         return (
           <Card key={s.id} data-testid={`duty-${s.id}`}>
             <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
@@ -127,26 +127,16 @@ export function DutySummariesEditor({ data, slack, todayIso }: { data: DutyOverv
                     />
                   </div>
                 )}
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor={`ch-${s.id}`}>Slack channel</Label>
-                  <select
-                    id={`ch-${s.id}`}
-                    className={selectClass}
-                    value={s.channel_id ?? ""}
-                    onChange={(e) => {
-                      const c = slack.channels.find((x) => x.id === e.target.value);
-                      patch(s.id, { channel_id: c?.id ?? null, channel_name: c?.name ?? null });
-                    }}
-                  >
-                    <option value="">{usual ? `Store channel${usualName ? ` (#${usualName})` : " (bot not in it yet)"}` : "No channel: does not post"}</option>
-                    {missing && <option value={s.channel_id!}>#{s.channel_name} (bot not in it)</option>}
-                    {slack.channels.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        #{c.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <ChannelField
+                  id={`ch-${s.id}`}
+                  value={toChoice(s, usual)}
+                  saved={toChoice(was, usual)}
+                  savedName={was.channel_name}
+                  groups={channelGroups(slack.channels, data.store as StoreId)}
+                  channels={slack.channels}
+                  empty={usual ? undefined : "No channel: does not post"}
+                  onChange={(v) => patch(s.id, fromChoice(v, usual, slack.channels, was))}
+                />
               </div>
               {s.mode === "after_due" && (
                 <p className="text-xs text-muted-foreground">

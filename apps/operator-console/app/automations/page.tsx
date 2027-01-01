@@ -9,7 +9,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { getAutomation, listAutomationPosts } from "@/lib/bq/queries";
 import { currentStore } from "@/lib/config/current-store";
 import { DEFAULT_STORE_ID, SLACK_CHAT, storeDisplayName } from "@/lib/config/stores";
-import { parseSlackDestination, slackDestinationLabel } from "@/lib/automations/slackDestination";
+import { choiceLabel, savedChoice, type Channel } from "@/lib/automations/channels";
+import { slackChannels } from "@/lib/slack/api";
 import {
   AUTOMATION_ID,
   cadenceSummary,
@@ -61,7 +62,12 @@ export default async function AutomationsPage() {
     cfg?.timezone ?? "America/Chicago",
   );
   const enabled = cfg?.enabled === true || (cfg?.enabled as unknown) === "true";
-  const dest = parseSlackDestination(cfg?.destination);
+  const pulseTo = savedChoice(cfg, slack, "running");
+  const reminderTo = savedChoice(reminder, slack, "coverage");
+  let channels: Channel[] = [];
+  if ([pulseTo, reminderTo].some((c) => choiceLabel(c, []) === `#${c}`)) {
+    channels = await slackChannels().catch(() => []); // only for a name the store profiles lack
+  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -103,7 +109,7 @@ export default async function AutomationsPage() {
               <p>
                 Destination:{" "}
                 <span className="text-foreground">
-                  {slackDestinationLabel(dest, slack, "running")}
+                  {choiceLabel(pulseTo, channels)}
                 </span>
               </p>
               <p>
@@ -169,7 +175,7 @@ export default async function AutomationsPage() {
               <p>
                 Destination:{" "}
                 <span className="text-foreground">
-                  {slackDestinationLabel(parseSlackDestination(reminder?.destination), slack, "coverage")}
+                  {choiceLabel(reminderTo, channels)}
                 </span>
               </p>
               <p>

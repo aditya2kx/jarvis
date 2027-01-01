@@ -1,6 +1,6 @@
-## 2027-01-01 — Choose where the recognition post goes (Issue #691)
+## 2027-01-01 — One Slack channel dropdown on every automation page (Issue #691)
 
-The Monthly recognition page names the Slack channel its team post goes to. It defaults to the store's running channel; a reply in the store's recognition thread is the other choice, saved per store. Once per place and month.
+Team pulse, Duty summaries, Google reviews, Instagram, Unavailability reminder and Monthly recognition share one dropdown: every channel the bot is in, this store's first. Pick, Save, then it reads "Now in #channel"; saved per store. Team pulse and the reminder now post to the saved channel, not only the store profile's. The recognition post defaults to the running channel; a thread reply is a choice. Saved settings did not move.
 
 ## 2027-01-01 — Payroll-driven monthly recognition (Issue #688)
 

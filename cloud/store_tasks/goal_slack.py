@@ -62,7 +62,7 @@ def read(channels: list[str], since: datetime.date, get=_get) -> list[dict]:
         cursor = ""
         while True:
             page = get("/internal/messages", {"channel": channel, "oldest": oldest, "cursor": cursor})
-            out += [{"at": datetime.datetime.fromtimestamp(float(m["ts"]), TZ), "user": m["user"], "text": plain(m["text"]),
+            out += [{"at": datetime.datetime.fromtimestamp(float(m["ts"]), TZ), "user": m["user"], "text": plain(m["text"]), "raw": m["text"],
                      "link": f"{SITE}/{channel}/p{m['ts'].replace('.', '')}"} for m in page["messages"] if m["user"]]
             cursor = page.get("next_cursor")
             if not cursor:

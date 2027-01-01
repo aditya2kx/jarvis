@@ -19,6 +19,40 @@ export interface SocialPostSettings extends Pick<ReviewPostSettings, "enabled" |
   managers: boolean;
 }
 
+/** How long and how often the pages of creators marketing announced are read. Limits as in Store Tasks (`social.py`). */
+export const LOOKUP_FIELDS = [
+  { key: "days", label: "Days to look after the visit", max: 30 },
+  { key: "stories_every", label: "Days between story checks", max: 7 },
+  { key: "posts_every", label: "Days between post checks", max: 7 },
+] as const;
+export type LookupKey = (typeof LOOKUP_FIELDS)[number]["key"];
+export type LookupValues = Record<LookupKey, number>;
+
+export interface CreatorLookup {
+  common: LookupValues;
+  /** A store's own numbers; one it leaves out follows `common`. */
+  own: Record<string, Partial<LookupValues>>;
+}
+
+export type LookupDraft = Record<LookupKey, string>;
+
+export function lookupDraft(values: Partial<LookupValues>): LookupDraft {
+  const text = (key: LookupKey) => (values[key] === undefined ? "" : String(values[key]));
+  return { days: text("days"), stories_every: text("stories_every"), posts_every: text("posts_every") };
+}
+
+/** The numbers typed, without the empty ones; null when one is out of range. */
+export function lookupValues(draft: LookupDraft): Partial<LookupValues> | null {
+  const out: Partial<LookupValues> = {};
+  for (const { key, max } of LOOKUP_FIELDS) {
+    if (!draft[key].trim()) continue;
+    const n = Number(draft[key]);
+    if (!Number.isInteger(n) || n < 1 || n > max) return null;
+    out[key] = n;
+  }
+  return out;
+}
+
 export interface ReviewOverview {
   store: string;
   name: string;

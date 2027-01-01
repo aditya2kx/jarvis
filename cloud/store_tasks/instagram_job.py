@@ -3,12 +3,14 @@
 A scheduled job with no address of its own. It alone runs the readers on a schedule, and hands the Tasks API what it
 found. Morning: tagged posts, our own posts and live stories (a story lasts a day). Evening: tagged posts. Mondays: a
 search for posts that only name us. Known posts are read again daily while they are new, then weekly, then monthly, and
-on a month's last evening. What Apify's month has left decides how much of the last two happens; finding new posts goes first.
+on a month's last evening. Creators marketing told a store about in Slack are looked up on their own pages too: each
+morning for as long as the console's settings say, until both a story and a post are found. What Apify's month has left decides how much of the last three happens; finding new posts goes first.
 
     python3 -m cloud.store_tasks.instagram_job [--dry-run] [--links FILE]
 
 ``--links``: read these posts and save them without telling Slack, for loading history.
-Env: APIFY_TOKEN, STORE_TASKS_GEMINI_TOKEN, STORE_TASKS_API_URL, STORE_TASKS_INTERNAL_TOKEN.
+Env: APIFY_TOKEN, STORE_TASKS_GEMINI_TOKEN, STORE_TASKS_API_URL, STORE_TASKS_SLACK_URL,
+STORE_TASKS_INTERNAL_TOKEN.
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ import sys
 import urllib.request
 from zoneinfo import ZoneInfo
 
-from cloud.store_tasks import instagram as ig, instagram_place as place
+from cloud.store_tasks import instagram as ig, instagram_place as place, instagram_visits as vis
 
 log = logging.getLogger("store_tasks")
 
@@ -35,6 +37,7 @@ STATE = "goals/state/all.instagram"
 CORE_A_DAY = 0.065  # dollars kept for finding new posts until Apify's month starts again
 A_SEARCH = 0.25
 A_POST = 0.0027
+A_CREATOR = 0.01  # one creator's live stories, or a few days of their posts
 AGAIN = ((14, 20), (90, 6.5 * 24), (3650, 29 * 24))  # up to this many days old: read again after this many hours
 SENT = ("id", "by", "name", "own", "collab", "type", "at", "caption", "place", "url", "likes", "views", "comments")
 
@@ -62,12 +65,14 @@ def to_read_again(known: list[dict], now: datetime.datetime, room: int) -> list[
     return [p["url"] for p in sorted(due, key=lambda p: p["at"], reverse=True)[:max(0, room)]]
 
 
-def placed(posts: list[dict], stores: list[dict]) -> list[dict]:
+def placed(posts: list[dict], stores: list[dict], visits: list[dict]) -> list[dict]:
+    """The posts with their stores. One that names us nowhere is kept only when its pictures show our name."""
     got = api("GET", "social/reference")["photos"]
     reference = {s: [base64.b64decode(p) for p in photos] for s, photos in got.items()}
     with concurrent.futures.ThreadPoolExecutor(6) as pool:
         seen = pool.map(lambda p: place.look(p, stores, reference), posts)
-        return [{**p, **place.decide(p, stores, s)} for p, s in zip(posts, seen)]
+        return [{**p, **place.decide(p, stores, s, vis.behind(p, visits))} for p, s in zip(posts, seen)
+                if p.get("named", True) or (s or {}).get("palmetto_shown")]
 
 
 def send(posts: list[dict], quiet: bool) -> dict:
@@ -100,6 +105,7 @@ def run(now: datetime.datetime, links: list[str] | None, dry: bool) -> int:
             failed.append(what)
             return []
 
+    visits = attempt("visits", lambda: vis.read(stores, now.date()))
     if links is not None:
         found = attempt("links", lambda: ig.by_link([u for u in links if ig.code_of(u) not in have], limit=1.0))
     else:
@@ -118,13 +124,25 @@ def run(now: datetime.datetime, links: list[str] | None, dry: bool) -> int:
                 fresh = [u for u in urls if ig.code_of(u) not in have | {p["id"] for p in found}]
                 found += attempt("search links", lambda: ig.by_link(fresh))
                 spare -= A_SEARCH
+            rules = api("GET", "social/lookup")["stores"] if visits else {}
+            since = f"{max((r['posts_every'] for r in rules.values()), default=1) + 1} days"
+            room = max(0, int(spare / 2 / A_CREATOR))  # the other half is for new numbers of the posts already held
+            for kind, look_up in (("stories", ig.their_stories), ("posts", lambda who: ig.their_posts(who, since))):
+                every = vis.due(visits, [*known, *(p for p in found if ig.about_us(p))], rules, now.date(), kind)
+                who, room = every[:room], max(0, room - len(every))
+                if len(who) < len(every):
+                    log.warning("store-tasks instagram skipped creators=%s kind=%s left=%.2f", len(every) - len(who), kind, money)
+                if who:
+                    theirs = attempt("creators", lambda: look_up(who))
+                    found += [{**p, "named": ig.about_us(p)} for p in theirs if vis.behind(p, visits)]
+                    spare -= len(who) * A_CREATOR
         read_now = {p["id"] for p in found}
         again = to_read_again([p for p in known if p["id"] not in read_now], now, int(spare / A_POST))
         found += attempt("again", lambda: ig.by_link(again))
         log.info("store-tasks instagram left=%.2f days=%.1f again=%s", money, days, len(again))
     ours = {p["id"] for p in known if p["stores"] or p["check"]}
-    posts = list({p["id"]: p for p in found if p["id"] in ours or (p["id"] not in have and (links is not None or ig.about_us(p)))}.values())
-    new = placed([p for p in posts if p["id"] not in have], stores)
+    posts = list({p["id"]: p for p in found if p["id"] in ours or (p["id"] not in have and (links is not None or "named" in p or ig.about_us(p)))}.values())
+    new = placed(ig.once([p for p in posts if p["id"] not in have], known), stores, visits)
     if dry:
         for p in new:
             log.info("store-tasks instagram would add %s", json.dumps({k: p[k] for k in ("id", "by", "type", "at", "stores", "why", "check", "views", "likes")}, ensure_ascii=False))

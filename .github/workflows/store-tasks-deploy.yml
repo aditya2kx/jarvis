@@ -206,7 +206,7 @@ jobs:
             --region $REGION --project $PROJECT_ID --service-account $IG_SA \
             --command python --args="-m,cloud.store_tasks.instagram_job" \
             --max-retries 0 --task-timeout 1800 --memory 1Gi --cpu 1 \
-            --set-env-vars "STORE_TASKS_API_URL=$API_URL" \
+            --set-env-vars "STORE_TASKS_API_URL=$API_URL,STORE_TASKS_SLACK_URL=$SLACK_URL" \
             --set-secrets "APIFY_TOKEN=store-tasks-apify-token:latest,STORE_TASKS_GEMINI_TOKEN=operator-console-gemini-token:latest,STORE_TASKS_INTERNAL_TOKEN=store-tasks-internal-token:latest"
           gcloud run jobs add-iam-policy-binding store-tasks-instagram --region $REGION --project $PROJECT_ID \
             --member "serviceAccount:$IG_SA" --role roles/run.invoker --quiet >/dev/null

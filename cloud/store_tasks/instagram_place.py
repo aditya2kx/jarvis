@@ -28,6 +28,7 @@ MAX_VIDEO = 14_000_000  # one request takes 20 MB, a third more once encoded
 PROMPT = """You check which Palmetto Superfoods store an Instagram post was made at. First come reference photos of the Texas stores.
 {looks}
 Palmetto also has about 20 California stores; many share cups, menus, wood walls and similar decor. Report only what you actually see. Product-only pictures never identify a store. If unsure, say none.
+Say whether the name or logo Palmetto can be read anywhere in it: on a cup, a bowl, a sign or in text.
 Report on-screen text word for word where it names a place. Other-city evidence (a California city or store) matters too."""
 
 
@@ -35,8 +36,9 @@ def _hits(patterns: list[str], text: str) -> list[str]:
     return [m[0] for p in patterns if (m := re.search(p, text, re.I))]
 
 
-def decide(post: dict, stores: list[dict], seen: dict | None) -> dict:
-    """``{"stores", "why", "check"}``. ``check`` is the question for a person, or None when the answer is clear."""
+def decide(post: dict, stores: list[dict], seen: dict | None, visit: dict | None = None) -> dict:
+    """``{"stores", "why", "check"}``. ``check`` is the question for a person, or None when the answer is clear. ``visit``: marketing
+    told this store the creator was coming; it settles a post that names no store itself."""
     written = f"{post['caption']}\n{post['place']}"
     on_screen = (seen or {}).get("place_text_on_screen") or ""
     pictured, sure = (seen or {}).get("store_from_pictures"), (seen or {}).get("how_sure")
@@ -51,6 +53,8 @@ def decide(post: dict, stores: list[dict], seen: dict | None) -> dict:
         weak[sid] |= {f"by {re.sub(r'\W', '', h.lower())}": f"The creator's name says {h}" for h in _hits(how["creator"], post["name"])}
         if pictured == sid and sure != "certain":
             weak[sid]["pictures"] = f"Pictures look like the {s['name']} store"
+        if visit and visit["store"] == sid:
+            weak[sid]["visit"] = f"Marketing said this creator would visit {s['name']} on {visit['day']:%b} {visit['day'].day}"
     names = {s["id"]: s["name"] for s in stores}
     placed = [i for i in clear if clear[i]]
     away = pictured == "other" and sure == "certain"
@@ -64,6 +68,8 @@ def decide(post: dict, stores: list[dict], seen: dict | None) -> dict:
         return {"stores": sorted(placed), "why": why, "check": None}
     reasons = lambda i: ". ".join(weak[i].values())
     if not ELSEWHERE.search(f"{written}\n{on_screen}\n{(seen or {}).get('other_city') or ''}") and not away:
+        if visit:
+            return {"stores": [visit["store"]], "why": reasons(visit["store"]), "check": None}
         strong = [i for i in weak if len(weak[i]) > 1]
         hinted = [i for i in weak if weak[i]]
         if strong:
@@ -121,6 +127,17 @@ def _media(post: dict) -> list[dict]:
     return [_part(small(fetch(u))) for u in post["pictures"][:8]]
 
 
+def ask(parts: list[dict], shape: dict):
+    """One question to the model, answered in the given shape."""
+    body = {"contents": [{"role": "user", "parts": parts}],
+            "generationConfig": {"temperature": 0, "responseMimeType": "application/json", "responseSchema": shape}}
+    req = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent", data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"})
+    req.add_header("x-goog-api-key", os.environ["STORE_TASKS_GEMINI_TOKEN"].strip())
+    with urllib.request.urlopen(req, timeout=180) as r:
+        return json.loads(json.loads(r.read())["candidates"][0]["content"]["parts"][-1]["text"])
+
+
 def look(post: dict, stores: list[dict], reference: dict[str, list[bytes]]) -> dict | None:
     """What the pictures show, or None when they could not be checked; the words then decide alone."""
     try:
@@ -135,15 +152,10 @@ def look(post: dict, stores: list[dict], reference: dict[str, list[bytes]]) -> d
         text = {"type": "string"}
         shape = {"type": "object", "properties": {
             "store_from_pictures": {"type": "string", "enum": [*(s["id"] for s in stores), "other", "none"]},
-            "how_sure": {"type": "string", "enum": ["certain", "likely", "weak"]}, "evidence": text, "place_text_on_screen": text, "other_city": text}}
+            "how_sure": {"type": "string", "enum": ["certain", "likely", "weak"]}, "evidence": text, "place_text_on_screen": text, "other_city": text,
+            "palmetto_shown": {"type": "boolean"}}}
         shape["required"] = list(shape["properties"])
-        body = {"contents": [{"role": "user", "parts": parts}],
-                "generationConfig": {"temperature": 0, "responseMimeType": "application/json", "responseSchema": shape}}
-        req = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent", data=json.dumps(body).encode(),
-                                     headers={"Content-Type": "application/json"})
-        req.add_header("x-goog-api-key", os.environ["STORE_TASKS_GEMINI_TOKEN"].strip())
-        with urllib.request.urlopen(req, timeout=180) as r:
-            return json.loads(json.loads(r.read())["candidates"][0]["content"]["parts"][-1]["text"])
+        return ask(parts, shape)
     except Exception as e:
         log.error("store-tasks fail reason=instagram_pictures post=%s err=%r", post["id"], e)
         return None

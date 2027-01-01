@@ -1,3 +1,7 @@
+## 2027-01-01 — A message when the Instagram reading money runs short (Issue #664)
+
+Staying on Apify's free plan (owner). Store Tasks now messages him once when creator checks are skipped or the money left is below what the regular checks need, and again when it is back.
+
 ## 2027-01-01 — Posts from creators marketing announces (Issue #664)
 
 Marketing writes in the stores' running channels when a creator is coming. The Instagram job now reads those messages, looks at each creator's own page until both a story and a post are found (3 weeks by default), and uses the visit to pick the store. It was prompted by a story that showed our cup without tagging us. How long and how often is set in Automations for all stores, and a store can have its own numbers. These checks use at most half of the month's spare reading money, so a month with many visits may not cover all three weeks on the free plan.

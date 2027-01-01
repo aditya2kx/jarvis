@@ -254,3 +254,17 @@ def test_wordings_marketing_has_not_used_yet():
               {"message": 1, "handle": "eats.with.max", "day": "2027-01-09"}, {"message": 2, "handle": "sunny_sips", "day": "2027-01-05"}]
     got = vis.named(messages, STORES[0], lambda parts, shape: answer)
     assert [(v["handle"], v["day"].isoformat()) for v in got] == [(a["handle"], a["day"]) for a in answer]
+
+
+def test_running_short_is_recorded_for_the_alert(reader):
+    money = lambda: (reader.tasks.docs.get(st.GOAL_STATE, "all.money") or {}).get("value")
+    reader.visits, reader.money = [visit()], (2.0, 20.0)
+    assert job.run(reader.clock.at, None, False) == 0 and money() is None, "enough for everything: nothing to say"
+    reader.money = (1.32, 20.0)  # a little to spare: no room for both of the creator's pages
+    job.run(reader.clock.at, None, False)
+    assert money()["until"].startswith("2027-01-25")
+    reader.money = (19.0, 20.0)
+    job.run(reader.clock.at.replace(hour=19), None, False)
+    assert money()["until"], "only the morning check looks at creators"
+    job.run(reader.clock.at, None, False)
+    assert money() == {"until": None}

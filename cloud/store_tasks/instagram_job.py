@@ -34,6 +34,8 @@ log = logging.getLogger("store_tasks")
 STORES = pathlib.Path(__file__).parent / "stores"
 TZ = ZoneInfo("America/Chicago")
 STATE = "goals/state/all.instagram"
+MONEY = "goals/state/all.money"  # until when the reading money is short, for the alert
+PLENTY = 1.0  # dollars to spare that end a shortage early, as after a bigger plan
 CORE_A_DAY = 0.065  # dollars kept for finding new posts until Apify's month starts again
 A_SEARCH = 0.25
 A_POST = 0.0027
@@ -105,6 +107,7 @@ def run(now: datetime.datetime, links: list[str] | None, dry: bool) -> int:
             failed.append(what)
             return []
 
+    money_note = None
     visits = attempt("visits", lambda: vis.read(stores, now.date()))
     if links is not None:
         found = attempt("links", lambda: ig.by_link([u for u in links if ig.code_of(u) not in have], limit=1.0))
@@ -114,7 +117,7 @@ def run(now: datetime.datetime, links: list[str] | None, dry: bool) -> int:
         last = ((api("GET", STATE) or {}).get("value") or {}).get("found_at")
         gap = (now - datetime.datetime.fromisoformat(last)).days if last else 3
         since = f"{min(max(3, gap + 2), 30)} days"
-        morning = now.hour < 12
+        morning, short = now.hour < 12, False
         found = attempt("tagged", lambda: ig.tagged(since))
         if morning:
             found += attempt("own", lambda: ig.own(since)) + attempt("stories", ig.stories)
@@ -131,11 +134,18 @@ def run(now: datetime.datetime, links: list[str] | None, dry: bool) -> int:
                 every = vis.due(visits, [*known, *(p for p in found if ig.about_us(p))], rules, now.date(), kind)
                 who, room = every[:room], max(0, room - len(every))
                 if len(who) < len(every):
+                    short = True
                     log.warning("store-tasks instagram skipped creators=%s kind=%s left=%.2f", len(every) - len(who), kind, money)
                 if who:
                     theirs = attempt("creators", lambda: look_up(who))
                     found += [{**p, "named": ig.about_us(p)} for p in theirs if vis.behind(p, visits)]
                     spare -= len(who) * A_CREATOR
+        if morning:
+            renews = (now + datetime.timedelta(days=days)).isoformat()
+            if short or money < days * CORE_A_DAY:
+                money_note = {"until": renews, "left": round(money, 2)}
+            elif money - days * CORE_A_DAY > PLENTY:
+                money_note = {"until": None}
         read_now = {p["id"] for p in found}
         again = to_read_again([p for p in known if p["id"] not in read_now], now, int(spare / A_POST))
         found += attempt("again", lambda: ig.by_link(again))
@@ -151,6 +161,8 @@ def run(now: datetime.datetime, links: list[str] | None, dry: bool) -> int:
     got = send([*new, *(p for p in posts if p["id"] in have)], quiet=links is not None)
     if links is None and not {"tagged", "own", "stories"} & set(failed):
         api("PUT", STATE, {"value": {"found_at": now.isoformat()}})
+    if money_note:
+        api("PUT", MONEY, {"value": money_note})
     log.info("store-tasks instagram result added=%s changed=%s failed=%s", len(got["added"]), got["changed"], failed)
     return bool(failed)
 

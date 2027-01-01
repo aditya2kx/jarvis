@@ -49,6 +49,15 @@ def test_each_thing_that_can_stop(env, told, where, doc, row, said):
     assert watch.check(env.tasks)["new"] == 1 and said in told[0]
 
 
+def test_short_reading_money_is_told_once_and_ends_when_it_renews(env, told):
+    env.tasks.docs.set(st.GOAL_STATE, "all.money", {"value": {"until": "2027-01-29T08:00:00-06:00", "left": 0.4}})
+    watch.check(env.tasks), watch.check(env.tasks)
+    assert len(told) == 1 and "renews around Jan 29" in told[0] and "Austin" in told[0]
+    env.clock.at = datetime.datetime(2027, 1, 29, 9, 0, tzinfo=TZ)
+    watch.check(env.tasks)
+    assert "✅ Working again: Instagram reading money" in told[-1]
+
+
 def test_nights_are_quiet_for_stock_and_a_failed_message_is_sent_next_time(env, told, monkeypatch):
     env.tasks.docs.set(st.GOAL_STATE, "palmetto.stock", {"at": ago(hours=2)})
 

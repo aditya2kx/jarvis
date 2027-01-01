@@ -1,3 +1,7 @@
+## 2027-01-01 — December is only an example in Goals & bonus (Issue #643)
+
+Once January began, the owner's "Needs you" list asked him to review and pay December, which was only ever an example. The program now has a first paid month (January 2027): earlier periods stay viewable, ask for nothing, and the API refuses to award them or send them to payroll.
+
 ## 2027-01-01 — A message when the Instagram reading money runs short (Issue #664)
 
 Staying on Apify's free plan (owner). Store Tasks now messages him once when 90% of the month's money is used and it will likely run out before it renews, with the dollars a prepaid token needs to cover the gap. Until then every announced creator is checked. Buying is not connected yet.

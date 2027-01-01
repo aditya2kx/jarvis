@@ -326,6 +326,8 @@ the owner, and why: [`docs/plans/i643-goals-bonus-decisions.md`](../../docs/plan
 - **Three records, kept apart** (`goals.py`): the program (`goals/main`, superseded versions in `goal_history`), facts
   (`goal_facts`, written only by jobs) and what people said (`goal_says`, one document each, never edited; undo marks it).
   Reading facts again can't lose a decision.
+- **Example months:** the program is shown from `starts` and pays from `pays_from` (`admin goals-pay-from --month 2027-01`). A period before that
+  asks the owner for nothing, and the API refuses to award it or send it to payroll.
 - **Judging** is on the screen (`apps/store-tasks/src/goalRules.ts`); the payroll amount is worked out again in the API from
   the owner's awards.
 

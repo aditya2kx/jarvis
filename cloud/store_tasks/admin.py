@@ -105,10 +105,13 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("seed", "manager", "account", "cutover",
-                 "photo-sizes", "project", "project-defaults", "copy-templates", "due-times", "goals"):
+                 "photo-sizes", "project", "project-defaults", "copy-templates", "due-times", "goals", "goals-pay-from"):
         sp = sub.add_parser(name)
         if name == "goals":
             sp.add_argument("--file", required=True, help="JSON with the arguments of goals.Goals.set_up")
+            continue
+        if name == "goals-pay-from":
+            sp.add_argument("--month", required=True, help="YYYY-MM: first month that pays; earlier ones stay as examples")
             continue
         if name == "project-defaults":
             sp.add_argument("--id", required=True, help="the project's address: /p/<id>")
@@ -196,6 +199,9 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "goals":
         p = gl.Goals(tasks).set_up(**json.loads(pathlib.Path(args.file).read_text()))
         print(f"goals: {len(p['goals'])} goals for {len(p['people'])} managers from {p['starts']}; give access in the app")
+    elif args.cmd == "goals-pay-from":
+        p = gl.Goals(tasks).set_pays_from(args.month)
+        print(f"goals: shown from {p['starts']}, paid from {p['pays_from']} (version {p['version']})")
     elif args.cmd == "project-defaults":
         filled = tr.Tracker(tasks).fill_defaults(args.id, args.apply)
         for i in filled:

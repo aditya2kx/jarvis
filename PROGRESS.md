@@ -1,3 +1,7 @@
+## 2027-01-01 — Posts from creators marketing announces (Issue #664)
+
+Marketing writes in the stores' running channels when a creator is coming. The Instagram job now reads those messages, looks at each creator's own page until both a story and a post are found (3 weeks by default), and uses the visit to pick the store. It was prompted by a story that showed our cup without tagging us. How long and how often is set in Automations for all stores, and a store can have its own numbers. These checks use at most half of the month's spare reading money, so a month with many visits may not cover all three weeks on the free plan.
+
 ## 2026-12-31 — Cash flow snapshot runs again (Issue #664)
 
 The store limit added in #680 made the nightly snapshot script load the page router, which plain Node can't, so it failed on 2026-12-31. `getAccess` now reads the request headers before its `try` instead of using `unstable_rethrow`, and a test keeps `next/navigation` out of every console script.

@@ -240,3 +240,17 @@ def test_a_creator_is_looked_up_until_both_a_story_and_a_post_are_found(env):
     assert on("stories", [{**found, "stores": []}]), "not about us"
     both = [visit("old", "2027-01-02"), visit("new", "2027-01-05")]
     assert vis.due(both, [], rules, day(3), "stories") == ["new", "old"]
+
+
+def test_wordings_marketing_has_not_used_yet():
+    """``answer`` is what the model really gave for these made-up messages on 2026-12-31."""
+    messages = [said("heads up team! @bowl.hunter swinging thru tmrw around lunch, comp whatever she wants", "2027-01-04T10:00:00-06:00"),
+                said("Two influencers this Saturday: foodie_jo (<https://instagram.com/foodie_jo>) 11am & @eats.with.max 1pm", "2027-01-04T11:00:00-06:00"),
+                said("that girl from ig came in just now, @sunny_sips, got a smoothie", "2027-01-05T15:00:00-06:00"),
+                said("follow our friends @wholefoods they reposted us lol", "2027-01-05T16:00:00-06:00"),
+                said("@team please update your slack picture by friday", "2027-01-05T17:00:00-06:00"),
+                said("@late.larry cancelled, not coming anymore", "2027-01-06T09:00:00-06:00")]
+    answer = [{"message": 0, "handle": "bowl.hunter", "day": "2027-01-05"}, {"message": 1, "handle": "foodie_jo", "day": "2027-01-09"},
+              {"message": 1, "handle": "eats.with.max", "day": "2027-01-09"}, {"message": 2, "handle": "sunny_sips", "day": "2027-01-05"}]
+    got = vis.named(messages, STORES[0], lambda parts, shape: answer)
+    assert [(v["handle"], v["day"].isoformat()) for v in got] == [(a["handle"], a["day"]) for a in answer]

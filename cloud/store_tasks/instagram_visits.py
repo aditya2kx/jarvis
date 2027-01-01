@@ -36,7 +36,7 @@ def named(messages: list[dict], store: dict, ask=place.ask) -> list[dict]:
     listed = "\n\n".join(f"Message {i}, posted {m['at']:%A %Y-%m-%d %H:%M}:\n{m['raw']}" for i, m in enumerate(some))
     out = {}
     for v in ask([{"text": PROMPT + listed}], SHAPE):
-        handle = v["handle"].strip().lower().removeprefix("@").strip("/")
+        handle = v["handle"].strip().lower().removeprefix("@").strip("/.")
         if not 0 <= v["message"] < len(some) or handle == ig.OURS or not re.fullmatch(r"[\w.]{2,30}", handle):
             continue
         m = some[v["message"]]

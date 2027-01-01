@@ -721,6 +721,8 @@ Operator Console `/automations/monthly-recognition`, per store (the header's sto
   Grep `[recognition] BREADCRUMB step=` in the console logs for the failing step + key.
 - **Bought by hand:** **I already issued these** writes ledger rows with status `external`
   (no Square call) so the console never issues that month again.
+- **Cards recorded for someone not in the current winner list:** the console refuses to issue or mark more
+  for that month. A hand-picked Slack account is not saved, so after a reload pick the same person again.
 - **Secrets** (console runtime SA `887772634501-compute@` has `secretAccessor` on each):
   `square_palmetto_oauth` (needs `GIFTCARDS_READ GIFTCARDS_WRITE`; page shows a red notice if
   missing) and `gmail_sender_palmetto` (send-only grant for `adi@mypalmetto.co`). Re-grant:

@@ -1,5 +1,6 @@
 import { displayName, nameParts, type SavedAccount } from "@/lib/slack/match";
 import type { Award, Member, MemberMatch } from "./parse";
+import type { GiftCardRow } from "./store";
 
 export type PayrollAward = {
   employee: string;
@@ -44,5 +45,18 @@ export function assertRecipients(
       winners.some(w => !recipients.some(r => r.key === w.key && r.award === w.award &&
         r.recipientId && (!w.match.userId || w.match.userId === r.recipientId)))) {
     throw new Error("Check each payroll winner’s Slack account and refresh before continuing.");
+  }
+}
+
+/** A hand-picked Slack account is not saved, so a reload must not let the same award be issued to someone else. */
+export function assertNoOtherCards(
+  cards: Pick<GiftCardRow, "recipient_id" | "recipient_first" | "recipient_last" | "status" | "square_gift_card_id">[],
+  recipients: { recipientId: string }[],
+) {
+  const other = cards.find(c => !recipients.some(r => r.recipientId === c.recipient_id) &&
+    (c.square_gift_card_id || ["created", "activated", "emailed", "external"].includes(c.status)));
+  if (other) {
+    const name = [other.recipient_first, other.recipient_last].filter(Boolean).join(" ") || "another person";
+    throw new Error(`Gift cards for this month are already recorded for ${name}, who is not in this list. Nothing was issued. Pick that Slack account again, or review the change before issuing more.`);
   }
 }

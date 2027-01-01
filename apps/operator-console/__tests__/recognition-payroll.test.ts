@@ -3,9 +3,15 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { addRecognitionBonus } from "@/lib/bq/writes";
 import { loadRecognitionView } from "@/lib/recognition/view";
 import { channelPost, claimsCardsEmailed } from "@/lib/recognition/draft";
-import { assertRecipients, payrollMatch } from "@/lib/recognition/payroll";
+import { assertNoOtherCards, assertRecipients, payrollMatch } from "@/lib/recognition/payroll";
 import { threadTitle } from "@/lib/recognition/parse";
 import { storeDisplayName } from "@/lib/config/stores";
+import {
+  approveRecognitionAction,
+  markGiftCardsIssuedAction,
+  postRecognitionInThreadAction,
+  sendRecognitionDraftAction,
+} from "@/app/automations/monthly-recognition/actions";
 
 // Run the tag UPDATE and the monthly SELECT against an isolated local ledger.
 // CI uses Node 22; the app still targets Node 20 type definitions.
@@ -21,10 +27,25 @@ vi.mock("@/lib/bq/client", () => ({
   q: async (sql: string, params: Record<string, string>) => db.prepare(sql).all(params),
 }));
 vi.mock("@/lib/slack/accounts", () => ({ savedAccounts: async () => [] }));
+const sends = vi.hoisted(() => ({ slack: vi.fn(async () => "sent"), pending: vi.fn(), create: vi.fn() }));
+const ledger = vi.hoisted(() => ({ cards: [] as Record<string, unknown>[] }));
+vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
+vi.mock("@/lib/auth/identity", () => ({ operatorEmail: async () => "operator@example.com" }));
+vi.mock("@/lib/access/server", () => ({ actionDenied: async () => null }));
+vi.mock("@/lib/config/current-store", () => ({ currentStore: async () => "palmetto" }));
+vi.mock("@/lib/recognition/channel", () => ({ CHANNEL_UNSET: "unset", recognitionChannel: async () => ({ id: "C1", name: "recognition" }) }));
+vi.mock("@/lib/slack/api", () => ({ postSlack: sends.slack }));
+vi.mock("@/lib/recognition/square", () => ({ createGiftCard: sends.create }));
+vi.mock("@/lib/recognition/gmail", () => ({ sendEmail: vi.fn() }));
+vi.mock("@/lib/recognition/sync", () => ({}));
+vi.mock("@/lib/recognition/blurbs", () => ({}));
+vi.mock("@/lib/bq/queries", async (real) => ({ ...(await real<object>()), listAutomationPosts: async () => [] }));
+vi.mock("@/lib/bq/writes", async (real) => ({ ...(await real<object>()), insertAutomationPost: async () => {} }));
 const member = { userId: "U1", username: "Avery Stone", email: "avery@example.com" };
 vi.mock("@/lib/recognition/store", () => ({
   members: async () => [member],
-  giftCardsForMonth: async () => [],
+  giftCardsForMonth: async () => ledger.cards,
+  insertPendingGiftCard: sends.pending,
   latestSyncRun: async () => null,
   shiftAggs: async () => ({}),
   chatRows: async (channels: string[]) => {
@@ -39,6 +60,8 @@ vi.mock("@/lib/recognition/store", () => ({
 
 const period = "2026-12-28..2027-01-10";
 beforeEach(() => {
+  ledger.cards = [];
+  vi.clearAllMocks();
   db.exec(`DROP TABLE IF EXISTS recognition_bonuses;
     CREATE TABLE recognition_bonuses (store, employee, pay_period, amount_cents, reason, award_type, award_month, updated_by, updated_at);
     INSERT INTO recognition_bonuses VALUES
@@ -85,4 +108,49 @@ it("uses only Austin's tagged December bonuses despite conflicting Slack results
 it("requires review for ambiguous or first-name-only Slack matches", () => {
   expect(payrollMatch("Stone, Avery", [member, { ...member, userId: "U2" }], []).how).toBe("ambiguous");
   expect(payrollMatch("Stone, Avery", [{ ...member, username: "Avery" }], []).userId).toBeNull();
+});
+
+it("re-checks payroll winners and recorded cards inside every sending action", async () => {
+  await addRecognitionBonus("palmetto", period, "Stone, Avery", 0, "", "operator", "MVP", "2026-12", true);
+  const [winner] = (await loadRecognitionView("palmetto", "2026-12", "C1")).winners;
+  const good = {
+    key: winner.key, award: "MVP" as const, recipientId: "U1", displayName: "Avery Stone",
+    first: "Avery", last: "Stone", email: "avery@example.com", cards: 1, cardCents: 2500,
+  };
+  const base = { awardMonth: "2026-12", post: "Congratulations!", giftCardSummary: [] };
+  for (const recipients of [[], [{ ...good, recipientId: "U9" }]]) {
+    for (const ack of [
+      await sendRecognitionDraftAction({ ...base, recipients }),
+      await postRecognitionInThreadAction({ ...base, recipients }),
+      await markGiftCardsIssuedAction({ ...base, recipients }),
+      await approveRecognitionAction({ ...base, recipients }),
+    ]) expect(ack.ok).toBe(false);
+  }
+  const claim = { ...base, post: "Your Palmetto gift cards have been emailed to you.", recipients: [good] };
+  expect((await sendRecognitionDraftAction(claim)).ok).toBe(false);
+
+  ledger.cards = [{ recipient_id: "UOTHER99", recipient_first: "Blair", recipient_last: "Reed", status: "emailed", square_gift_card_id: "g1" }];
+  for (const action of [approveRecognitionAction, markGiftCardsIssuedAction]) {
+    expect(JSON.stringify(await action({ ...base, recipients: [good] }))).toContain("already recorded for Blair Reed");
+  }
+  for (const send of Object.values(sends)) expect(send).not.toHaveBeenCalled();
+
+  ledger.cards = [];
+  expect(await sendRecognitionDraftAction({ ...base, recipients: [good] })).toMatchObject({ ok: true });
+  expect(sends.slack).toHaveBeenCalledTimes(2);
+});
+
+it("blocks a second person's cards but allows a retry or a card that was never created", () => {
+  const card = { recipient_id: "U2", recipient_first: "Blair", recipient_last: null, status: "failed" as const, square_gift_card_id: null };
+  const to = [{ recipientId: "U1" }];
+  expect(() => assertNoOtherCards([card], to)).not.toThrow();
+  expect(() => assertNoOtherCards([{ ...card, recipient_id: "U1", status: "emailed" }], to)).not.toThrow();
+  expect(() => assertNoOtherCards([{ ...card, square_gift_card_id: "g1" }], to)).toThrow("Blair");
+  expect(() => assertNoOtherCards([{ ...card, status: "external" }], to)).toThrow("Blair");
+});
+
+it("stops an award month that spans two pay periods", async () => {
+  db.exec(`UPDATE recognition_bonuses SET award_type='MVP', award_month='2026-12' WHERE employee='Stone, Avery';
+    INSERT INTO recognition_bonuses VALUES ('palmetto','Reed, Blair','2026-12-14..2026-12-27',100,'','High Five','2026-12',NULL,NULL);`);
+  await expect(loadRecognitionView("palmetto", "2026-12", "C1")).rejects.toThrow("different pay periods");
 });

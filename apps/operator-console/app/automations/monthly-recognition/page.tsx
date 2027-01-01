@@ -1,7 +1,6 @@
 import { PageHeader } from "@/components/shell/PageHeader";
 import { sectionPageDenied } from "@/components/access/guards";
 import { FilterSelect } from "@/components/filters/FilterSelect";
-
 import { FEATURES } from "@/lib/config/features";
 import { currentStore } from "@/lib/config/current-store";
 import { RECOGNITION_GIFT_CARD_STORES, SLACK_CHAT, storeDisplayName } from "@/lib/config/stores";

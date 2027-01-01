@@ -16,7 +16,7 @@ import {
 } from "@/lib/config/stores";
 import { CHANNEL_UNSET, recognitionChannel, saveRecognitionChannel, type RecognitionChannel } from "@/lib/recognition/channel";
 import { reshapePost, writeBlurb } from "@/lib/recognition/blurbs";
-import { assertRecipients } from "@/lib/recognition/payroll";
+import { assertNoOtherCards, assertRecipients } from "@/lib/recognition/payroll";
 import { draftDm, recapDm, type RecapLine, claimsCardsEmailed, giftCardsAllEmailed } from "@/lib/recognition/draft";
 import { sendEmail } from "@/lib/recognition/gmail";
 import {
@@ -277,7 +277,9 @@ export async function markGiftCardsIssuedAction(input: {
     assertMonth(input.awardMonth);
     const store = await currentStore();
     assertGiftCardStore(store);
-    assertRecipients((await loadRecognitionView(store, input.awardMonth, null)).winners, input.recipients);
+    const view = await loadRecognitionView(store, input.awardMonth, null);
+    assertRecipients(view.winners, input.recipients);
+    assertNoOtherCards(view.giftCards, input.recipients);
     await assertNotIssuedBefore(store, input.awardMonth);
     const by = await operatorEmail();
     let marked = 0;
@@ -387,7 +389,9 @@ export async function approveRecognitionAction(input: {
   return asAck(async () => {
     assertMonth(input.awardMonth);
     if (!input.recipients.length) throw new Error("No recipients.");
-    assertRecipients((await loadRecognitionView(await currentStore(), input.awardMonth, null)).winners, input.recipients);
+    const view = await loadRecognitionView(await currentStore(), input.awardMonth, null);
+    assertRecipients(view.winners, input.recipients);
+    assertNoOtherCards(view.giftCards, input.recipients);
     const out = await issueAll(input.awardMonth, input.recipients, Boolean(input.resume));
     const failed = out.results.filter((r) => r.error);
     if (failed.length) {

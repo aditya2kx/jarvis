@@ -41,8 +41,9 @@ def problems(tasks: svc.Tasks, known: Collection[str] = ()) -> dict[str, str]:
         sid = s["id"]
         if short:
             renews = datetime.datetime.fromisoformat(money["until"]).astimezone(TZ)
-            out[f"{sid}.money"] = (f"Instagram's free reading money is running short and renews around {renews:%b} {renews.day}. Until then some announced "
-                                   "creators or new numbers are not checked. Apify's $19 plan would lift this.")
+            out[f"{sid}.money"] = (f"90% of this month's Instagram reading money is used. ${money['left']:.2f} is left and it will likely run out before it "
+                                   f"renews around {renews:%b} {renews.day}. A prepaid token of ${money['buy']:.2f} plus tax should cover the gap. Nothing is bought yet: "
+                                   "ask Jarvis to buy it.")
         if old(instagram, 26 * 60 * MIN):
             out[f"{sid}.instagram"] = f"Instagram has not been read since {day_and_time(instagram)}."
         if old(state(f"{sid}.google"), 60 * MIN):

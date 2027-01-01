@@ -37,12 +37,13 @@ def call(path: str, data: dict | None = None) -> dict | list:
         return json.loads(r.read())
 
 
-def left() -> tuple[float, float]:
-    """Dollars left in Apify's month, and days until it starts again."""
+def left() -> tuple[float, float, float]:
+    """Dollars left in Apify's month, days until it starts again, and the whole month's dollars."""
     d = call("users/me/limits")["data"]
     end = datetime.datetime.fromisoformat(d["monthlyUsageCycle"]["endAt"].replace("Z", "+00:00"))
     days = (end - datetime.datetime.now(datetime.timezone.utc)).total_seconds() / 86400
-    return d["limits"]["maxMonthlyUsageUsd"] - d["current"]["monthlyUsageUsd"], max(days, 0.0)
+    month = d["limits"]["maxMonthlyUsageUsd"]
+    return month - d["current"]["monthlyUsageUsd"], max(days, 0.0), month
 
 
 def read(reader: str, ask: dict, limit: float, wait: float = WAIT_SECONDS) -> list[dict]:

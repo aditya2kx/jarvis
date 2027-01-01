@@ -84,7 +84,7 @@ def reader(env, monkeypatch):
     """The job against the real API with a made-up Apify. ``shelf``: what each reader finds; an exception is raised."""
     env.clock.at = datetime.datetime(2027, 1, 5, 7, 0, tzinfo=TZ)
     env.tasks.put_store(model.StoreConfig.from_dict(json.loads((pathlib.Path(job.STORES) / "houston.json").read_text())))
-    env.shelf, env.asked, env.money = {"tagged": [], "own": [], "stories": [], "by_link": [], "their_stories": [], "their_posts": []}, [], (3.0, 20.0)
+    env.shelf, env.asked, env.money = {"tagged": [], "own": [], "stories": [], "by_link": [], "their_stories": [], "their_posts": []}, [], (3.0, 20.0, 5.0)
 
     def api(method, path, data=None):
         got = env.client.open(f"/internal/{path}", method=method, headers=H, **({"data": data} if isinstance(data, bytes) else {"json": data}))
@@ -221,7 +221,7 @@ def test_an_announced_creator_is_looked_up_and_only_our_food_is_kept(reader, mon
 
 
 def test_creators_are_not_looked_up_without_money_and_slack_trouble_stops_nothing(reader, monkeypatch):
-    reader.visits, reader.money = [visit()], (1.0, 20.0)
+    reader.visits, reader.money = [visit()], (0.4, 20.0, 5.0)
     assert job.run(reader.clock.at, None, False) == 0 and not [a for a in reader.asked if a[0] == "their_stories"]
     monkeypatch.setattr(vis, "read", lambda *a: (_ for _ in ()).throw(OSError("down")))
     reader.shelf["tagged"] = [ig.post(raw(caption="Mueller!"))]
@@ -257,14 +257,23 @@ def test_wordings_marketing_has_not_used_yet():
 
 
 def test_running_short_is_recorded_for_the_alert(reader):
-    money = lambda: (reader.tasks.docs.get(st.GOAL_STATE, "all.money") or {}).get("value")
-    reader.visits, reader.money = [visit()], (2.0, 20.0)
-    assert job.run(reader.clock.at, None, False) == 0 and money() is None, "enough for everything: nothing to say"
-    reader.money = (1.32, 20.0)  # a little to spare: no room for both of the creator's pages
-    job.run(reader.clock.at, None, False)
-    assert money()["until"].startswith("2027-01-25")
-    reader.money = (19.0, 20.0)
-    job.run(reader.clock.at.replace(hour=19), None, False)
-    assert money()["until"], "only the morning check looks at creators"
-    job.run(reader.clock.at, None, False)
-    assert money() == {"until": None}
+    def money(left, days=20.0, hour=7):
+        reader.money, reader.asked[:] = (left, days, 5.0), []
+        assert job.run(reader.clock.at.replace(hour=hour), None, False) == 0
+        return (reader.tasks.docs.get(st.GOAL_STATE, "all.money") or {}).get("value")
+
+    reader.visits = [visit()]
+    assert money(0.6) == {"until": None} and ("their_stories", ["maker"]) in reader.asked, "88% used: creators are still looked up"
+    short = money(0.5)
+    assert short["until"].startswith("2027-01-25") and short["left"] == 0.5
+    assert short["buy"] == 1.1, "20 days of regular checks, 1.30, and the creator's 26 pages to come, 0.26, less the 0.50 left"
+    assert money(4.0, hour=19) == short, "only the morning check decides"
+    assert money(4.0) == {"until": None}
+    assert money(0.5, days=3.0) == {"until": None}, "90% used, but it lasts until the month starts again"
+
+
+def test_what_to_buy_is_just_enough():
+    assert job.to_buy(0.5, 5, []) == 0
+    assert job.to_buy(0.5, 9, []) == 1.0, "Apify's least"
+    assert job.to_buy(0.5, 10, [20] * 10) == 2.2
+    assert job.to_buy(0.1, 28, [10] * 28) == 2.4, "no more than a token can use in its 14 days"

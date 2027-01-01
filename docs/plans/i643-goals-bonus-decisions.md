@@ -444,3 +444,8 @@ posts with only a caption mention. Tagged posts are read directly; the weekly se
   see how it would have looked. The owner will not approve any of it; bonuses still start January 1, 2027. The program and the monthly
   goals start 2026-12; Google reviews stay at January. The six sold-out items taken from Slack are kept in the Square check's own
   record, because it rewrites the current month every 10 minutes; where Slack gave no return time, closing time is used.
+- **Instagram reading money (owner, 2027-01-01):** stay on Apify's free $5 a month. At 90% used, if it will likely run out before the
+  month renews, message the owner and buy a prepaid Apify token for just the gap. The $19 plan stays a separate question.
+  - Checked: a token is at least $1, lasts 14 days, is not refunded, and a card pays it through Stripe Link, which asks the owner to
+    approve each charge. $2 costs $2.13 with Texas tax. All four readers have the limited permissions such a token needs.
+  - Not built yet: buying one and reading with it. That needs the owner's Link wallet connected once.

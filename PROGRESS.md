@@ -1,6 +1,6 @@
 ## 2027-01-01 — A message when the Instagram reading money runs short (Issue #664)
 
-Staying on Apify's free plan (owner). Store Tasks now messages him once when creator checks are skipped or the money left is below what the regular checks need, and again when it is back.
+Staying on Apify's free plan (owner). Store Tasks now messages him once when 90% of the month's money is used and it will likely run out before it renews, with the dollars a prepaid token needs to cover the gap. Until then every announced creator is checked. Buying is not connected yet.
 
 ## 2027-01-01 — Posts from creators marketing announces (Issue #664)
 

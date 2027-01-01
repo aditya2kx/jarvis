@@ -155,10 +155,7 @@ def run(now: datetime.datetime, links: list[str] | None, dry: bool) -> int:
             to_come = [sum(len(vis.due(visits, [*known, *found], rules, now.date() + datetime.timedelta(days=n), k)) for k in ("stories", "posts"))
                        for n in range(1, math.ceil(days) + 1)]
             buy = to_buy(money, days, to_come)
-            if money > low:
-                money_note = {"until": None}
-            elif buy:
-                money_note = {"until": renews, "left": round(money, 2), "buy": buy}
+            money_note = {"until": renews, "left": round(money, 2), "buy": buy} if money <= low and buy else {"until": None}
         read_now = {p["id"] for p in found}
         again = to_read_again([p for p in known if p["id"] not in read_now], now, int(spare / A_POST))
         found += attempt("again", lambda: ig.by_link(again))

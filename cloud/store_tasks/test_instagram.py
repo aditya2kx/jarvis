@@ -268,8 +268,17 @@ def test_running_short_is_recorded_for_the_alert(reader):
     assert short["until"].startswith("2027-01-25") and short["left"] == 0.5
     assert short["buy"] == 1.1, "20 days of regular checks, 1.30, and the creator's 26 pages to come, 0.26, less the 0.50 left"
     assert money(4.0, hour=19) == short, "only the morning check decides"
-    assert money(4.0) == {"until": None}
     assert money(0.5, days=3.0) == {"until": None}, "90% used, but it lasts until the month starts again"
+    assert money(0.5) and money(4.0) == {"until": None}
+
+
+def test_what_is_left_is_read_from_apifys_own_answer(monkeypatch):
+    """What ``users/me/limits`` really gave on 2027-01-01, without the parts not used."""
+    monkeypatch.setattr(ig, "call", lambda path: {"data": {
+        "monthlyUsageCycle": {"startAt": "2026-12-30T00:00:00.000Z", "endAt": "2099-01-29T23:59:59.999Z"},
+        "limits": {"maxMonthlyUsageUsd": 5}, "current": {"monthlyUsageUsd": 2.6419343081661677}}})
+    money, days, month = ig.left()
+    assert (round(money, 2), month) == (2.36, 5) and days > 0
 
 
 def test_what_to_buy_is_just_enough():

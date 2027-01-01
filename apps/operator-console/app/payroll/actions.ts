@@ -1,5 +1,6 @@
 "use server";
 
+import { isAwardMonth } from "@/lib/recognition/month";
 import { revalidatePath } from "next/cache";
 import { operatorEmail } from "@/lib/auth/identity";
 import { currentStore } from "@/lib/config/current-store";
@@ -57,6 +58,9 @@ export async function addRecognitionBonusAction(
   employee: string,
   amountDollars: number,
   reason: string,
+  award: string,
+  month: string,
+  tagOnly: boolean,
 ): Promise<ActionAck> {
   const store = await currentStore();
   const denied = await actionDenied("addRecognitionBonusAction");
@@ -64,9 +68,17 @@ export async function addRecognitionBonusAction(
   try {
     const by = await operatorEmail();
     const amountCents = Math.round(amountDollars * 100);
-    await addRecognitionBonus(store, payPeriod, employee, amountCents, reason, by);
+    if (!["Other", "MVP", "High Five"].includes(award) || (award !== "Other" && !isAwardMonth(month))) {
+      throw new Error("Choose an award and its recognition month.");
+    }
+    if (!employee.trim() || !Number.isSafeInteger(amountCents) || amountCents <= 0 ||
+        !/^\d{4}-\d{2}-\d{2}\.\.\d{4}-\d{2}-\d{2}$/.test(payPeriod)) {
+      throw new Error("Check the employee, pay period and amount.");
+    }
+    await addRecognitionBonus(store, payPeriod, employee, amountCents, reason, by, award, award === "Other" ? "" : month, tagOnly);
+    revalidatePath("/automations/monthly-recognition");
     revalidatePath("/payroll");
-    return okAck({ message: "Recognition bonus added." });
+    return okAck({ message: tagOnly ? "Award updated." : "Recognition bonus saved." });
   } catch (e) {
     return failAck(e);
   }

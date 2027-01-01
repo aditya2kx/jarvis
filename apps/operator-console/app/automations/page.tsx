@@ -188,15 +188,15 @@ export default async function AutomationsPage() {
           <Card className="transition-colors hover:bg-muted/40">
             <CardHeader className="flex flex-row items-start justify-between gap-2 space-y-0">
               <div>
-                <CardTitle className="text-base">Monthly recognition (Slack)</CardTitle>
+                <CardTitle className="text-base">Monthly recognition</CardTitle>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  One {storeDisplayName(store)} thread a month in the Texas recognition channel: nominations, winners and the team post
+                  {storeDisplayName(store)} winners from Payroll, with nominations and the team post in Slack.
                 </p>
               </div>
               <Badge variant="secondary">On demand</Badge>
             </CardHeader>
             <CardContent className="text-sm text-muted-foreground">
-              Pick a payroll cycle; review winners, context, and the draft before anything is sent.
+              Pick an award month and review the winners, pay dates and draft before sending.
             </CardContent>
           </Card>
         </Link>

@@ -9,7 +9,7 @@ describe("channelPost", () => {
   ];
 
   it("matches the August post structure, MVP first, with mentions", () => {
-    const post = channelPost({ awardMonth: "2026-09", winners, giftCardsEmailed: true, leadMention: null });
+    const post = channelPost({ awardMonth: "2026-09", winners, giftCardsEmailed: true, payPeriod: "2026-09-21..2026-10-04", today: "2026-10-01" });
     expect(post.startsWith("🍓 September Recognition! 🎉")).toBe(true);
     expect(post).toContain("recognizing two people");
     expect(post.indexOf("🏆 MVP — <@1>")).toBeLessThan(post.indexOf("🙌 High Five — <@2>"));
@@ -18,14 +18,16 @@ describe("channelPost", () => {
   });
 
   it("says nothing about gift cards for a store that issues none", () => {
-    const post = channelPost({ awardMonth: "2026-09", winners, giftCardsEmailed: null, leadMention: null });
+    const post = channelPost({ awardMonth: "2026-09", winners, giftCardsEmailed: null, payPeriod: "2026-09-21..2026-10-04", today: "2026-10-01" });
     expect(post).not.toContain("gift card");
-    expect(post).toContain("added to payroll");
+    expect(post).toContain("next payroll run");
   });
 
-  it("collect-from-lead line when cards are not emailed", () => {
-    const post = channelPost({ awardMonth: "2026-09", winners, giftCardsEmailed: false, leadMention: "<@9>" });
-    expect(post).toContain("please reach out to <@9> to collect");
+  it("email instructions before dispatch", () => {
+    const post = channelPost({ awardMonth: "2026-09", winners, giftCardsEmailed: false, payPeriod: "2026-12-28..2027-01-10", today: "2027-01-01" });
+    expect(post).toContain("Dec 28, 2026–Jan 10, 2027");
+    expect(post).toContain("Keep an eye on your inbox");
+    expect(post).not.toMatch(/shift lead|have been emailed/);
   });
 });
 

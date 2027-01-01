@@ -3292,7 +3292,20 @@ export async function openPayPeriodBounds(): Promise<{ start: string; end: strin
 
 // recognition_bonuses (migration 033) — manual per-employee bonus, distinct
 // from the automated vw_review_bonus_detail (migration 026).
+export function monthlyAwards(store: string, month: string) {
+  return q<import("@/lib/recognition/payroll").PayrollAward>(
+    `SELECT employee, pay_period, award_type, amount_cents
+     FROM ${fq("recognition_bonuses")}
+     WHERE store=@store AND award_month=@month AND award_type IN ('MVP', 'High Five')
+       AND amount_cents > 0
+     ORDER BY employee, pay_period`,
+    { store, month },
+  );
+}
+
 export interface RecognitionBonusRow {
+  award_type: string | null;
+  award_month: string | null;
   pay_period: string;
   employee: string;
   amount_cents: number;
@@ -3303,10 +3316,11 @@ export interface RecognitionBonusRow {
 
 export function recognitionBonuses(store: string, periods = 4): Promise<RecognitionBonusRow[]> {
   return q<RecognitionBonusRow>(
-    `SELECT pay_period, employee, amount_cents, reason, updated_by, updated_at
+    `SELECT pay_period, employee, amount_cents, reason, award_month, award_type, updated_by, updated_at
      FROM ${fq("recognition_bonuses")} WHERE store=@store
-     ORDER BY pay_period DESC LIMIT @limit`,
-    { store, limit: intParam(periods * 20) },
+     QUALIFY DENSE_RANK() OVER (ORDER BY pay_period DESC) <= @periods
+     ORDER BY pay_period DESC, employee`,
+    { store, periods: intParam(periods) },
   );
 }
 

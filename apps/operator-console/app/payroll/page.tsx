@@ -172,7 +172,7 @@ export default async function PayrollPage({
     const settled = await Promise.all([
       listPayPeriodsWithPaidStatus(6),
       reviewBonusDetail(30),
-      recognitionBonuses(store, 2),
+      recognitionBonuses(store, 6),
       can("advances") ? employeeAdvances(store) : Promise.resolve([]),
       // Before migration 109 lands the table is missing; the panel just reads empty.
       can("premium-pay") ? premiumPayRuleVersions(store).catch(() => []) : Promise.resolve([]),
@@ -462,6 +462,8 @@ export default async function PayrollPage({
   ];
 
   const recognitionColumns: ColumnDef<RecognitionBonusRow>[] = [
+    { accessorKey: "award_type", header: "Award" },
+    { accessorKey: "award_month", header: "Award month" },
     { accessorKey: "pay_period", header: "Pay period" },
     { accessorKey: "employee", header: "Employee" },
     { accessorKey: "amount_cents", header: "Amount", meta: { format: { kind: "cents" } } },
@@ -542,6 +544,7 @@ export default async function PayrollPage({
             {FEATURES.writeTraining && can("tip-exemptions") ? <TrainingQuickAdd /> : null}
             {FEATURES.writeRecognition && can("recognition") ? (
               <RecognitionDrawer
+                existing={recognitions.filter(r => r.pay_period === recognitionPayPeriod)}
                 defaultPayPeriod={recognitionPayPeriod}
                 employees={employees}
               />
@@ -803,7 +806,7 @@ export default async function PayrollPage({
           {can("recognition") ? (
             <div className="flex flex-col gap-2">
               <h2 className="text-sm font-semibold text-foreground">
-                Recognition bonuses — last 2 periods
+                Recognition bonuses — last 6 periods with bonuses
               </h2>
               <DataTable columns={recognitionColumns} data={recognitions} />
             </div>

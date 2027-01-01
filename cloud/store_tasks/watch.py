@@ -21,7 +21,8 @@ ID = "watch"  # its document among the jobs
 TZ = ZoneInfo("America/Chicago")
 MIN = datetime.timedelta(minutes=1)
 WHAT = {"google": "Google reviews", "stock": "Sold-out items", "facts": "Shifts and spending for the goals", "slack": "Slack messages for flagged shifts",
-        "payroll": "Payroll picking up review bonuses", "posts": "Posting reviews to Slack", "instagram": "Instagram posts"}
+        "payroll": "Payroll picking up review bonuses", "posts": "Posting reviews to Slack", "instagram": "Instagram posts",
+        "money": "Instagram reading money"}
 
 
 def problems(tasks: svc.Tasks, known: Collection[str] = ()) -> dict[str, str]:
@@ -34,8 +35,15 @@ def problems(tasks: svc.Tasks, known: Collection[str] = ()) -> dict[str, str]:
 
     state = lambda key: (tasks.docs.get(st.GOAL_STATE, key) or {}).get("at")
     instagram = state("all.instagram")  # 7 AM and 7 PM
+    money = (tasks.docs.get(st.GOAL_STATE, "all.money") or {}).get("value") or {}
+    short = money.get("until") and now < datetime.datetime.fromisoformat(money["until"])
     for s in tasks.docs.query(st.STORES):
         sid = s["id"]
+        if short:
+            renews = datetime.datetime.fromisoformat(money["until"]).astimezone(TZ)
+            out[f"{sid}.money"] = (f"90% of this month's Instagram reading money is used. ${money['left']:.2f} is left and it will likely run out before it "
+                                   f"renews around {renews:%b} {renews.day}. A prepaid token of ${money['buy']:.2f} plus tax should cover the gap. Nothing is bought yet: "
+                                   "ask Jarvis to buy it.")
         if old(instagram, 26 * 60 * MIN):
             out[f"{sid}.instagram"] = f"Instagram has not been read since {day_and_time(instagram)}."
         if old(state(f"{sid}.google"), 60 * MIN):

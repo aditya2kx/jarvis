@@ -304,7 +304,8 @@ Operator Console (`/reputation`); the rules agreed with the owner are in
   store unless the post itself points elsewhere. Their own pages are read too, so one that shows our cup without tagging us is found:
   for 21 days after the visit, stories every day and posts every 3 days, each until one is found. Those three numbers are set in the
   console (`/automations/google-reviews`) for every store, and a store can have its own (`social_settings/all`, and `lookup` on the
-  store's document). Newest visits go first, with at most half of the money to spare; `skipped creators=` in the log says when it ran short. A story we also shared is kept once.
+  store's document). Newest visits go first. Once 90% of the month's money is used, only half of what is to spare goes to them (`skipped creators=` in the log), and if the
+  money will not last until Apify's month renews, `watch.py` messages the owner once (state `all.money`) with the dollars missing (`to_buy`), and again when it is back. A story we also shared is kept once.
 - **What a person sets wins** over every later read, and can be undone. `social_posts` keeps each change and each reading.
 - **Counting** (`social.facts`, goal kind `social`): creators' and customers' posts only. Palmetto's own never count. `posts` is how many were
   posted in the period; `reach` is the likes and views gained in it. A number Instagram hides is unknown, not zero.

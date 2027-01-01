@@ -21,6 +21,7 @@ import concurrent.futures
 import datetime
 import json
 import logging
+import math
 import os
 import pathlib
 import sys
@@ -34,6 +35,9 @@ log = logging.getLogger("store_tasks")
 STORES = pathlib.Path(__file__).parent / "stores"
 TZ = ZoneInfo("America/Chicago")
 STATE = "goals/state/all.instagram"
+MONEY = "goals/state/all.money"  # until when the reading money is short, for the alert
+LOW = 0.10  # of the month's money: from here creators are looked up only with money to spare, and the owner is told if it will not last
+TOKEN_DAYS, TOKEN_LEAST = 14, 1.0  # Apify's prepaid tokens: how long one lasts, and the fewest dollars it can hold
 CORE_A_DAY = 0.065  # dollars kept for finding new posts until Apify's month starts again
 A_SEARCH = 0.25
 A_POST = 0.0027
@@ -63,6 +67,13 @@ def to_read_again(known: list[dict], now: datetime.datetime, room: int) -> list[
         if since >= datetime.timedelta(hours=wait) or (month_end and age.days < 90 and since >= datetime.timedelta(hours=6)):
             due.append(p)
     return [p["url"] for p in sorted(due, key=lambda p: p["at"], reverse=True)[:max(0, room)]]
+
+
+def to_buy(money: float, days: float, creators: list[int]) -> float:
+    """Dollars missing until Apify's month starts again, 0 when it will last. ``creators``: pages to look up on each day to come."""
+    need = lambda n: n * CORE_A_DAY + sum(creators[:math.ceil(n)]) * A_CREATOR
+    missing = need(days) - money
+    return 0.0 if missing <= 0 else max(TOKEN_LEAST, math.ceil(round(min(missing, need(min(days, TOKEN_DAYS))) * 10, 6)) / 10)
 
 
 def placed(posts: list[dict], stores: list[dict], visits: list[dict]) -> list[dict]:
@@ -105,11 +116,13 @@ def run(now: datetime.datetime, links: list[str] | None, dry: bool) -> int:
             failed.append(what)
             return []
 
+    money_note = None
     visits = attempt("visits", lambda: vis.read(stores, now.date()))
     if links is not None:
         found = attempt("links", lambda: ig.by_link([u for u in links if ig.code_of(u) not in have], limit=1.0))
     else:
-        money, days = ig.left()
+        money, days, month = ig.left()
+        low = month * LOW
         spare = money - days * CORE_A_DAY
         last = ((api("GET", STATE) or {}).get("value") or {}).get("found_at")
         gap = (now - datetime.datetime.fromisoformat(last)).days if last else 3
@@ -126,7 +139,8 @@ def run(now: datetime.datetime, links: list[str] | None, dry: bool) -> int:
                 spare -= A_SEARCH
             rules = api("GET", "social/lookup")["stores"] if visits else {}
             since = f"{max((r['posts_every'] for r in rules.values()), default=1) + 1} days"
-            room = max(0, int(spare / 2 / A_CREATOR))  # the other half is for new numbers of the posts already held
+            # Once low, half of what is to spare; the other half is for new numbers of the posts already held.
+            room = max(0, int((money - low if money > low else spare / 2) / A_CREATOR))
             for kind, look_up in (("stories", ig.their_stories), ("posts", lambda who: ig.their_posts(who, since))):
                 every = vis.due(visits, [*known, *(p for p in found if ig.about_us(p))], rules, now.date(), kind)
                 who, room = every[:room], max(0, room - len(every))
@@ -136,6 +150,12 @@ def run(now: datetime.datetime, links: list[str] | None, dry: bool) -> int:
                     theirs = attempt("creators", lambda: look_up(who))
                     found += [{**p, "named": ig.about_us(p)} for p in theirs if vis.behind(p, visits)]
                     spare -= len(who) * A_CREATOR
+        if morning:
+            renews = (now + datetime.timedelta(days=days)).isoformat()
+            to_come = [sum(len(vis.due(visits, [*known, *found], rules, now.date() + datetime.timedelta(days=n), k)) for k in ("stories", "posts"))
+                       for n in range(1, math.ceil(days) + 1)]
+            buy = to_buy(money, days, to_come)
+            money_note = {"until": renews, "left": round(money, 2), "buy": buy} if money <= low and buy else {"until": None}
         read_now = {p["id"] for p in found}
         again = to_read_again([p for p in known if p["id"] not in read_now], now, int(spare / A_POST))
         found += attempt("again", lambda: ig.by_link(again))
@@ -151,6 +171,8 @@ def run(now: datetime.datetime, links: list[str] | None, dry: bool) -> int:
     got = send([*new, *(p for p in posts if p["id"] in have)], quiet=links is not None)
     if links is None and not {"tagged", "own", "stories"} & set(failed):
         api("PUT", STATE, {"value": {"found_at": now.isoformat()}})
+    if money_note:
+        api("PUT", MONEY, {"value": money_note})
     log.info("store-tasks instagram result added=%s changed=%s failed=%s", len(got["added"]), got["changed"], failed)
     return bool(failed)
 

@@ -843,6 +843,20 @@ def create_app(tasks: svc.Tasks | None = None, signed_in=None, signin_access=Non
         b = body()
         return jsonify(social.save_settings(tasks, store_id, b, f"console:{b.get('by') or 'operator'}"))
 
+    @app.get("/internal/social/lookup")
+    @internal_required
+    def social_lookup():
+        return jsonify(social.lookup(tasks))
+
+    @app.put("/internal/social/lookup")
+    @internal_required
+    def save_social_lookup():
+        """``store`` left out: the settings every store shares."""
+        b = body()
+        if b.get("store"):
+            tasks.store(b["store"])
+        return jsonify(social.save_lookup(tasks, b.get("store") or None, b.get("values") or {}, f"console:{b.get('by') or 'operator'}"))
+
     @app.get("/internal/stores/<store_id>/review-bonuses")
     @internal_required
     def review_bonuses(store_id: str):

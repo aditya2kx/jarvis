@@ -91,6 +91,7 @@ export const MUTATING_ACTIONS = [
   { name: "testDutySummaryAction", page: "automations", heavy: null, access: ["automations:duty-summaries"] },
   { name: "saveReviewPostsAction", page: "automations", heavy: null, access: ["automations:google-reviews"] },
   { name: "saveSocialPostsAction", page: "automations", heavy: null, access: ["automations:google-reviews"] },
+  { name: "saveCreatorLookupAction", page: "automations", heavy: null, access: ["automations:google-reviews"] },
   // Reviews & Instagram (Issue #664)
   { name: "setPostStoreAction", page: "reputation", heavy: null, access: ["reputation:instagram"] },
   { name: "undoPostAction", page: "reputation", heavy: null, access: ["reputation:instagram"] },

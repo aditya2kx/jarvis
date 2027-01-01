@@ -22,6 +22,10 @@ log = logging.getLogger("store_tasks")
 KINDS = ("reel", "carousel", "image", "story")
 NUMBERS = ("likes", "views", "comments")
 DEFAULTS = {"enabled": True, "channel_id": None, "channel_name": None, "managers": False}  # managers: they get the link to the console page
+# Looking at the pages of creators marketing announced: for how many days after the visit, and how often, for each kind.
+LOOKUP = {"days": 21, "stories_every": 1, "posts_every": 3}
+MOST = {"days": 30, "stories_every": 7, "posts_every": 7}
+EVERY_STORE = "all"  # the settings document shared by all stores
 KEPT = 20
 TOO_LATE = datetime.timedelta(days=3)  # after an outage: older news is saved, not posted
 SAID = ("by", "name", "own", "collab", "type", "at", "caption", "url", "place")
@@ -214,11 +218,36 @@ def save_settings(tasks: svc.Tasks, store_id: str, change: dict, by: str) -> dic
     if not isinstance(new["enabled"], bool) or not isinstance(new["managers"], bool):
         raise svc.Invalid("each setting is on or off")
     new["channel_id"], new["channel_name"] = new["channel_id"] or None, new["channel_name"] or None
-    cur = tasks.docs.get(st.SOCIAL_SETTINGS, store_id) or {}
-    history = (cur.get("history") or []) + ([{k: v for k, v in cur.items() if k not in ("id", "history")}] if cur else [])
-    tasks.docs.set(st.SOCIAL_SETTINGS, store_id, {**new, "id": store_id, "history": history[-KEPT:],
-                                                  "updated_at": tasks.now().isoformat(), "updated_by": by})
+    _keep(tasks, store_id, new, by)
     return new
+
+
+def _keep(tasks: svc.Tasks, doc: str, new: dict, by: str) -> None:
+    cur = tasks.docs.get(st.SOCIAL_SETTINGS, doc) or {}
+    history = (cur.get("history") or []) + ([{k: v for k, v in cur.items() if k not in ("id", "history")}] if cur else [])
+    kept = {k: v for k, v in cur.items() if k != "history"}
+    tasks.docs.set(st.SOCIAL_SETTINGS, doc, {**kept, **new, "id": doc, "history": history[-KEPT:],
+                                             "updated_at": tasks.now().isoformat(), "updated_by": by})
+
+
+def lookup(tasks: svc.Tasks) -> dict:
+    """``common`` for every store, each store's ``own`` values that replace it, and what applies to each (``stores``)."""
+    saved = lambda doc: (tasks.docs.get(st.SOCIAL_SETTINGS, doc) or {}).get("lookup") or {}
+    common = {**LOOKUP, **saved(EVERY_STORE)}
+    own = {s["id"]: saved(s["id"]) for s in tasks.docs.query(st.STORES)}
+    return {"common": common, "own": own, "stores": {s: {**common, **mine} for s, mine in own.items()}}
+
+
+def save_lookup(tasks: svc.Tasks, store_id: str | None, values: dict, by: str) -> dict:
+    """Set the shared values (no store), or one store's own; a value a store leaves out follows the shared one."""
+    new = {k: v for k, v in values.items() if k in LOOKUP and v is not None}
+    for k, v in new.items():
+        if not isinstance(v, int) or isinstance(v, bool) or not 1 <= v <= MOST[k]:
+            raise svc.Invalid(f"Use a whole number from 1 to {MOST[k]}.")
+    if store_id is None and set(new) != set(LOOKUP):
+        raise svc.Invalid("Every setting for all stores needs a number.")
+    _keep(tasks, store_id or EVERY_STORE, {"lookup": new}, by)
+    return lookup(tasks)
 
 
 def deliver(event: dict) -> bool:

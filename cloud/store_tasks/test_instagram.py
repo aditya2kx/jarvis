@@ -8,7 +8,7 @@ import pathlib
 
 import pytest
 
-from cloud.store_tasks import instagram as ig, instagram_job as job, instagram_place as place, model, social, store as st, watch
+from cloud.store_tasks import instagram as ig, instagram_job as job, instagram_place as place, instagram_visits as vis, model, social, store as st, watch
 from cloud.store_tasks.test_store_tasks import INTERNAL, TZ, env  # noqa: F401 — the shared fixture
 
 H = {"Authorization": f"Bearer {INTERNAL}"}
@@ -84,7 +84,7 @@ def reader(env, monkeypatch):
     """The job against the real API with a made-up Apify. ``shelf``: what each reader finds; an exception is raised."""
     env.clock.at = datetime.datetime(2027, 1, 5, 7, 0, tzinfo=TZ)
     env.tasks.put_store(model.StoreConfig.from_dict(json.loads((pathlib.Path(job.STORES) / "houston.json").read_text())))
-    env.shelf, env.asked, env.money = {"tagged": [], "own": [], "stories": [], "by_link": []}, [], (3.0, 20.0)
+    env.shelf, env.asked, env.money = {"tagged": [], "own": [], "stories": [], "by_link": [], "their_stories": [], "their_posts": []}, [], (3.0, 20.0)
 
     def api(method, path, data=None):
         got = env.client.open(f"/internal/{path}", method=method, headers=H, **({"data": data} if isinstance(data, bytes) else {"json": data}))
@@ -100,6 +100,8 @@ def reader(env, monkeypatch):
         return read
 
     monkeypatch.setattr(job, "api", api)
+    env.visits = []
+    monkeypatch.setattr(vis, "read", lambda *a: env.visits)
     monkeypatch.setattr(ig, "left", lambda: env.money)
     for name in env.shelf:
         monkeypatch.setattr(ig, name, shelf(name))
@@ -155,3 +157,86 @@ def test_adding_by_link(reader):
     assert add("https://www.instagram.com/p/AAAAA1/", "houston").get_json()["stores"] == ["houston"]
     reader.shelf["by_link"] = ig.ReadFailed("down")
     assert add("https://www.instagram.com/p/CCCCC3/").status_code == 502
+
+
+def said(text, at="2027-01-04T09:30:00-06:00"):
+    return {"at": datetime.datetime.fromisoformat(at), "raw": text}
+
+
+def test_visits_are_read_from_free_wording_and_never_made_up():
+    houston = next(s for s in STORES if s["id"] == "houston")
+    messages = [said("lunch is here <@U0CN59HG31S>"), said("JAN 5 at 2pm / Sam <https://www.instagram.com/sam.k/?hl=en|x>"), said("@maker comes at noon, 100% comp")]
+    asked = []
+
+    def ask(parts, shape):
+        asked.append(parts[0]["text"])
+        return [{"message": 0, "handle": "sam.k", "day": "2027-01-05"}, {"message": 1, "handle": "@Maker", "day": "soon"},
+                {"message": 1, "handle": "someone.else", "day": "2027-01-04"}, {"message": 0, "handle": "sam", "day": "2027-01-05"},
+                {"message": 7, "handle": "maker", "day": "2027-01-04"}]
+    got = vis.named(messages, houston, ask)
+    assert [(v["handle"], v["store"], v["day"].isoformat()) for v in got] == [("sam.k", "houston", "2027-01-05"), ("maker", "houston", "2027-01-04")]
+    assert "lunch" not in asked[0], "only messages with a handle leave Slack"
+    assert vis.named(messages[:1], houston, ask) == [] and len(asked) == 1
+
+
+def visit(handle="maker", day="2027-01-04", store="houston"):
+    return {"handle": handle, "store": store, "store_name": "Houston", "day": datetime.date.fromisoformat(day)}
+
+
+def story(code, by="maker", at="2027-01-04T18:00:00+00:00", shared=False, tags=True):
+    raw = {"code": code, "taken_at": datetime.datetime.fromisoformat(at).timestamp(), "creator_username": "palmettosuperfoods" if shared else by,
+           "story_permalink": f"https://www.instagram.com/stories/{'palmettosuperfoods' if shared else by}/{code}/",
+           "reel_mentions": [{"user": {"username": "palmettosuperfoods"}}] if tags else []}
+    return ig.story({**raw, **({"reshared_story_media_author": {"username": by}} if shared else {})})
+
+
+def test_a_visit_settles_a_post_that_names_no_store():
+    post = ig.post(raw(ownerUsername="maker"))
+    got = place.decide(post, STORES, seen(), visit())
+    assert got == {"stores": ["houston"], "why": "Marketing said this creator would visit Houston on Jan 4", "check": None}
+    assert place.decide({**post, "caption": "Mueller!"}, STORES, seen(), visit())["stores"] == ["palmetto"], "the post itself wins"
+    assert place.decide(post, STORES, seen("other", "certain"), visit())["check"]
+    assert vis.behind({**post, "at": "2027-01-03T12:00:00-06:00"}, [visit()]) is None, "before the visit"
+    assert vis.behind(post, [visit(), visit(day="2027-01-05", store="palmetto")])["store"] == "palmetto"
+
+
+def test_a_story_and_our_sharing_of_it_count_once():
+    mine, ours = story("A"), story("B", shared=True, at="2027-01-04T18:05:00+00:00")
+    assert (mine["by"], ours["by"], mine["own"]) == ("maker", "maker", False)
+    ids = lambda new, known=(): [s["id"] for s in ig.once(new, list(known))]
+    assert ids([ours, mine]) == ["s-A"] and ids([ours], [mine]) == [] and ids([mine], [ours]) == []
+    second = story("C", at="2027-01-04T19:00:00+00:00")
+    assert ids([mine, second, ours]) == ["s-A", "s-C"], "one sharing hides one story"
+    assert ids([story("D", tags=False), ours]) == ["s-D", "s-B"], "we can't share a story that does not tag us"
+
+
+def test_an_announced_creator_is_looked_up_and_only_our_food_is_kept(reader, monkeypatch):
+    reader.visits = [visit(), visit("late", "2027-01-05")]
+    reader.shelf["their_stories"] = [story("A", tags=False), story("B", tags=False), story("C", "stranger")]
+    monkeypatch.setattr(place, "look", lambda p, *a: {**seen(), "palmetto_shown": p["id"] == "s-A"})
+    assert job.run(reader.clock.at, None, False) == 0
+    assert ("their_stories", ["maker"]) in reader.asked and ("their_posts", ["maker"], "4 days") in reader.asked
+    [p] = reader.tasks.docs.query(st.SOCIAL_POSTS)
+    assert (p["id"], p["stores"], "houston" in p["slack"]) == ("s-A", ["houston"], True)
+
+
+def test_creators_are_not_looked_up_without_money_and_slack_trouble_stops_nothing(reader, monkeypatch):
+    reader.visits, reader.money = [visit()], (1.0, 20.0)
+    assert job.run(reader.clock.at, None, False) == 0 and not [a for a in reader.asked if a[0] == "their_stories"]
+    monkeypatch.setattr(vis, "read", lambda *a: (_ for _ in ()).throw(OSError("down")))
+    reader.shelf["tagged"] = [ig.post(raw(caption="Mueller!"))]
+    assert job.run(reader.clock.at, None, False) == 1
+    assert reader.tasks.docs.count(st.SOCIAL_POSTS) == 1 and reader.tasks.docs.get(st.GOAL_STATE, "all.instagram")
+
+
+def test_a_creator_is_looked_up_until_both_a_story_and_a_post_are_found(env):
+    rules = social.lookup(env.tasks)["stores"] | {"houston": dict(social.LOOKUP)}
+    day = lambda n: datetime.date(2027, 1, 4) + datetime.timedelta(days=n)
+    on = lambda kind, known=(), last=40: [n for n in range(last) if vis.due([visit()], list(known), rules, day(n), kind)]
+    assert on("stories") == list(range(1, 22)) and on("posts") == [1, 4, 7, 10, 13, 16, 19, 21]
+    found = {"by": "maker", "type": "story", "at": "2027-01-04T18:00:00+00:00", "stores": ["houston"], "check": None}
+    assert on("stories", [found]) == [] and on("posts", [found]), "the other kind is still looked for"
+    assert on("stories", [{**found, "at": "2027-01-02T18:00:00+00:00"}]), "from before the visit"
+    assert on("stories", [{**found, "stores": []}]), "not about us"
+    both = [visit("old", "2027-01-02"), visit("new", "2027-01-05")]
+    assert vis.due(both, [], rules, day(3), "stories") == ["new", "old"]

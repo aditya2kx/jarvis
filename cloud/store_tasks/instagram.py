@@ -94,18 +94,19 @@ def post(x: dict) -> dict | None:
 
 
 def story(x: dict) -> dict | None:
-    """A live story of ours. One we passed on belongs to whoever made it."""
+    """A live story, ours or a creator's own. One we passed on belongs to whoever made it."""
     if not x.get("code") or not x.get("taken_at"):
         return None
     maker = x.get("reshared_story_media_author") or {}
     names = [((m.get("user") or {}).get("username") or "").lower() for m in x.get("reel_mentions") or []]
-    by = (maker.get("username") or "").lower() or next((n for n in names if maker and n != OURS), OURS)
+    owner = (x.get("creator_username") or OURS).lower()
+    by = owner if owner != OURS else (maker.get("username") or "").lower() or next((n for n in names if maker and n != OURS), OURS)
     pictures = [i["url"] for i in ((x.get("image_versions") or {}).get("items") or [])[:1]]
     video = next((v["url"] for v in x.get("video_versions") or [] if v.get("url")), None)
-    return {"id": f"s-{x['code']}", "by": by, "name": maker.get("full_name") or "", "own": by == OURS, "collab": False, "type": "story",
+    return {"id": f"s-{x['code']}", "by": by, "name": (maker.get("full_name") if owner == OURS else x.get("creator_full_name")) or "", "own": by == OURS, "collab": False, "type": "story",
             "at": datetime.datetime.fromtimestamp(x["taken_at"], datetime.timezone.utc).isoformat(), "caption": ((x.get("caption") or {}).get("text") or "").strip(),
             "place": (x.get("location") or {}).get("name") or "", "url": x.get("story_permalink") or "", "likes": None, "comments": None, "views": None,
-            "names": [*names, OURS], "pictures": pictures, "video": video, "cover": pictures[0] if pictures else None}
+            "names": [*names, *([OURS] if owner == OURS else [])], "pictures": pictures, "video": video, "cover": pictures[0] if pictures else None}
 
 
 def about_us(p: dict) -> bool:
@@ -127,6 +128,38 @@ def own(since: str, limit: float = 0.08) -> list[dict]:
 
 def stories(limit: float = 0.05) -> list[dict]:
     return [s for s in map(story, read(STORIES, {"usernames": [OURS]}, limit)) if s]
+
+
+def their_stories(creators: list[str]) -> list[dict]:
+    return [s for s in map(story, read(STORIES, {"usernames": creators}, 0.03 + 0.02 * len(creators))) if s]
+
+
+def their_posts(creators: list[str], since: str) -> list[dict]:
+    return _posts(read(POSTS, {"directUrls": [f"https://www.instagram.com/{c}/" for c in creators], "resultsType": "posts", "resultsLimit": 10,
+                               "onlyPostsNewerThan": since}, 0.03 + 0.03 * len(creators)))
+
+
+def passed_on(s: dict) -> bool:
+    return f"/stories/{OURS}/" in s["url"]
+
+
+def once(new: list[dict], known: list[dict]) -> list[dict]:
+    """A creator's story and our sharing of it are two stories on Instagram with nothing linking them. Keep one: each of
+    ours is matched with one by the same creator from the day before it. One already saved stays; else the creator's own."""
+    kept, used = [], set()
+    when = lambda s: datetime.datetime.fromisoformat(s["at"])
+    for s in sorted(new, key=lambda s: (s["type"] == "story" and passed_on(s), s["at"])):
+        if s["type"] != "story" or s["own"] or not (passed_on(s) or OURS in s["names"]):
+            kept.append(s)
+            continue
+        twin = next((o for o in [*known, *kept] if o["type"] == "story" and o["by"] == s["by"] and o["id"] not in used and passed_on(o) != passed_on(s)
+                     and OURS in o.get("names", [OURS])
+                     and datetime.timedelta() <= (when(s) - when(o)) * (1 if passed_on(s) else -1) <= datetime.timedelta(days=1)), None)
+        if twin:
+            used.add(twin["id"])
+        else:
+            kept.append(s)
+    return kept
 
 
 def by_link(urls: list[str], limit: float = 0.4, wait: float = WAIT_SECONDS) -> list[dict]:

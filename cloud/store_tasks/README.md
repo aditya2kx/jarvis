@@ -299,6 +299,12 @@ Operator Console (`/reputation`); the rules agreed with the owner are in
 - **Which store** (`instagram_place.py`): the words first (tag, place, caption, creator), from each store's `instagram` block in
   `stores/*.json`; then the pictures or the video, read by Gemini and compared with photos of the stores kept in the private bucket
   (`social-reference/<store>/`, never in git: they show customers). Not sure = saved with a question for a person (`check`).
+- **Creators marketing announces** (`instagram_visits.py`): each run reads the last 30 days of both running channels through the Slack
+  bridge and picks out creators said to be visiting, whatever the wording; a handle must really be in the message. Their posts go to that
+  store unless the post itself points elsewhere. Their own pages are read too, so one that shows our cup without tagging us is found:
+  for 21 days after the visit, stories every day and posts every 3 days, each until one is found. Those three numbers are set in the
+  console (`/automations/google-reviews`) for every store, and a store can have its own (`social_settings/all`, and `lookup` on the
+  store's document). Newest visits go first, with at most half of the money to spare; `skipped creators=` in the log says when it ran short. A story we also shared is kept once.
 - **What a person sets wins** over every later read, and can be undone. `social_posts` keeps each change and each reading.
 - **Counting** (`social.facts`, goal kind `social`): creators' and customers' posts only. Palmetto's own never count. `posts` is how many were
   posted in the period; `reach` is the likes and views gained in it. A number Instagram hides is unknown, not zero.

@@ -425,6 +425,9 @@ posts with only a caption mention. Tagged posts are read directly; the weekly se
 | 2026-12-27 | Paid catering doesn't count as an event | Free or paid both count; the goal is visibility |
 | 2026-12-30 | Instagram is read through a login of ours | No login of ours; a paid reader service is being tried |
 | 2026-12-30 | Palmetto's own posts could count toward the Instagram goal | Only creators' and customers' posts count |
+| 2026-12-31 | A post that names Palmetto nowhere is ignored | Still ignored, except from a creator marketing announced in a store's Slack channel, when our name can be read in the picture |
+| 2026-12-31 | A post with no clue to its store goes to no store | If marketing announced its creator, it goes to the store they said, unless the post points elsewhere |
+| 2027-01-01 | Announced creators' stories are looked for 2 mornings, posts after 1 and 2 weeks | Both for 3 weeks, until each is found; set in Automations for every store, and a store can have its own |
 
 ## December trial
 

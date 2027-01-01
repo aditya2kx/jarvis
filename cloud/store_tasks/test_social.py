@@ -149,3 +149,20 @@ def test_the_link_to_the_console_page_is_the_owners_until_a_stores_is_turned_on(
     assert link("o@x.co") == "https://console.example/reputation" and link("m@x.co") is None
     env.client.put("/internal/stores/palmetto/social-settings", json={"managers": True}, headers=H)
     assert link("m@x.co") == "https://console.example/reputation" and link("stranger@x.co") is None
+
+
+def test_lookup_settings_are_shared_and_a_store_can_have_its_own(env):
+    put = lambda **b: env.client.put("/internal/social/lookup", json={"by": "a@x", **b}, headers=H)  # noqa: E731
+    shared = {"days": 14, "stories_every": 1, "posts_every": 2}
+    assert env.client.get("/internal/social/lookup", headers=H).get_json()["stores"]["palmetto"] == social.LOOKUP
+    assert put(values=shared).get_json()["stores"]["palmetto"] == shared
+    env.client.put("/internal/stores/palmetto/social-settings", json={"enabled": False}, headers=H)
+    assert put(store="palmetto", values={"days": 7, "posts_every": None}).get_json()["stores"]["palmetto"] == {**shared, "days": 7}
+    env.client.put("/internal/stores/palmetto/social-settings", json={"enabled": True}, headers=H)
+    got = put(values={**shared, "posts_every": 5}).get_json()
+    assert got["stores"]["palmetto"] == {"days": 7, "stories_every": 1, "posts_every": 5}, "its own stays, the rest follows"
+    assert put(store="palmetto", values={}).get_json()["stores"]["palmetto"]["days"] == 14
+    assert social.settings(env.tasks, "palmetto")["enabled"] is True and len(env.tasks.docs.get(st.SOCIAL_SETTINGS, "all")["history"]) == 1
+    for bad in ({"days": 0}, {"days": 31}, {"days": True}, {"days": "9"}):
+        assert put(store="palmetto", values=bad).status_code == 400
+    assert put(values={"days": 9}).status_code == 400 and put(store="nowhere", values={}).status_code == 404

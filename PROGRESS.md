@@ -1,4 +1,8 @@
-## 2027-01-01 — Payroll-driven monthly recognition (Issue #688, in development)
+## 2027-01-01 — One Slack channel dropdown on every automation page (Issue #691)
+
+Team pulse, Duty summaries, Google reviews, Instagram, Unavailability reminder and Monthly recognition share one dropdown: every channel the bot is in, this store's first. Pick, Save, then it reads "Now in #channel"; saved per store. Team pulse and the reminder now post to the saved channel, not only the store profile's. The recognition post defaults to the running channel; a thread reply is a choice. Saved settings did not move.
+
+## 2027-01-01 — Payroll-driven monthly recognition (Issue #688)
 
 Tag a bonus with its award and month in Payroll. Monthly recognition uses those records for the winners and pay dates, Slack for nomination context, and the delivery ledger for Austin's email instructions. Migration 112 is required before rollout.
 

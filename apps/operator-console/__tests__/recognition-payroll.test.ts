@@ -9,7 +9,7 @@ import { storeDisplayName } from "@/lib/config/stores";
 import {
   approveRecognitionAction,
   markGiftCardsIssuedAction,
-  postRecognitionInThreadAction,
+  postRecognitionAction,
   sendRecognitionDraftAction,
 } from "@/app/automations/monthly-recognition/actions";
 
@@ -121,7 +121,7 @@ it("re-checks payroll winners and recorded cards inside every sending action", a
   for (const recipients of [[], [{ ...good, recipientId: "U9" }]]) {
     for (const ack of [
       await sendRecognitionDraftAction({ ...base, recipients }),
-      await postRecognitionInThreadAction({ ...base, recipients }),
+      await postRecognitionAction({ ...base, channel: "C0CMU7EC3JQ", recipients }),
       await markGiftCardsIssuedAction({ ...base, recipients }),
       await approveRecognitionAction({ ...base, recipients }),
     ]) expect(ack.ok).toBe(false);

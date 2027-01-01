@@ -4,8 +4,10 @@ import { FilterSelect } from "@/components/filters/FilterSelect";
 import { FEATURES } from "@/lib/config/features";
 import { currentStore } from "@/lib/config/current-store";
 import { RECOGNITION_GIFT_CARD_STORES, SLACK_CHAT, storeDisplayName } from "@/lib/config/stores";
-import { recognitionChannel, type RecognitionChannel } from "@/lib/recognition/channel";
-import { recognitionChannelChoices } from "@/lib/slack/api";
+import { recognitionChannel, recognitionPostChoice, type RecognitionChannel } from "@/lib/recognition/channel";
+import { postedPlace, type Channel } from "@/lib/automations/channels";
+import { listAutomationPosts } from "@/lib/bq/queries";
+import { recognitionChannelChoices, slackChannels } from "@/lib/slack/api";
 import { senderEmail } from "@/lib/recognition/gmail";
 import { awardMonthForPeriod, isAwardMonth, monthLabel, recentAwardMonths } from "@/lib/recognition/month";
 import { giftCardScopeProblem } from "@/lib/recognition/square";
@@ -32,8 +34,11 @@ export default async function MonthlyRecognitionPage({
   let view: RecognitionView | null = null;
   let memberList: Member[] = [];
   let channel: RecognitionChannel | null = null;
-  let channels: RecognitionChannel[] = [];
+  let channels: Channel[] = [];
+  let recognitionChoices: Channel[] = [];
   let slackError: string | null = null;
+  let postChoice: string = SLACK_CHAT[store].runningChannel.id;
+  let posted: Record<string, string> = {};
 
   const today = new Intl.DateTimeFormat("en-CA", {
     timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit",
@@ -49,17 +54,21 @@ export default async function MonthlyRecognitionPage({
   if (!error && awardMonth) {
     try {
       channel = await recognitionChannel();
-      [view, memberList] = await Promise.all([
+      const [loaded, people, target, posts] = await Promise.all([
         loadRecognitionView(store, awardMonth, channel?.id ?? null),
         loadMembers(SLACK_CHAT[store].teamId),
+        recognitionPostChoice(store),
+        listAutomationPosts(store, `monthly-recognition-${awardMonth}`),
       ]);
+      [view, memberList, postChoice] = [loaded, people, target];
+      posted = Object.fromEntries(posts.flatMap((p) => { const place = postedPlace(p); return place ? [[place, p.post_date_ct]] : []; }));
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     }
   }
 
   try {
-    channels = await recognitionChannelChoices();
+    [channels, recognitionChoices] = await Promise.all([slackChannels(), recognitionChannelChoices()]);
   } catch (e) {
     slackError = e instanceof Error ? e.message : String(e);
   }
@@ -101,7 +110,11 @@ export default async function MonthlyRecognitionPage({
           storeName={storeName}
           channel={channel}
           channels={channels}
+          recognitionChoices={recognitionChoices}
+          store={store}
           slackError={slackError}
+          savedChoice={postChoice}
+          posted={posted}
           draftsChannelName={SLACK_CHAT[store].draftsChannel.name}
           giftCardStore={RECOGNITION_GIFT_CARD_STORES.includes(store)}
           giftCardsEnabled={FEATURES.recognitionGiftCards}

@@ -18,6 +18,10 @@ import {
 import { useConsoleAction } from "@/lib/actions/useConsoleAction";
 import type { WhyItem } from "@/lib/recognition/context";
 import type { RecognitionChannel } from "@/lib/recognition/channel";
+import { formatDate } from "@/lib/format";
+import { channelGroups, choiceLabel, IN_THREAD, type Channel } from "@/lib/automations/channels";
+import type { StoreId } from "@/lib/config/stores";
+import { ChannelField } from "../ChannelField";
 import { periodLabel } from "@/lib/recognition/payroll";
 import { channelPost, dollars, giftCardsAllEmailed } from "@/lib/recognition/draft";
 import type { Member } from "@/lib/recognition/parse";
@@ -27,7 +31,8 @@ import type { RecognitionView, WinnerView } from "@/lib/recognition/view";
 import {
   approveRecognitionAction,
   markGiftCardsIssuedAction,
-  postRecognitionInThreadAction,
+  postRecognitionAction,
+  saveRecognitionPostChannelAction,
   previewRecognitionAction,
   reshapeRecognitionPostAction,
   saveRecognitionChannelAction,
@@ -43,9 +48,17 @@ type Props = {
   storeName: string;
   /** The shared Texas recognition channel; null until the operator sets it. */
   channel: RecognitionChannel | null;
-  channels: RecognitionChannel[];
+  /** Every channel the bot is in. */
+  channels: Channel[];
+  /** The ones the recognition threads may live in. */
+  recognitionChoices: Channel[];
+  store: StoreId;
   slackError: string | null;
   draftsChannelName: string;
+  /** Where the team post goes: a channel id, or the thread. */
+  savedChoice: string;
+  /** Day this month's post went to each place it has. */
+  posted: Record<string, string>;
   giftCardStore: boolean;
   giftCardsEnabled: boolean;
   squareProblem: string | null;
@@ -131,8 +144,12 @@ export function RecognitionEditor({
   storeName,
   channel,
   channels,
+  recognitionChoices,
+  store,
   slackError,
   draftsChannelName,
+  savedChoice,
+  posted,
   giftCardStore,
   giftCardsEnabled,
   squareProblem,
@@ -148,6 +165,7 @@ export function RecognitionEditor({
   const [confirmIssue, setConfirmIssue] = useState(false);
   const [confirmMark, setConfirmMark] = useState(false);
   const [confirmPost, setConfirmPost] = useState(false);
+  const [choice, setChoice] = useState(savedChoice);
   const [confirmThread, setConfirmThread] = useState(false);
   const [channelId, setChannelId] = useState(channel?.id ?? "");
   const names = useMemo(() => Object.fromEntries(members.map((m) => [m.userId, m.username])), [members]);
@@ -312,9 +330,28 @@ export function RecognitionEditor({
     );
   }
 
+  const threadLabel = `Reply in the ${storeName} thread in #${channel?.name ?? "the recognition channel"}`;
+  const place =
+    savedChoice === IN_THREAD
+      ? `the ${storeName} thread in #${channel?.name ?? "the recognition channel"}`
+      : choiceLabel(savedChoice, channels);
+  const postBlocked =
+    choice !== savedChoice
+      ? "Save the channel before posting."
+      : posted[savedChoice]
+        ? `Already posted to ${place} on ${formatDate(posted[savedChoice])}.`
+        : savedChoice === IN_THREAD && !view.thread
+          ? `Start the ${view.label} thread first.`
+          : null;
+
+  async function onSaveChoice() {
+    await run(() => saveRecognitionPostChannelAction(choice), { saving: "Saving…", done: "Saved." });
+    router.refresh();
+  }
+
   async function onPost() {
     setConfirmPost(false);
-    await run(() => postRecognitionInThreadAction({ awardMonth: view.awardMonth, recipients: postRecipients(), post }), { saving: "Posting…" });
+    await run(() => postRecognitionAction({ channel: savedChoice, awardMonth: view.awardMonth, recipients: postRecipients(), post }), { saving: "Posting…" });
     router.refresh();
   }
 
@@ -394,26 +431,22 @@ export function RecognitionEditor({
               Invite the Slack bot to it first; only channels it is in are listed.
             </p>
           ) : null}
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <Select value={channelId} onValueChange={(v) => v && setChannelId(v)}>
-              <SelectTrigger aria-label="Recognition channel" className="min-h-11 w-full max-w-md">
-                <SelectValue placeholder="Choose a channel…">
-                  {(value: string | null) => {
-                    const name = channels.find((c) => c.id === value)?.name ?? (value === channel?.id ? channel?.name : null);
-                    return name ? `#${name}` : "Choose a channel…";
-                  }}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                {channels.map((c) => (
-                  <SelectItem key={c.id} value={c.id}>
-                    #{c.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Button type="button" variant="outline" className="min-h-11" disabled={isPending || !channelId || channelId === channel?.id} onClick={() => void onSaveChannel()}>
-              Save channel
+          <div className="flex flex-col gap-2 sm:max-w-md sm:items-start">
+            <div className="w-full">
+              <ChannelField
+                id="recognition-channel"
+                label="Threads and nominations"
+                value={channelId}
+                saved={channel?.id ?? ""}
+                savedName={channel?.name}
+                groups={channelGroups(recognitionChoices, store)}
+                channels={recognitionChoices}
+                empty={channel ? undefined : "Choose a channel…"}
+                onChange={setChannelId}
+              />
+            </div>
+            <Button type="button" className="min-h-11" disabled={isPending || !channelId || channelId === channel?.id} onClick={() => void onSaveChannel()}>
+              Save
             </Button>
           </div>
           <p className="text-xs text-muted-foreground">Shared by both stores: one thread per store per month, opened automatically on the 1st.</p>
@@ -818,13 +851,46 @@ export function RecognitionEditor({
             </CardContent>
           </Card>
 
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Where to post</CardTitle>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-3">
+              <div className="flex flex-col gap-3 sm:max-w-md sm:items-start">
+                <div className="w-full">
+                  <ChannelField
+                    id="post-channel"
+                    value={choice}
+                    saved={savedChoice}
+                    groups={channelGroups(channels, store, {
+                      own: channel ? [{ value: IN_THREAD, label: threadLabel }] : [],
+                    })}
+                    channels={channels}
+                    onChange={(v) => {
+                      setConfirmPost(false);
+                      setChoice(v);
+                    }}
+                  />
+                </div>
+                <Button type="button" className="min-h-11" disabled={isPending || choice === savedChoice} onClick={() => void onSaveChoice()}>
+                  Save
+                </Button>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Each location keeps its own channel. Nothing is sent until you confirm below; once per place each month. To add a channel
+                here, invite the Palmetto bot to it in Slack.
+              </p>
+              {postBlocked ? <p className="text-sm text-muted-foreground">{postBlocked}</p> : null}
+            </CardContent>
+          </Card>
+
           <div className="flex flex-wrap items-center gap-2">
             <Button type="button" variant="outline" className="min-h-11" disabled={isPending || drafting || needsMatch || !channel} onClick={() => void onDraft()}>
               Send draft to #{draftsChannelName}
             </Button>
             {confirmPost ? (
               <>
-                <span className="text-sm">Post this in the {storeName} thread in #{channel?.name}? The channel will see it.</span>
+                <span className="text-sm">Post this to {place}? Everyone there will see it.</span>
                 <Button type="button" className="min-h-11" disabled={isPending} onClick={() => void onPost()}>
                   Confirm post
                 </Button>
@@ -833,8 +899,8 @@ export function RecognitionEditor({
                 </Button>
               </>
             ) : (
-              <Button type="button" className="min-h-11" disabled={isPending || drafting || needsMatch || !view.thread} onClick={() => setConfirmPost(true)}>
-                Post in the {storeName} thread
+              <Button type="button" className="h-auto min-h-11 max-w-full whitespace-normal" disabled={isPending || drafting || needsMatch || Boolean(postBlocked)} onClick={() => setConfirmPost(true)}>
+                Post to {place}
               </Button>
             )}
           </div>

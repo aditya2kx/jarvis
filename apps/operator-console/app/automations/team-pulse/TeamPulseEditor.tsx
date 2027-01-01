@@ -10,13 +10,9 @@ import { Label } from "@/components/ui/label";
 import { DataTable } from "@/components/tables/DataTable";
 import { useConsoleAction } from "@/lib/actions/useConsoleAction";
 import type { AutomationPostRow, AutomationRow, ReviewBonusOpenMeta } from "@/lib/bq/queries";
-import {
-  parseSlackDestination,
-  SLACK_DESTINATIONS,
-  slackDestinationLabel,
-  type SlackChat,
-  type SlackDestination,
-} from "@/lib/automations/slackDestination";
+import { channelGroups, choiceLabel, MY_DM, savedChoice, type Channel } from "@/lib/automations/channels";
+import { SLACK_CHAT, type StoreId } from "@/lib/config/stores";
+import { ChannelField } from "../ChannelField";
 import {
   cadenceSummary,
   DAY_LABELS,
@@ -33,7 +29,9 @@ import type { ColumnDef } from "@tanstack/react-table";
 type Props = {
   initial: AutomationRow | null;
   posts: AutomationPostRow[];
-  slack: SlackChat;
+  store: StoreId;
+  channels: Channel[];
+  slackError: string | null;
   reviewMeta?: ReviewBonusOpenMeta | null;
   selectedPeriodStart: string;
   periodEnd: string | null;
@@ -56,7 +54,9 @@ function formatRollup(iso: string | null | undefined): string {
 export function TeamPulseEditor({
   initial,
   posts,
-  slack,
+  store,
+  channels,
+  slackError,
   reviewMeta,
   selectedPeriodStart,
   periodEnd,
@@ -71,9 +71,9 @@ export function TeamPulseEditor({
   );
   const [hour, setHour] = useState(initial?.hour_local ?? 8);
   const [minute, setMinute] = useState(initial?.minute_local ?? 0);
-  const [destination, setDestination] = useState<SlackDestination>(() =>
-    parseSlackDestination(initial?.destination),
-  );
+  const slack = SLACK_CHAT[store];
+  const saved = savedChoice(initial, slack, "running");
+  const [choice, setChoice] = useState(saved);
   const [template, setTemplate] = useState(
     initial?.template ?? DEFAULT_TEMPLATE,
   );
@@ -105,7 +105,7 @@ export function TeamPulseEditor({
           hour_local: hour,
           minute_local: minute,
           timezone: "America/Chicago",
-          destination,
+          channel: choice,
           template,
         }),
       { saving: "Saving…", done: "Saved." },
@@ -137,7 +137,7 @@ export function TeamPulseEditor({
     {
       accessorKey: "destination",
       header: "Dest",
-      cell: ({ row }) => slackDestinationLabel(parseSlackDestination(row.original.destination), slack, "running"),
+      cell: ({ row }) => choiceLabel(savedChoice(row.original, slack, "running"), channels),
     },
     {
       accessorKey: "content",
@@ -276,24 +276,21 @@ export function TeamPulseEditor({
           <CardTitle className="text-base">Where to post</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
-          <div className="flex flex-wrap gap-2">
-            {SLACK_DESTINATIONS.map((d) => (
-              <Button
-                key={d}
-                type="button"
-                variant={destination === d ? "default" : "outline"}
-                className="min-h-11"
-                aria-pressed={destination === d}
-                onClick={() => setDestination(d)}
-              >
-                {slackDestinationLabel(d, slack, "running")}
-              </Button>
-            ))}
+          <div className="sm:max-w-md">
+            <ChannelField
+              id="tp-channel"
+              value={choice}
+              saved={saved}
+              groups={channelGroups(channels, store, { drafts: [{ value: MY_DM, label: "My Slack DM" }] })}
+              channels={channels}
+              onChange={setChoice}
+            />
           </div>
+          {slackError && <p className="text-xs text-destructive">Couldn’t list Slack channels: {slackError}</p>}
           <p className="text-xs text-muted-foreground">
-            Keep it on drafts until the message looks right; only “Post to #{slack.runningChannel.name}”
-            reaches the crew. People are @-tagged with the Slack account saved for them in Store Tasks. Save before
-            “Post once now” — it uses the saved destination.
+            Keep it on drafts until the message looks right; any other channel reaches the people in it. People are
+            @-tagged with the Slack account saved for them in Store Tasks. Save before “Post once now”: it uses the
+            saved channel. To add a channel here, invite the Palmetto bot to it in Slack.
           </p>
         </CardContent>
       </Card>

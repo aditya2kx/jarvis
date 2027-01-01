@@ -4,7 +4,8 @@ import { revalidatePath } from "next/cache";
 import { operatorEmail } from "@/lib/auth/identity";
 import { currentStore } from "@/lib/config/current-store";
 import { SLACK_CHAT } from "@/lib/config/stores";
-import { parseSlackDestination, type SlackDestination } from "@/lib/automations/slackDestination";
+import { savedChoice } from "@/lib/automations/channels";
+import { destinationFor } from "@/lib/automations/saveChannel";
 import { asAck, type ActionAck } from "@/lib/actions/types";
 import { adpDirectoryRoster, adpUnavailability, getAutomation } from "@/lib/bq/queries";
 import { upsertAutomation } from "@/lib/bq/writes";
@@ -38,7 +39,8 @@ export type ReminderConfigInput = {
   lead_weeks: number;
   template: string;
   followup_template: string;
-  destination?: SlackDestination;
+  /** A channel the bot is in, or the operator's DM; left out = as saved. */
+  channel?: string;
 };
 
 function check(input: ReminderConfigInput): void {
@@ -67,8 +69,8 @@ export async function saveReminderConfigAction(input: ReminderConfigInput): Prom
   return asAck(async () => {
     check(input);
     const store = await currentStore();
-    const slack = SLACK_CHAT[store];
     const prev = await getAutomation(store, REMINDER_AUTOMATION_ID);
+    const saved = savedChoice(prev, SLACK_CHAT[store], "coverage");
     await upsertAutomation(
       store,
       REMINDER_AUTOMATION_ID,
@@ -78,10 +80,7 @@ export async function saveReminderConfigAction(input: ReminderConfigInput): Prom
         hour_local: input.hour_local,
         minute_local: input.minute_local,
         timezone: "America/Chicago",
-        destination: parseSlackDestination(input.destination ?? prev?.destination),
-        channel_id: slack.coverageChannel.id,
-        dm_user_id: slack.operatorUserId,
-        workspace_id: slack.teamId,
+        ...(await destinationFor(input.channel ?? saved, store, "coverage", saved)),
         template: input.template,
         followup_template: input.followup_template,
         lead_weeks: input.lead_weeks,

@@ -22,13 +22,9 @@ import {
   REMINDER_MIN_LEAD_WEEKS,
   reminderKind,
 } from "@/lib/automations/unavailabilityReminder";
-import {
-  parseSlackDestination,
-  SLACK_DESTINATIONS,
-  slackDestinationLabel,
-  type SlackChat,
-  type SlackDestination,
-} from "@/lib/automations/slackDestination";
+import { channelGroups, choiceLabel, MY_DM, savedChoice, type Channel } from "@/lib/automations/channels";
+import { SLACK_CHAT, type StoreId } from "@/lib/config/stores";
+import { ChannelField } from "../ChannelField";
 import {
   previewReminderAction,
   saveReminderConfigAction,
@@ -39,13 +35,15 @@ type Props = {
   initial: AutomationRow | null;
   posts: AutomationPostRow[];
   todayIso: string;
-  slack: SlackChat;
+  store: StoreId;
+  channels: Channel[];
+  slackError: string | null;
 };
 
 const textareaClass =
   "w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
-export function ReminderEditor({ initial, posts, todayIso, slack }: Props) {
+export function ReminderEditor({ initial, posts, todayIso, store, channels, slackError }: Props) {
   const { run, isPending, stage, error } = useConsoleAction();
   const [enabled, setEnabled] = useState(() => {
     const v = initial?.enabled as unknown;
@@ -57,10 +55,8 @@ export function ReminderEditor({ initial, posts, todayIso, slack }: Props) {
   const [hour, setHour] = useState(initial?.hour_local ?? REMINDER_DEFAULT_HOUR);
   const [minute, setMinute] = useState(initial?.minute_local ?? 0);
   const [leadWeeks, setLeadWeeks] = useState(() => clampLeadWeeks(initial?.lead_weeks));
-  const [slackDest, setSlackDest] = useState<SlackDestination>(() =>
-    parseSlackDestination(initial?.destination),
-  );
-  const draftsLabel = slackDestinationLabel(slackDest, slack, "coverage");
+  const saved = savedChoice(initial, SLACK_CHAT[store], "coverage");
+  const [choice, setChoice] = useState(saved);
   const [template, setTemplate] = useState(initial?.template || REMINDER_DEFAULT_TEMPLATE);
   const [followup, setFollowup] = useState(
     initial?.followup_template || REMINDER_DEFAULT_FOLLOWUP,
@@ -83,7 +79,7 @@ export function ReminderEditor({ initial, posts, todayIso, slack }: Props) {
     lead_weeks: leadWeeks,
     template,
     followup_template: followup,
-    destination: slackDest,
+    channel: choice,
   };
 
   function toggleDay(d: number) {
@@ -235,24 +231,20 @@ export function ReminderEditor({ initial, posts, todayIso, slack }: Props) {
             <CardTitle className="text-base">Where to post</CardTitle>
           </CardHeader>
           <CardContent className="flex flex-col gap-3">
-            <div className="flex flex-wrap gap-2">
-              {SLACK_DESTINATIONS.map((d) => (
-                <Button
-                  key={d}
-                  type="button"
-                  variant={slackDest === d ? "default" : "outline"}
-                  className="min-h-11"
-                  aria-pressed={slackDest === d}
-                  onClick={() => setSlackDest(d)}
-                >
-                  {slackDestinationLabel(d, slack, "coverage")}
-                </Button>
-              ))}
-            </div>
+          <div className="sm:max-w-md">
+            <ChannelField
+              id="ur-channel"
+              value={choice}
+              saved={saved}
+              groups={channelGroups(channels, store, { drafts: [{ value: MY_DM, label: "My Slack DM" }] })}
+              channels={channels}
+              onChange={setChoice}
+            />
+          </div>
+          {slackError && <p className="text-xs text-destructive">Couldn’t list Slack channels: {slackError}</p>}
             <p className="text-xs text-muted-foreground">
-              Drafts keep a copy-ready header for you to forward; posting to the channel sends the
-              message straight to the crew. People are @-tagged with the Slack account saved for them in
-              Store Tasks.
+              Drafts keep a copy-ready header for you to forward; any other channel gets the message itself. People are @-tagged with the Slack account saved for them in
+              Store Tasks. To add a channel here, invite the Palmetto bot to it in Slack.
             </p>
           </CardContent>
         </Card>
@@ -337,7 +329,7 @@ export function ReminderEditor({ initial, posts, todayIso, slack }: Props) {
         </Button>
       </div>
       <p className="-mt-2 text-xs text-muted-foreground">
-        Send now sends today’s saved message ({draftsLabel.toLowerCase()}) and counts as
+        Send now sends today’s saved message to {choiceLabel(saved, channels)} and counts as
         today’s send.
       </p>
       {(stage || error) && (

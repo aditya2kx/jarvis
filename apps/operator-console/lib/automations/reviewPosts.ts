@@ -60,10 +60,17 @@ export interface ReviewOverview {
   recent: { id: string; reviewer: string; rating: number | null; seen_at: string; slack_at: string | null; tried_at?: string | null; url: string | null }[];
 }
 
-/** The channels to pick from besides drafts, the store's own first. */
-export function reviewChannels(slack: SlackChannels, store: string, drafts: string): SlackChannels["channels"] {
-  const own = slack.defaults[store];
-  return slack.channels.filter((c) => c.name !== drafts).sort((a, b) => Number(b.id === own) - Number(a.id === own));
+type SavedChannel = Pick<ReviewPostSettings, "channel_id" | "channel_name">;
+
+/** Store Tasks saves null for a page's usual channel; the dropdown shows that channel itself. */
+export function toChoice(c: SavedChannel, usual: string): string {
+  return c.channel_id ?? usual;
+}
+
+export function fromChoice(choice: string, usual: string, channels: SlackChannels["channels"], saved: SavedChannel): SavedChannel {
+  if (!choice || choice === usual) return { channel_id: null, channel_name: null };
+  if (choice === saved.channel_id) return { channel_id: saved.channel_id, channel_name: saved.channel_name };
+  return { channel_id: choice, channel_name: channels.find((c) => c.id === choice)?.name ?? null };
 }
 
 const TOO_LATE_MS = 3 * 24 * 60 * 60 * 1000; // as in Store Tasks (`reviews.py`)

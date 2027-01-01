@@ -431,6 +431,7 @@ def record_post(
     )
 
 
+_SLACK_CHANNEL_ID = re.compile(r"^[CG][A-Z0-9]{8,}$")
 _SLACK_USER_ID = re.compile(r"^[UW][A-Z0-9]{6,}$")
 
 
@@ -438,8 +439,8 @@ def resolve_target_channel(cfg: dict, store: str = DEFAULT_STORE,
                            channel_key: str = "running_channel") -> tuple[str, str]:
     """Return (destination, channel_id) ready for ``send``.
 
-    A crew channel is used only when the saved destination is ``slack_channel``, and it
-    is always the store profile's ``channel_key`` channel, never a saved channel id.
+    A channel other than drafts is used only when the saved destination is ``slack_channel``:
+    the saved Slack channel id, else the store profile's ``channel_key`` channel.
     Every other value (including rows saved before the move to Slack) is a draft.
     """
     from skills.slack_chat import open_dm
@@ -447,7 +448,8 @@ def resolve_target_channel(cfg: dict, store: str = DEFAULT_STORE,
     slack = slack_profile(store)
     dest = str(cfg.get("destination") or "").strip().lower()
     if dest == "slack_channel":
-        return dest, str(slack[channel_key]["id"])
+        saved = str(cfg.get("channel_id") or "")
+        return dest, saved if _SLACK_CHANNEL_ID.match(saved) else str(slack[channel_key]["id"])
     if dest == "slack_dm":
         user = str(cfg.get("dm_user_id") or "")
         if _SLACK_USER_ID.match(user):

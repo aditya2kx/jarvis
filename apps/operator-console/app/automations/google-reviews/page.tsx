@@ -7,6 +7,7 @@ import { currentStore } from "@/lib/config/current-store";
 import { storeTasks } from "@/lib/storeTasks";
 import { CreatorLookupEditor } from "./CreatorLookupEditor";
 import { ReviewPostsEditor } from "./ReviewPostsEditor";
+import type { StoreId } from "@/lib/config/stores";
 import { SocialPostsEditor } from "./SocialPostsEditor";
 
 export const dynamic = "force-dynamic";
@@ -39,7 +40,7 @@ export default async function GoogleReviewsPage() {
         <>
           {/* A save or a store switch brings new data: start the form again from it. */}
           <ReviewPostsEditor key={JSON.stringify([data.store, data.settings])} data={data} slack={slack} />
-          <SocialPostsEditor key={JSON.stringify([data.store, social])} store={data.store} settings={social} slack={slack} />
+          <SocialPostsEditor key={JSON.stringify([data.store, social])} store={data.store as StoreId} settings={social} slack={slack} />
           <CreatorLookupEditor
             key={JSON.stringify([data.store, lookup])}
             name={data.name}

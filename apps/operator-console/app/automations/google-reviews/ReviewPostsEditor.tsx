@@ -8,11 +8,13 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useConsoleAction } from "@/lib/actions/useConsoleAction";
-import { clock, DRAFTS_CHANNEL, type SlackChannels } from "@/lib/automations/dutySummaries";
-import { reviewChannels, reviewPostState, type ReviewMode, type ReviewOverview, type ReviewPostSettings } from "@/lib/automations/reviewPosts";
+import { clock, type SlackChannels } from "@/lib/automations/dutySummaries";
+import { channelGroups } from "@/lib/automations/channels";
+import { fromChoice, reviewPostState, toChoice, type ReviewMode, type ReviewOverview, type ReviewPostSettings } from "@/lib/automations/reviewPosts";
 import { formatDateTime } from "@/lib/format";
 import { saveReviewPostsAction } from "./actions";
-import { ChannelSelect, selectClass } from "./ChannelSelect";
+import { SLACK_CHAT, type StoreId } from "@/lib/config/stores";
+import { ChannelField, selectClass } from "../ChannelField";
 
 
 export function ReviewPostsEditor({ data, slack }: { data: ReviewOverview; slack: SlackChannels }) {
@@ -20,7 +22,8 @@ export function ReviewPostsEditor({ data, slack }: { data: ReviewOverview; slack
   const [form, setForm] = useState(data.settings);
   const patch = (change: Partial<ReviewPostSettings>) => setForm((f) => ({ ...f, ...change }));
 
-  const channels = reviewChannels(slack, data.store, DRAFTS_CHANNEL);
+  const store = data.store as StoreId;
+  const drafts = SLACK_CHAT[store].draftsChannel.id;
   const dirty = JSON.stringify(form) !== JSON.stringify(data.settings);
   const live = data.settings;
 
@@ -38,7 +41,7 @@ export function ReviewPostsEditor({ data, slack }: { data: ReviewOverview; slack
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0">
           <CardTitle className="text-base">Google reviews</CardTitle>
           <Badge variant={live.enabled ? "default" : "secondary"}>
-            {live.enabled ? `Now in #${live.channel_name ?? DRAFTS_CHANNEL}` : "Off"}
+            {live.enabled ? "On" : "Off"}
           </Badge>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
@@ -47,10 +50,15 @@ export function ReviewPostsEditor({ data, slack }: { data: ReviewOverview; slack
             Post new reviews
           </label>
           <div className="grid gap-3 sm:grid-cols-3">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="review-channel">Slack channel</Label>
-              <ChannelSelect id="review-channel" value={form} channels={channels} onChange={patch} />
-            </div>
+            <ChannelField
+              id="review-channel"
+              value={toChoice(form, drafts)}
+              saved={toChoice(live, drafts)}
+              savedName={live.channel_name}
+              groups={channelGroups(slack.channels, store)}
+              channels={slack.channels}
+              onChange={(v) => patch(fromChoice(v, drafts, slack.channels, live))}
+            />
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="review-mode">When</Label>
               <select id="review-mode" className={selectClass} value={form.mode} onChange={(e) => patch({ mode: e.target.value as ReviewMode })}>

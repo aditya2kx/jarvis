@@ -147,7 +147,7 @@ export function recapDm(input: { awardMonth: string; lines: RecapLine[]; isTest:
 
 export function draftDm(input: { storeName: string; awardMonth: string; giftCardSummary: string[] }): string {
   return [
-    `**${input.storeName} · ${monthName(input.awardMonth)} recognition draft** — the next message is the post; it is not in the recognition thread yet.`,
+    `**${input.storeName} · ${monthName(input.awardMonth)} recognition draft** — the next message is the post; it has not been posted to the team yet.`,
     "",
     ...input.giftCardSummary.map((s) => `*   ${s}`),
   ].join("\n");
